@@ -4,7 +4,7 @@
 GitHub Actions Quality. It tests the installed dependencies through their actual
 consumer chains, not copies of their code.
 
-Three advisory exceptions apply only alongside exact dependency overrides and
+Two advisory exceptions apply only alongside exact dependency overrides and
 checked-in pnpm patches. Tests verify every affected lockfile snapshot and
 reference uses its pinned patch. Frozen installs verify patch integrity.
 
@@ -13,12 +13,6 @@ incremental install can link a Picomatch directory before applying the patch.
 Use a clean checkout or run `pnpm install --force --frozen-lockfile`, then run
 `pnpm test:security` to verify the code loaded by PM2 and the build tools.
 
-- [GHSA-vfj7-8cjw-p6xm](https://github.com/advisories/GHSA-vfj7-8cjw-p6xm):
-  `braces@3.0.3` reaches production through PM2/Chokidar and development through
-  Firebase tooling. The patch bounds brace/parenthesis parser nesting and
-  iteratively checks caller-supplied AST depth before recursive walkers. Deep
-  patterns raise a controlled `SyntaxError`, like existing input-length limits,
-  rather than exhausting the stack. Callers should handle invalid patterns.
 - [GHSA-ch52-4w7c-c8xp](https://github.com/advisories/GHSA-ch52-4w7c-c8xp):
   `http-cache-semantics@4.2.0` comes through Electron build tooling. The patch
   requires revalidation for zero-lifetime entries before considering `max-stale`,
@@ -26,8 +20,8 @@ Use a clean checkout or run `pnpm install --force --frozen-lockfile`, then run
   being bypassed. This conservatively also revalidates ordinary zero-lifetime
   entries. Positive-lifetime stale reuse remains supported.
 - [GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf)
-  affects `picomatch@2.3.2` through PM2 and Firebase tooling and
-  `picomatch@4.0.7` through Firebase tooling, Vite and Vitest. Both patches
+  affects `picomatch@2.3.2` through PM2 and
+  `picomatch@4.0.7` through Vite, Vitest and the optional Firebase CLI native build tooling. Both patches
   throw a `SyntaxError` when the glob parser encounters a repeating extglob,
   before it can generate a repeated regex group. This also rejects simple
   repetitions and applies regardless of `maxExtglobRecursion`. Ordinary
@@ -35,6 +29,11 @@ Use a clean checkout or run `pnpm install --force --frozen-lockfile`, then run
   Raw regular expressions, regex syntax embedded in a pattern and custom
   compiled output remain the caller's responsibility. Use ordinary glob
   patterns in MDC configuration and tooling.
+
+PM2 7.1.2 ships its own bounded brace expansion for its file watcher.
+Firebase CLI 15.37 uses Chokidar 4. Neither watcher depends on the `braces`
+package. The security checks exercise the expansion limit in PM2's installed
+watcher.
 
 The dependency audit retains the registry's findings and counts. It reports
 a finding as locally patched only after verifying the advisory ID, package,
