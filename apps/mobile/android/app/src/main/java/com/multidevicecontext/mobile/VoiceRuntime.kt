@@ -59,7 +59,7 @@ internal class VoiceRuntime private constructor(private val context: Context) {
     private val prefs = context.getSharedPreferences("mdc-voice", Context.MODE_PRIVATE)
     private val main = Handler(Looper.getMainLooper())
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
-    private val levelObservers = mutableMapOf<(String, Float) -> Unit, LevelObserver>()
+    private val levelSubscriptions = mutableMapOf<(String, Float) -> Unit, LevelObserver>()
     private val outbox = VoiceOutbox(File(context.noBackupFilesDir, "voice"), ::syncDirectory)
     private var scope = loadScope()
     private var verified: Pair<VoiceOwner, Int>? = null
@@ -88,26 +88,26 @@ internal class VoiceRuntime private constructor(private val context: Context) {
         val current = capture
         if (current == null || !canMeter(current) || !canReceiveLevel(current, observer)) {
             unobserveLevel(listener)
-        } else if (levelObservers[listener] != observer) {
-            levelObservers[listener] = observer
+        } else if (levelSubscriptions[listener] != observer) {
+            levelSubscriptions[listener] = observer
             VoiceRecorderService.refreshLevelSampling()
         }
     }
 
     @Synchronized fun unobserveLevel(listener: (String, Float) -> Unit) {
-        if (levelObservers.remove(listener) != null) VoiceRecorderService.refreshLevelSampling()
+        if (levelSubscriptions.remove(listener) != null) VoiceRecorderService.refreshLevelSampling()
     }
 
     @Synchronized fun levelObservers(current: VoiceCapture): List<LevelObserver> {
         if (!canMeter(current)) return emptyList()
-        return levelObservers.values.filter { canReceiveLevel(current, it) }
+        return levelSubscriptions.values.filter { canReceiveLevel(current, it) }
     }
 
     @Synchronized fun deliverLevel(current: VoiceCapture, observers: List<LevelObserver>, level: Float) {
         if (!canMeter(current)) return
         for (observer in observers) {
             // A paused or reloaded surface may have subscribed again since the sample was taken.
-            if (levelObservers[observer.listener] === observer && canReceiveLevel(current, observer)) {
+            if (levelSubscriptions[observer.listener] === observer && canReceiveLevel(current, observer)) {
                 observer.listener(current.itemId, level)
             }
         }

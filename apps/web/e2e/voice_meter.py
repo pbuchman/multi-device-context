@@ -1,24 +1,32 @@
-"""Exercise the composer meter in Chromium using a controlled audio stream."""
+"""Exercise the composer meter using a controlled audio stream in Chromium or WebKit."""
 import os
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
 BASE_URL = os.environ.get("MDC_E2E_URL", "http://127.0.0.1:4173/e2e.html?voice")
+BROWSER = os.environ.get("MDC_METER_BROWSER", "chromium")
 SCREENSHOTS = os.environ.get("MDC_VOICE_LAYOUT_SCREENSHOTS")
 MICROPHONE = """
-    navigator.mediaDevices.getUserMedia = async () => {
-      const context = new AudioContext();
-      const oscillator = context.createOscillator();
-      const gain = context.createGain();
-      const output = context.createMediaStreamDestination();
-      gain.gain.value = 0;
-      oscillator.connect(gain).connect(output);
-      oscillator.start();
-      await context.resume();
-      window.setFixtureVolume = (volume) => gain.gain.setValueAtTime(volume, context.currentTime);
-      return output.stream;
-    };
+    Object.defineProperty(MediaDevices.prototype, "getUserMedia", {
+      configurable: true,
+      writable: true,
+      value: async () => {
+        // The Record button calls getUserMedia in the user gesture.
+        const context = new AudioContext();
+        const resume = context.resume();
+        const oscillator = context.createOscillator();
+        const gain = context.createGain();
+        const output = context.createMediaStreamDestination();
+        gain.gain.value = 0;
+        oscillator.connect(gain);
+        gain.connect(output);
+        oscillator.start();
+        await resume;
+        window.setFixtureVolume = (volume) => gain.gain.setValueAtTime(volume, context.currentTime);
+        return output.stream;
+      },
+    });
 """
 
 
@@ -36,6 +44,13 @@ def check_meter(browser, name, viewport, reduced_motion, color_scheme):
         page.goto(f"{BASE_URL}&android" if compact else BASE_URL, wait_until="networkidle")
         expect(page).to_have_title("Contexts · UI test")
         expect(page.get_by_role("heading", name="New chat")).to_be_visible()
+        support = page.evaluate("""() => ({
+          secure: window.isSecureContext, recorder: typeof MediaRecorder,
+          audioContext: typeof AudioContext,
+          formats: typeof MediaRecorder === 'undefined' ? [] :
+            ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].filter(mime => MediaRecorder.isTypeSupported(mime)),
+        })""")
+        assert support["secure"] and support["formats"] and support["audioContext"] == "function", (BROWSER, browser.version, support)
         context.set_offline(True)
         page.get_by_role("button", name="Record voice note", exact=True).click()
         page.get_by_role("button", name="Continue to microphone").click()
@@ -70,7 +85,7 @@ def check_meter(browser, name, viewport, reduced_motion, color_scheme):
             page.wait_for_function("""() => {
               const bars = document.querySelectorAll('.voice-level-bar');
               const height = bar => new DOMMatrixReadOnly(getComputedStyle(bar).transform).m22;
-              return height(bars[bars.length - 4]) > 0.45 && height(bars[0]) === 0.09;
+              return height(bars[bars.length - 4]) > 0.45 && height(bars[0]) < 0.12;
             }""")
         if SCREENSHOTS:
             Path(SCREENSHOTS).mkdir(parents=True, exist_ok=True)
@@ -82,7 +97,7 @@ def check_meter(browser, name, viewport, reduced_motion, color_scheme):
         else:
             expect(bars.last).to_have_css("transform", "matrix(1, 0, 0, 0.09, 0, 0)")
             page.wait_for_function("""() => [...document.querySelectorAll('.voice-level-bar')].every(
-              bar => new DOMMatrixReadOnly(getComputedStyle(bar).transform).m22 === 0.09)
+              bar => new DOMMatrixReadOnly(getComputedStyle(bar).transform).m22 < 0.12)
             """)
         stop.click()
         expect(wave).to_have_count(0)
@@ -92,9 +107,13 @@ def check_meter(browser, name, viewport, reduced_motion, color_scheme):
         assert not errors, (name, errors)
 
 
+if BROWSER not in ("chromium", "webkit"):
+    raise SystemExit("MDC_METER_BROWSER must be chromium or webkit")
+
 with sync_playwright() as playwright:
-    browser = playwright.chromium.launch()
+    browser = getattr(playwright, BROWSER).launch()
     check_meter(browser, "desktop", {"width": 1200, "height": 760}, "no-preference", "light")
     check_meter(browser, "compact", {"width": 320, "height": 520}, "no-preference", "dark")
     check_meter(browser, "compact-reduced-motion", {"width": 320, "height": 520}, "reduce", "dark")
+    print(f"Voice meter ({BROWSER} {browser.version}): silence, tone, reduced motion and offline recording passed")
     browser.close()

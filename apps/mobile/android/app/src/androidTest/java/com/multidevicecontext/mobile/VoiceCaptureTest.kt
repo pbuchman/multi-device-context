@@ -20,6 +20,7 @@ import androidx.work.testing.WorkManagerTestInitHelper
 import java.util.UUID
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.BeforeClass
@@ -135,10 +136,12 @@ class VoiceCaptureTest {
         verify(owner)
         val binding = runtime.configure(owner, chat)
         val samples = LinkedBlockingQueue<Pair<String, Float>>()
-        val current = { itemId: String, level: Float -> samples.add(itemId to level); Unit }
+        val current: (String, Float) -> Unit = { itemId, level -> samples.add(itemId to level) }
         val unexpected = LinkedBlockingQueue<String>()
-        val stale = { itemId: String, _: Float -> unexpected.add(itemId); Unit }
-        val wrongItem = { itemId: String, _: Float -> unexpected.add(itemId); Unit }
+        val stale: (String, Float) -> Unit = { itemId, _ -> unexpected.add(itemId) }
+        val wrongItem: (String, Float) -> Unit = { itemId, _ -> unexpected.add(itemId) }
+        val stateChanges = AtomicInteger()
+        val trackStateChanges: () -> Unit = { stateChanges.incrementAndGet() }
         try {
             ActivityScenario.launch(VoiceLauncherActivity::class.java).use { scenario ->
                 onView(withText(R.string.voice_record)).perform(click())
@@ -147,11 +150,13 @@ class VoiceCaptureTest {
                     runtime.observeLevel(capture.itemId, owner, binding, current)
                     runtime.observeLevel(capture.itemId, owner, binding + 1, stale)
                     runtime.observeLevel(UUID.randomUUID().toString(), owner, binding, wrongItem)
+                    runtime.observe(trackStateChanges)
                 }
                 val sample = requireNotNull(samples.poll(3, TimeUnit.SECONDS))
                 assertEquals(capture.itemId, sample.first)
                 assertTrue(sample.second in 0f..1f)
                 assertTrue(unexpected.isEmpty())
+                scenario.onActivity { assertEquals(0, stateChanges.get()) }
 
                 scenario.onActivity {
                     runtime.invalidate()
@@ -164,6 +169,8 @@ class VoiceCaptureTest {
             runtime.unobserveLevel(current)
             runtime.unobserveLevel(stale)
             runtime.unobserveLevel(wrongItem)
+            runtime.unobserve(trackStateChanges)
+            runtime.invalidate()
             runtime.signOut(emptySet())
         }
     }
