@@ -56,7 +56,7 @@ export type WorkspaceCloud = {
   refreshItems?(contextId: Id): Promise<CloudSnapshot<ItemRecord>>;
   setNetworkEnabled?(enabled: boolean): Promise<void>;
   setContextPinned?(contextId: Id, pinned: boolean): Promise<void>;
-  renameContext(contextId: Id, title: string): Promise<void>;
+  renameContext(contextId: Id, title: string, from?: "voice-draft"): Promise<void>;
   deleteContext(contextId: Id): Promise<void>;
   deleteItem(contextId: Id, itemId: Id, deleteEmptyContext?: boolean): Promise<void>;
   attachmentBytes(contextId: Id, itemId: Id, content: Extract<Content, { kind: "attachment" }>): Promise<Uint8Array>;
@@ -557,6 +557,28 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
     if (selected.unread) setContexts((current) => current.map((context) => context.id === selectedId ? { ...context, unread: false } : context));
   }, [contexts, readKey, selectedId]);
 
+  const draftTitlesInFlight = useRef(new Set<Id>());
+  const drafts = navigation.selectedRef.current.drafts;
+  useEffect(() => {
+    if (!isLive()) return;
+    for (const context of contexts) {
+      const draft = drafts[context.id];
+      if (context.syncState !== "synced" || deleted.current.has(context.id)) continue;
+      if (context.id === navigation.selectedRef.current.id && location.pathname === "/") history.replaceState({}, "", `/contexts/${context.id}`);
+      if (!draft?.local) continue;
+      const finish = () => {
+        const current = navigation.selectedRef.current;
+        if (!isLive() || deleted.current.has(context.id) || !current.drafts[context.id]?.local || current.drafts[context.id]?.title !== draft.title) return;
+        navigation.commit(context.id);
+      };
+      if (draft.title === "New context") { finish(); continue; }
+      if (!online || draftTitlesInFlight.current.has(context.id)) continue;
+      draftTitlesInFlight.current.add(context.id);
+      void services.cloud.renameContext(context.id, draft.title, "voice-draft").then(finish).catch(() => {
+        if (isLive()) setError("Could not sync the name chosen for this chat. Retry when online.");
+      }).finally(() => draftTitlesInFlight.current.delete(context.id));
+    }
+  }, [contexts, drafts, isLive, navigation.commit, navigation.selectedRef, online, services.cloud]);
   const selectedContextConfirmed = selectedId !== undefined && confirmedContextIds.has(selectedId);
   const selectedOrigin = contexts.find(context => context.id === selectedId)?.originDeviceId;
   const createsVoiceContext = !selectedContextConfirmed && Boolean(navigation.selectedRef.current.drafts[selectedId]?.local ||
@@ -1226,7 +1248,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
     if (deleted.current.has(target.id)) { setDialogError("This chat has been deleted."); return; }
     setDialogBusy(true); setDialogError(undefined);
     try {
-      if (navigation.selectedRef.current.drafts[target.id]?.local) navigation.patchFor(target.id, { title });
+      if (!confirmedContextIds.has(target.id) && navigation.selectedRef.current.drafts[target.id]?.local) navigation.patchFor(target.id, { title });
       else await services.cloud.renameContext(target.id, title);
       if (!isLive()) return;
       setContexts(current => current.map(context => context.id === target.id ? { ...context, title } : context));

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ContextWorkspace, type WorkspaceServices } from "./App.js";
 import { ContextOperations } from "./operations.js";
@@ -48,9 +48,11 @@ function renderAndroidRecorder(contexts: ContextRecord[] = []) {
     addListener: async (_event, listener) => { emit = listener; return { async remove() { emit = undefined; } }; },
   };
   localStorage.setItem(`mdc-voice-intro:${outbox.namespace}:${device.id}`, "1");
+  const rename = vi.fn(async () => {});
+  let publishContexts: (records: ContextRecord[]) => void;
   const services: WorkspaceServices = { platformKind: "android", accessMode: "own", viewer, device, outbox, nativeVoice: voice,
-    cloud: { subscribeContexts: emit => { emit({ records: contexts, fromCache: false, hasPendingWrites: false }); return () => {}; }, subscribeItems: () => () => {},
-      async renameContext() {}, async deleteContext() {}, async deleteItem() {}, async attachmentBytes() { return new Uint8Array(); } },
+    cloud: { subscribeContexts: notify => { publishContexts = records => notify({ records, fromCache: false, hasPendingWrites: false }); publishContexts(contexts); return () => {}; }, subscribeItems: () => () => {},
+      renameContext: rename, async deleteContext() {}, async deleteItem() {}, async attachmentBytes() { return new Uint8Array(); } },
     remove: (contextId, itemId, empty, local) => operations.remove(contextId, itemId, empty, local),
     async drain() {}, async copyText() {}, async copyFile() {}, async saveFile() { return true; }, async signOut() {},
   };
@@ -61,7 +63,13 @@ function renderAndroidRecorder(contexts: ContextRecord[] = []) {
     await screen.findByRole("button", { name: "Delete Voice note.m4a" });
     return state.pending.find(record => record.itemId !== foreignItemId)!;
   };
-  return { capture, container, outbox, read, remove, setOnline };
+  const syncVoice = (contextId: string, title: string) => act(() => {
+    const accepted = state.pending.filter(item => item.contextId === contextId);
+    state = { recording: false, pending: state.pending.filter(item => item.contextId !== contextId), accepted };
+    emit?.();
+    publishContexts([...contexts, { id: contextId, title, createdAt: 1, updatedAt: 2, syncState: "synced", originDeviceId: device.id }]);
+  });
+  return { capture, container, outbox, read, remove, setOnline, syncVoice, rename };
 }
 
 it("keeps a local Android recording below pinned chats and above unpinned history", async () => {
@@ -111,4 +119,35 @@ it("hides restricted Android audio and rotates a new offline chat after deleting
   expect(next.contextId).not.toBe(old.contextId);
   expect((await outbox.cancelled()).items).toEqual([{ contextId: old.contextId, itemId: old.itemId }]);
   outbox.close();
+});
+
+it("opens the confirmed voice chat by link and preserves an unsent message alongside its synced title", async () => {
+  const { capture, outbox, syncVoice, rename } = renderAndroidRecorder();
+  try {
+    const { contextId } = await capture();
+    const composer = screen.getByRole("textbox", { name: "Message to yourself" });
+    fireEvent.change(composer, { target: { value: "A draft for later" } });
+    syncVoice(contextId, "A title from the recording");
+    await screen.findByRole("heading", { name: "A title from the recording" });
+    expect((composer as HTMLTextAreaElement).value).toBe("A draft for later");
+    expect(location.pathname).toBe(`/contexts/${contextId}`);
+    fireEvent.click(screen.getByRole("button", { name: "Chat options" }));
+    expect(await screen.findByRole("button", { name: /Copy link/ })).toBeTruthy();
+    expect(rename).not.toHaveBeenCalled();
+  } finally { outbox.close(); }
+});
+
+it("queues the follow-up text in the recording's chat and reopens that same chat after confirmation", async () => {
+  const { capture, outbox, syncVoice } = renderAndroidRecorder();
+  try {
+    const { contextId } = await capture();
+    const composer = screen.getByRole("textbox", { name: "Message to yourself" });
+    fireEvent.change(composer, { target: { value: "Follow-up text" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(async () => expect(await outbox.list()).toMatchObject([{ contextId, content: { text: "Follow-up text" } }]));
+    syncVoice(contextId, "A title from the follow-up");
+    await screen.findByRole("heading", { name: "A title from the follow-up" });
+    expect(location.pathname).toBe(`/contexts/${contextId}`);
+    expect(screen.getByRole("button", { name: /^Play voice note/ })).toBeTruthy();
+  } finally { outbox.close(); }
 });

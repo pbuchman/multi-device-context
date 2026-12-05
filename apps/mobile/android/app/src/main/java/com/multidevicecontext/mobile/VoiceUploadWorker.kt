@@ -212,8 +212,10 @@ internal class VoiceTransport(
         }
         val idToken = response.getString("idToken")
         val claims = JSONObject(String(Base64.decode(idToken.split('.')[1], Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8))
-        if (response.getString("localId") != capture.owner.uid || claims.getString("sub") != capture.owner.uid ||
-            claims.getString("mdcDeviceId") != capture.owner.deviceId) throw VoiceLoginRequired()
+        // signInWithCustomToken returns identity in the ID token claims.
+        if (claims.optString("sub") != capture.owner.uid || claims.optString("mdcDeviceId") != capture.owner.deviceId) {
+            throw VoiceLoginRequired()
+        }
         val lifetime = response.getString("expiresIn").toLong().coerceIn(0, 3600)
         current()
         token = CachedToken(capture.owner, upload.generation, upload.credentialRevision, idToken, now + (lifetime - 60) * 1000)

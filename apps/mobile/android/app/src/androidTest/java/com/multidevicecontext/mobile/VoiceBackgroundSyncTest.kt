@@ -66,7 +66,7 @@ class VoiceBackgroundSyncTest {
                         request.path == "/api/session" -> JSONObject().put("uid", owner.uid).put("device", device)
                             .put("customToken", "synthetic-custom-token")
                         request.path?.startsWith("/v1/accounts:signInWithCustomToken?") == true -> JSONObject()
-                            .put("localId", owner.uid).put("idToken", idToken).put("expiresIn", "3600")
+                            .put("idToken", idToken).put("refreshToken", "synthetic-refresh-token").put("expiresIn", "3600")
                         request.path?.startsWith("/api/contexts/$chatId/voice-notes/") == true -> {
                             val itemId = request.path!!.substringBefore('?').substringAfterLast('/')
                             val acknowledgedId = if (putAttempts.incrementAndGet() == 1) UUID.randomUUID().toString() else itemId
