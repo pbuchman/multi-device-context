@@ -13,6 +13,7 @@ import { FirebaseCloud, type CloudSnapshot } from "./cloud.js";
 import type { ContextRecord, ItemRecord } from "./model.js";
 
 const voiceFixture = new URLSearchParams(window.location.search).has("voice");
+const voiceAndroidLayout = voiceFixture && new URLSearchParams(window.location.search).has("android");
 const deviceColors = new URLSearchParams(window.location.search).has("deviceColors");
 const deviceNames = new URLSearchParams(window.location.search).has("deviceNames");
 const fixtureRequest = async (path: string, init?: RequestInit) => {
@@ -216,6 +217,7 @@ Object.assign(window, { mdcDeviceTest: {
 } });
 const services: WorkspaceServices = {
   profile,
+  ...(voiceAndroidLayout ? { platformKind: "android" as const, async readClipboard() { return { files: [] }; } } : {}),
   ...(voiceCloud && voiceCapture ? { webVoice: voiceCapture, voiceDictionary: voiceCloud, retryTranscription: (contextId: Id, itemId: Id) => voiceCloud.retryTranscription(contextId, itemId) } : {}),
   viewer: { uid: "browser-test", name: viewerName, email: "alex@example.com", ...(avatarUrl ? { avatarUrl } : {}) },
   get device() { return currentDevice; },

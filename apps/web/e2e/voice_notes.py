@@ -2,11 +2,91 @@
 import json
 import os
 import re
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import expect, sync_playwright
 
 BASE_URL = os.environ.get("MDC_E2E_URL", "http://127.0.0.1:4173/e2e.html?voice")
+
+
+def check_compact_voice_layout(browser):
+    screenshots = os.environ.get("MDC_VOICE_LAYOUT_SCREENSHOTS")
+    if screenshots:
+        Path(screenshots).mkdir(parents=True, exist_ok=True)
+
+    for name, width, height, keyboard_height, theme in (
+        ("phone", 393, 740, 470, "dark"),
+        ("car", 960, 480, 340, "light"),
+    ):
+        with browser.new_context(
+            viewport={"width": width, "height": height},
+            permissions=["microphone"],
+            is_mobile=True,
+            has_touch=True,
+            color_scheme=theme,
+        ) as context:
+            page = context.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.on("console", lambda message: errors.append(message.text) if message.type in ("error", "warning") else None)
+            page.goto(f"{BASE_URL}&android", wait_until="networkidle")
+            expect(page).to_have_title("Contexts · UI test")
+            expect(page.get_by_role("heading", name="New chat")).to_be_visible()
+            expect(page.get_by_role("button", name="Paste and send")).to_be_visible()
+            record = page.get_by_role("button", name="Record voice note", exact=True)
+            record_box = record.bounding_box()
+            send = page.get_by_role("button", name="Send", exact=True)
+            context.set_offline(True)
+            record.tap()
+            page.get_by_role("button", name="Continue to microphone").tap()
+            stop = page.get_by_role("button", name="Stop recording")
+            expect(stop).to_be_visible()
+            expect(page.get_by_text("Recording voice note", exact=True)).to_be_visible()
+            expect(page.locator(".voice-recorder-status time")).to_have_text(re.compile(r"^(?!0:00$)\d:\d{2}$"))
+            if screenshots:
+                page.screenshot(path=Path(screenshots) / f"{name}-recording.png")
+            stop_box = stop.bounding_box()
+            send_box = send.bounding_box()
+            assert not stop.inner_text() and stop_box["width"] == record_box["width"], (name, stop_box)
+            assert min(stop_box["width"], stop_box["height"]) >= 48, (name, stop_box)
+            assert stop_box["y"] == send_box["y"] and send_box["x"] - (stop_box["x"] + stop_box["width"]) >= 4, name
+            fill = stop.locator("svg").evaluate("icon => getComputedStyle(icon).fill")
+            red, green, blue = map(int, re.findall(r"\d+", fill))
+            assert red > max(green, blue), (name, fill)
+            stop.press("Enter")
+
+            draft = page.get_by_role("textbox", name="Message to yourself")
+            draft.fill("Sprawdzam, czy mogę pisać podczas synchronizacji nagrania i oczekiwania na transkrypcję.")
+            page.set_viewport_size({"width": width, "height": keyboard_height})
+            status = page.get_by_text("Saved on this device · syncs when online")
+            status.scroll_into_view_if_needed()
+            expect(status).to_be_in_viewport(ratio=1)
+            expect(draft).to_be_focused()
+            expect(send).to_be_in_viewport(ratio=1)
+            if screenshots:
+                expect(page.locator(".toast")).to_be_hidden()
+            if name == "car":
+                page.set_viewport_size({"width": width, "height": height})
+            if screenshots:
+                page.screenshot(path=Path(screenshots) / f"{name}-pending.png")
+            card = page.locator(".voice-card")
+            play = card.get_by_role("button", name=re.compile("Play voice note"))
+            card_box = card.bounding_box()
+            assert play.bounding_box()["x"] == status.bounding_box()["x"], name
+            for label, item in (("playback", play), ("status", status)):
+                box = item.bounding_box()
+                inset = min(box["x"] - card_box["x"], card_box["x"] + card_box["width"] - box["x"] - box["width"],
+                            box["y"] - card_box["y"], card_box["y"] + card_box["height"] - box["y"] - box["height"])
+                assert inset >= 8, (name, label, inset)
+            play.tap()
+            player = card.locator("audio")
+            expect(player).to_be_in_viewport(ratio=1)
+            page.wait_for_function("element => element.readyState >= 2", arg=player.element_handle())
+            if screenshots:
+                page.screenshot(path=Path(screenshots) / f"{name}-playback.png")
+            assert not errors, errors
+
 
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
@@ -127,6 +207,7 @@ with sync_playwright() as playwright:
     expect(second_source).to_be_focused()
     expect(textbox).to_have_value("Keep my separate draft")
     assert not errors, errors
+    check_compact_voice_layout(browser)
     browser.close()
 
-print("Voice notes: keyboard, frozen chat, two Chromium recordings, offline playback/seek, raw upload, delayed claim, retry and linked notes passed")
+print("Voice notes: keyboard, frozen chat, two Chromium recordings, offline playback/seek, raw upload, delayed claim, retry, linked notes and compact phone/car layouts passed")

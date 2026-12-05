@@ -62,7 +62,7 @@ the service is available.
 
 ## Voice notes on the main branch
 
-In a chat, select the microphone beside **Send**. Stop recording to save the
+In a chat, select the microphone beside **Send**. Select the red square to save the
 audio in that chat. Your typed draft stays in the composer. If you record
 offline, the web and desktop apps can upload when you reconnect with the app
 open. Android schedules saved recordings for background upload.
