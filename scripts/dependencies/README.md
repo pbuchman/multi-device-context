@@ -49,7 +49,7 @@ pnpm test:security
 ```
 
 Repair only targets the reviewed minimums: `get-uri>basic-ftp` 6.2.4,
-`@hono/node-server` 2.1.6, `hono` 4.13.17 and `fast-xml-parser` 5.12.0.
+`@hono/node-server` 2.1.6, `hono` 4.13.17 and `fast-xml-parser` 5.12.1.
 New transitive overrides use bounded selectors within those majors. Since pnpm
 matches declared ranges, repair also checks the current lockfile and refuses a
 plan that could downgrade a newer resolution. Existing declarations/overrides

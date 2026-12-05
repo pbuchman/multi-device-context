@@ -30,11 +30,11 @@ test('new selectors constrain the reviewed major and direct declarations advance
   const { manifest } = planRepairs(original());
   assert.equal(manifest.pnpm.overrides['@hono/node-server@>=2.0.0 <2.1.6'], '2.1.6');
   assert.equal(manifest.pnpm.overrides['hono@>=4.0.0 <4.13.17'], '4.13.17');
-  assert.equal(manifest.pnpm.overrides['fast-xml-parser@>=5.0.0 <5.12.0'], '5.12.0');
+  assert.equal(manifest.pnpm.overrides['fast-xml-parser@>=5.0.0 <5.12.1'], '5.12.1');
   const child = { dependencies: { hono: '4.13.12' }, devDependencies: { 'fast-xml-parser': '^5.11.2' } };
   const repaired = planRepairs(child, false);
   assert.equal(repaired.manifest.dependencies.hono, '4.13.17');
-  assert.equal(repaired.manifest.devDependencies['fast-xml-parser'], '^5.12.0');
+  assert.equal(repaired.manifest.devDependencies['fast-xml-parser'], '^5.12.1');
   assert.equal(Object.hasOwn(repaired.manifest, 'pnpm'), false);
 });
 
