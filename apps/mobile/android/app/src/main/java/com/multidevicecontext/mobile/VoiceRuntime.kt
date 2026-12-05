@@ -15,6 +15,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal const val VOICE_SIGN_OUT_REVIEW_PREFIX = "mdc.voice.review:"
 internal class NativeSignOutReviewRequired : IllegalStateException("Local items changed. Review sign-out again.")
 internal class VoiceUnavailable(message: String) : IllegalStateException(message)
 
@@ -42,6 +43,8 @@ internal class VoiceRuntime private constructor(private val context: Context) {
         val generation: Long,
         val selectionRevision: Long,
     )
+    internal data class ReviewPermit(val owner: VoiceOwner, val generation: Long, val token: String)
+
     private data class Receipt(val capture: VoiceCapture, val expiresAt: Long)
     internal class Upload(
         val entry: VoiceEntry, val generation: Long, val deviceVersion: Int, val mode: VoiceAccess, val credentialRevision: Long,
@@ -56,6 +59,8 @@ internal class VoiceRuntime private constructor(private val context: Context) {
     private var scope = loadScope()
     private var verified: Pair<VoiceOwner, Int>? = null
     private var rendererOwner: VoiceOwner? = null
+    private var revocationReview: ReviewPermit? = null
+    private var completedReviewToken: String? = null
     private var credentialRevision = 0L
     private var generation = 0L
     private var selectionRevision = 0L
@@ -117,6 +122,8 @@ internal class VoiceRuntime private constructor(private val context: Context) {
         }
         verified = owner to version
         rendererOwner = owner
+        revocationReview = null
+        completedReviewToken = null
         changed()
     }
 
@@ -148,30 +155,55 @@ internal class VoiceRuntime private constructor(private val context: Context) {
         changed()
     }
 
-    @Synchronized fun invalidateRenderer(owner: VoiceOwner?, binding: Long?) {
+    @Synchronized fun invalidateRenderer(owner: VoiceOwner?, binding: Long?): ReviewPermit? {
         // The current shell may detect a policy change before it binds a chat.
-        if (if (owner == null) verified != null else visible(owner, binding)) invalidate()
+        if (if (owner == null) verified == null else !visible(owner, binding)) return null
+        val reviewOwner = scope?.owner ?: return null
+        invalidate()
+        return ReviewPermit(reviewOwner, generation, VOICE_SIGN_OUT_REVIEW_PREFIX + UUID.randomUUID())
+            .also { revocationReview = it }
+    }
+
+    private fun currentReview(permit: ReviewPermit?) = permit != null && permit == revocationReview &&
+        permit.generation == generation && scope?.owner == permit.owner && scope?.paused == true && verified == null
+
+    @Synchronized fun reviewSignOut(target: VoiceOwner, owner: VoiceOwner?, binding: Long?, permit: ReviewPermit?): JSONObject {
+        val revoked = permit?.takeIf { it.owner == target && currentReview(it) }
+        val authorized = if (owner == null) verified?.first == target else owner == target && visible(owner, binding)
+        if (revoked == null && !authorized) throw VoiceUnavailable("This account's sign-out review has expired.")
+        val pending = JSONArray(outbox.entries(target).map { it.capture.itemId })
+        val active = capture?.takeIf { revoked == null && it.owner == target }?.itemId
+        return JSONObject().put("pending", pending).put("active", JSONArray(listOfNotNull(active)))
+            .put("reviewToken", revoked?.token)
     }
 
     /** Other accounts' held recordings are outside this review and remain private. */
-    @Synchronized fun signOut(reviewedIds: Set<String>) {
+    @Synchronized fun signOut(reviewedIds: Set<String>, reviewToken: String? = null) {
         val before = scope
+        if (before == null && reviewToken != null && reviewToken == completedReviewToken) return
+        val activeReview = revocationReview?.takeIf(::currentReview)
+        if (reviewToken != activeReview?.token) throw NativeSignOutReviewRequired()
         val entries = before?.owner?.let(outbox::entries).orEmpty()
         if (entries.any { it.capture.itemId !in reviewedIds } || capture?.itemId?.let { it !in reviewedIds } == true) {
             throw NativeSignOutReviewRequired()
         }
-        fence()
+        // Already-fenced revoked sessions retain their review token until cleanup succeeds.
+        if (activeReview == null) fence()
         verified = null
         rendererOwner = null
         if (before != null) persistScope(before.copy(destination = null, paused = true))
         entries.forEach(outbox::remove)
         prefs.edit().remove("handsFreeUid").remove("handsFreeDevice").apply()
         persistScope(null)
+        if (activeReview != null) fence()
+        completedReviewToken = reviewToken
         changed()
     }
 
     private fun fence() {
         generation++
+        revocationReview = null
+        completedReviewToken = null
         val oldCapture = capture
         capture = null
         phase = Phase.IDLE
@@ -311,7 +343,15 @@ internal class VoiceRuntime private constructor(private val context: Context) {
     private fun visible(owner: VoiceOwner, binding: Long?) = binding == generation &&
         scope?.owner == owner && rendererOwner == owner
 
-    @Synchronized fun snapshot(owner: VoiceOwner?, binding: Long?, nativeControl: Boolean = false): JSONObject {
+    @Synchronized fun snapshot(
+        owner: VoiceOwner?, binding: Long?, nativeControl: Boolean = false, permit: ReviewPermit? = null,
+    ): JSONObject {
+        if (currentReview(permit)) {
+            val review = requireNotNull(permit)
+            return JSONObject().put("recording", false).put("needsLogin", true).put("pending", JSONArray())
+                .put("heldItemIds", JSONArray(outbox.entries(review.owner).map { it.capture.itemId }))
+                .put("reviewToken", review.token)
+        }
         val current = scope
         val allowed = current != null && (nativeControl || (owner != null && visible(owner, binding)))
         val value = JSONObject().put("recording", allowed && capture != null).put("pending", JSONArray())
@@ -362,8 +402,14 @@ internal class VoiceRuntime private constructor(private val context: Context) {
     @Synchronized fun read(owner: VoiceOwner, binding: Long?, contextId: String, itemId: String, offset: Int, length: Int): ByteArray =
         outbox.read(requireEntry(owner, binding, contextId, itemId), offset, length)
 
-    @Synchronized fun delete(owner: VoiceOwner, binding: Long?, contextId: String, itemId: String) {
-        check(visible(owner, binding))
+    @Synchronized fun delete(owner: VoiceOwner, binding: Long?, contextId: String, itemId: String, forgetContext: Boolean = false) {
+        check(visible(owner, binding) && scope?.paused == false)
+        val current = requireNotNull(scope)
+        val forget = forgetContext && current.destination?.contextId == contextId
+        if (forget) {
+            persistScope(current.copy(destination = null))
+            selectionRevision++
+        }
         val active = capture
         if (active?.owner == owner && active.itemId == itemId && active.destination.contextId == contextId) {
             capture = null
@@ -372,11 +418,13 @@ internal class VoiceRuntime private constructor(private val context: Context) {
             changed()
             return
         }
-        val entry = outbox.find(owner, contextId, itemId)?.takeIf { scope?.permits(it.capture.destination) == true } ?: return
-        uploads.remove(itemId)?.connection?.disconnect()
-        VoiceWork.cancel(context, itemId)
-        outbox.remove(entry)
-        changed()
+        val entry = outbox.find(owner, contextId, itemId)?.takeIf { current.permits(it.capture.destination) }
+        if (entry != null) {
+            uploads.remove(itemId)?.connection?.disconnect()
+            VoiceWork.cancel(context, itemId)
+            outbox.remove(entry)
+        }
+        if (entry != null || forget) changed()
     }
 
     @Synchronized fun retry(owner: VoiceOwner, binding: Long?, contextId: String, itemId: String) {

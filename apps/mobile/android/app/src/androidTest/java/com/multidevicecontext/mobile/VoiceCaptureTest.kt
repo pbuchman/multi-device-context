@@ -161,6 +161,66 @@ class VoiceCaptureTest {
         runtime.signOut(setOf(itemId))
     }
 
+    @Test fun revokedRendererCanReviewQueuedAudioForSignOut() {
+        verify(owner)
+        val binding = runtime.configure(owner, chat)
+        val itemId = recordToQueue(binding)
+        val permit = requireNotNull(runtime.invalidateRenderer(owner, binding))
+        val state = runtime.snapshot(null, null, permit = permit)
+        assertEquals(0, state.getJSONArray("pending").length())
+        assertEquals(itemId, state.getJSONArray("heldItemIds").getString(0))
+        assertFalse(state.has("contextId"))
+        assertFalse(state.optBoolean("handsFreeEnabled"))
+        val review = runtime.reviewSignOut(owner, null, null, permit)
+        assertEquals(itemId, review.getJSONArray("pending").getString(0))
+        assertEquals(0, review.getJSONArray("active").length())
+        val token = review.getString("reviewToken")
+        assertThrows(IllegalStateException::class.java) { runtime.read(owner, binding, chat.contextId, itemId, 0, 32) }
+        assertThrows(VoiceUnavailable::class.java) { runtime.capturePermit(null, null) }
+        assertNull(runtime.acquireUpload(itemId))
+        assertThrows(NativeSignOutReviewRequired::class.java) { runtime.signOut(setOf(itemId)) }
+        assertThrows(NativeSignOutReviewRequired::class.java) { runtime.signOut(emptySet(), token) }
+        runtime.signOut(setOf(itemId), token)
+        assertFalse(runtime.snapshot(null, null, permit = permit).has("heldItemIds"))
+        runtime.signOut(setOf(itemId), token)
+    }
+
+    @Test fun revokedReviewCannotBeUsedAfterRebindOrOwnerSwitch() {
+        verify(owner)
+        val binding = runtime.configure(owner, chat)
+        val itemId = recordToQueue(binding)
+        val permit = requireNotNull(runtime.invalidateRenderer(owner, binding))
+        val other = VoiceOwner("other_synthetic_owner", UUID.randomUUID().toString())
+        assertThrows(VoiceUnavailable::class.java) { runtime.reviewSignOut(other, null, null, permit) }
+        verify(other)
+        val otherBinding = runtime.configure(other, chat)
+        assertFalse(runtime.snapshot(null, null, permit = permit).has("heldItemIds"))
+        assertThrows(VoiceUnavailable::class.java) { runtime.reviewSignOut(owner, other, otherBinding, permit) }
+        assertThrows(NativeSignOutReviewRequired::class.java) { runtime.signOut(setOf(itemId), permit.token) }
+        assertTrue(runtime.canRecord())
+
+        verify(owner)
+        val rebound = runtime.configure(owner, chat)
+        assertFalse(runtime.snapshot(null, null, permit = permit).has("heldItemIds"))
+        assertThrows(NativeSignOutReviewRequired::class.java) { runtime.signOut(setOf(itemId), permit.token) }
+        assertEquals(itemId, runtime.reviewSignOut(owner, owner, rebound, null).getJSONArray("pending").getString(0))
+        runtime.signOut(setOf(itemId))
+    }
+
+    @Test fun deletingFreshDestinationFencesPendingGestureAndOnlyForgetsExactChat() {
+        verify(owner)
+        val binding = runtime.configure(owner, chat)
+        val itemId = recordToQueue(binding)
+        val permit = runtime.capturePermit(owner, binding)
+        runtime.delete(owner, binding, UUID.randomUUID().toString(), itemId, forgetContext = true)
+        runtime.requireCapturePermit(permit, owner, binding)
+        runtime.delete(owner, binding, chat.contextId, itemId, forgetContext = true)
+        assertFalse(runtime.canRecord())
+        assertThrows(VoiceUnavailable::class.java) { runtime.requireCapturePermit(permit, owner, binding) }
+        assertEquals(0, runtime.snapshot(owner, binding).getJSONArray("pending").length())
+        runtime.signOut(emptySet())
+    }
+
     private fun recordToQueue(binding: Long): String =
         ActivityScenario.launch(VoiceLauncherActivity::class.java).use {
             onView(withText(R.string.voice_record)).perform(click())

@@ -19,6 +19,7 @@ class MdcVoicePlugin : Plugin() {
     private lateinit var runtime: VoiceRuntime
     private var owner: VoiceOwner? = null
     private var binding: Long? = null
+    private var review: VoiceRuntime.ReviewPermit? = null
     private var awaitingPermission: VoiceRuntime.CapturePermit? = null
     private val listener = {
         if (trustedShell()) notifyListeners("voiceChanged", snapshot())
@@ -40,7 +41,7 @@ class MdcVoicePlugin : Plugin() {
         return url.scheme == allowed.scheme && url.encodedAuthority == allowed.encodedAuthority
     }
 
-    private fun snapshot() = JSObject(runtime.snapshot(owner, binding).toString())
+    private fun snapshot() = JSObject(runtime.snapshot(owner, binding, permit = review).toString())
 
     private fun action(call: PluginCall, block: () -> Unit) {
         activity.runOnUiThread {
@@ -60,16 +61,23 @@ class MdcVoicePlugin : Plugin() {
             requireNotNull(call.getString("contextId")), requireNotNull(call.getBoolean("createsContext")), call.getString("originDeviceId"),
         ))
         owner = user
+        review = null
         call.resolve(snapshot())
     }
 
     @PluginMethod fun state(call: PluginCall) = action(call) { call.resolve(snapshot()) }
 
     @PluginMethod fun invalidate(call: PluginCall) = action(call) {
-        runtime.invalidateRenderer(owner, binding)
+        review = runtime.invalidateRenderer(owner, binding) ?: review
         owner = null
         binding = null
+        awaitingPermission = null
         call.resolve()
+    }
+
+    @PluginMethod fun reviewSignOut(call: PluginCall) = action(call) {
+        val target = VoiceOwner(requireNotNull(call.getString("uid")), requireNotNull(call.getString("deviceId")))
+        call.resolve(JSObject(runtime.reviewSignOut(target, owner, binding, review).toString()))
     }
 
     @PluginMethod fun openShortcutSettings(call: PluginCall) = action(call) {
@@ -123,7 +131,7 @@ class MdcVoicePlugin : Plugin() {
     }
 
     @PluginMethod fun delete(call: PluginCall) = withItem(call) { user, contextId, itemId ->
-        runtime.delete(user, binding, contextId, itemId)
+        runtime.delete(user, binding, contextId, itemId, call.getBoolean("forgetContext") == true)
         call.resolve()
     }
 

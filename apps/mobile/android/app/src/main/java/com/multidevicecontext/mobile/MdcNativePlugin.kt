@@ -72,16 +72,33 @@ class MdcNativePlugin:Plugin() {
   call.resolve(JSObject().put("id",id).put("name","${Build.MANUFACTURER} ${Build.MODEL}".take(80)))
  }
  @PluginMethod fun getAccessToken(call:PluginCall) { auth.token(call) }
+ @PluginMethod fun getPendingSignOutIds(call:PluginCall) = background(call) {
+  val pending=inbox.pending()
+  val ids=JSArray((0 until pending.length()).map { pending.getJSONObject(it).getString("id") })
+  call.resolve(JSObject().put("ids",ids))
+ }
  @PluginMethod fun signOut(call:PluginCall) {
   worker.execute { try {
   val values=call.getArray("reviewedNativeIds") ?: JSArray()
   require(values.length()<=4096)
-  val reviewed=(0 until values.length()).map { values.getString(it).also { id -> require(UUID.fromString(id).toString()==id) } }.toSet()
+  val reviewed=mutableSetOf<String>()
+  var reviewToken:String?=null
+  for(i in 0 until values.length()) {
+   val value=values.getString(i)
+   if(value.startsWith(VOICE_SIGN_OUT_REVIEW_PREFIX)) {
+    val nonce=value.removePrefix(VOICE_SIGN_OUT_REVIEW_PREFIX)
+    require(reviewToken==null && UUID.fromString(nonce).toString()==nonce)
+    reviewToken=value
+   } else {
+    require(UUID.fromString(value).toString()==value)
+    reviewed.add(value)
+   }
+  }
   inbox.signOut(reviewed) {
    // SecureCredentialsManager.clearCredentials is synchronous. No UI path
    // takes the inbox monitor: receiving intents reads only a volatile epoch.
    val invalidation=FutureTask<Unit> {
-    VoiceRuntime.get(context).signOut(reviewed)
+    VoiceRuntime.get(context).signOut(reviewed,reviewToken)
     NativeRuntime.installation.session.invalidate();transferGeneration++;auth.signOut()
    }
    activity.runOnUiThread(invalidation)
