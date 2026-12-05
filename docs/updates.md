@@ -28,8 +28,8 @@ session's busy controls.
 Android contains its interface inside the APK. Updating the hosted website does
 not update that interface. Desktop uses the hosted interface and a separately
 installed native shell. A feature that needs new native permissions also needs
-a compatible desktop installer. The v0.7.4 installers predate the main-branch
-[voice recording support](voice-notes.md).
+a compatible desktop installer. The v0.8.0 and later installers support
+[voice recording](voice-notes.md).
 No update requires deleting application data, clearing the keychain, removing
 quarantine attributes, or disabling operating-system protections.
 
@@ -141,11 +141,11 @@ registration requires one. Verify public `uiBuild` and served asset hashes
 against the exact candidate, readiness, and older client compatibility. Then
 publish the complete release as a **prerelease**.
 
-For the 0.8.0 candidate, verify that Android code 27 updates the official
-0.7.4/code 26 installation in place with the existing package ID and signing
+For the 0.8.1 candidate, verify that Android code 28 updates the official
+0.8.0/code 27 installation in place with the existing package ID and signing
 key. Check that queued work survives. Record the certificate digest and verify
-the exact APK bytes before publication. Voice recording also changes the
-Electron shell, so verify the upgrade from the previous desktop installers.
+the exact APK bytes before publication. Verify the upgrade from the previous
+desktop installers.
 
 The 0.7.4 release used Android code 26 after 0.7.3/code 25. Earlier compatible
 signed codes 15–23 were also eligible for in-place updates. Affected 0.6.3

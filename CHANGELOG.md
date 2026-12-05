@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### 0.8.1 — Voice note recovery
+
+- Resume queued Android voice uploads when the app returns to the foreground or
+  reconnects. An interrupted upload can retry, and pending voice chats stay
+  visible below pinned chats.
+- When a recording starts a chat, give it the initial title **Voice note** and
+  use the beginning of the first transcript as its title once processing
+  finishes. Preserve titles set by the user.
+
 ### 0.8.0 — Voice notes
 
 - Save recorded audio in the conversation, including offline. After upload, a
