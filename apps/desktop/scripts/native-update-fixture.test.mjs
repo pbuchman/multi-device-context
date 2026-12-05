@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
+import { finished } from "node:stream/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
@@ -42,7 +43,8 @@ test("reads the newly installed archive after A is replaced at the same path", a
       await mkdir(source);
       await writeFile(join(source, "package.json"), JSON.stringify({ version }));
       if (version === "1.0.0") await writeFile(join(source, "before.txt"), "A-only content");
-      await asar.createPackage(source, archive);
+      // asar 3 returns the output stream just after end(), before pending writes finish.
+      await finished(await asar.createPackage(source, archive));
       assert.equal(readArchiveManifest(archive, asar).version, version);
     }
   } finally { asar.uncache(archive); await rm(parent, { recursive: true, force: true }); }

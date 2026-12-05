@@ -51,7 +51,14 @@ def check_meter(browser, name, viewport, reduced_motion, color_scheme):
             ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].filter(mime => MediaRecorder.isTypeSupported(mime)),
         })""")
         assert support["secure"] and support["formats"] and support["audioContext"] == "function", (BROWSER, browser.version, support)
-        context.set_offline(True)
+        if BROWSER == "webkit":
+            # Playwright's WebKit offline emulation also makes local Blob reads fail.
+            page.evaluate("""() => {
+              Object.defineProperty(navigator, 'onLine', { value: false });
+              window.dispatchEvent(new Event('offline'));
+            }""")
+        else:
+            context.set_offline(True)
         page.get_by_role("button", name="Record voice note", exact=True).click()
         page.get_by_role("button", name="Continue to microphone").click()
 
