@@ -1,4 +1,4 @@
-import { onlyAudio, trustedMicrophoneFrame } from "./microphone.js";
+import { onlyAudio, trustedMicrophoneFrame, trustedMicrophoneOrigin } from "./microphone.js";
 import { DesktopCommands, applicationMenu } from "./commands.js";
 import { exchangeInstallationSession, accessPanelUrl } from "./installation.js";
 import {
@@ -228,7 +228,7 @@ async function start(): Promise<void> {
   });
   session.defaultSession.setPermissionCheckHandler((contents, permission, requestingOrigin, details) =>
     microphoneAllowed && permission === "media" && details.mediaType === "audio" &&
-    requestingOrigin === MDC_APP_ORIGIN && !!window && !window.isDestroyed() &&
+    trustedMicrophoneOrigin(requestingOrigin, MDC_APP_ORIGIN) && !!window && !window.isDestroyed() &&
     contents === window.webContents && trustedMicrophoneFrame(details, MDC_APP_ORIGIN));
   session.defaultSession.on("will-download", (event) => event.preventDefault());
   window = new BrowserWindow({

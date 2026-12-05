@@ -5,6 +5,8 @@ describe("desktop microphone", () => {
   it("allows only the trusted top-level application page", () => {
     const frame = { isMainFrame: true, requestingUrl: origin + "/context/abc", securityOrigin: origin };
     expect(trustedMicrophoneFrame(frame, origin)).toBe(true);
+    expect(trustedMicrophoneFrame({ ...frame, securityOrigin: origin + "/" }, origin)).toBe(true);
+    expect(trustedMicrophoneFrame({ ...frame, securityOrigin: origin + "/other" }, origin)).toBe(false);
     for (const change of [{isMainFrame: false}, {requestingUrl: "file:///recovery.html"}, {securityOrigin: origin + ".evil"}, {requestingUrl: origin + ".evil"}]) {
       expect(trustedMicrophoneFrame({...frame, ...change}, origin)).toBe(false);
     }
