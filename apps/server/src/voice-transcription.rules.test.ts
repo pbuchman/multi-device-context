@@ -1,4 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { Readable } from "node:stream";
 import { deleteApp, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
@@ -148,6 +153,26 @@ it("restricts dictionaries to full devices, compares revisions and uses the capt
   await expect(store.putDictionary(identity(), { ...value, revision: 1 })).rejects.toMatchObject({ statusCode: 403 });
   await put(); const api = provider(); await new TranscriptionWorker(store, api).runPass();
   expect(api.submitJob.mock.calls[0]?.[1]).toEqual(value.entries);
+});
+it("imports a protected handoff once for a registered owner and preserves existing pronunciation hints", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "mdc-import-"));
+  const path = join(dir, "handoff.json");
+  const existing = { content: "Fikcja", sounds_like: ["fik cja"] };
+  await store.putDictionary(identity(), { revision: 0, entries: [existing] });
+  const payload = JSON.stringify([{ phrase: existing.content }, { phrase: "Testowy zapis" }]);
+  const args = ["--experimental-strip-types", "scripts/operations/voice-dictionary.mjs", "--handoff", path,
+    "--apply", "--project", "demo-mdc", "--owner"];
+  try {
+    await writeFile(path, JSON.stringify({ schemaVersion: 1, dictionary: { format: "json", payloadBase64: Buffer.from(payload).toString("base64") },
+      speechmatics: { apiKey: "synthetic-only" } }), { mode: 0o600 });
+    const run = (owner: string) => promisify(execFile)(process.execPath, [...args, owner]);
+    await expect(run("missing-" + uid)).rejects.toThrow();
+    const first = await run(uid);
+    expect(JSON.parse(first.stdout)).toMatchObject({ added: 1, revision: 2 });
+    expect(first.stdout + first.stderr).not.toMatch(/Fikcja|synthetic-only|Testowy zapis/);
+    expect(JSON.parse((await run(uid)).stdout)).toMatchObject({ added: 0, revision: 2 });
+    expect(await store.getDictionary(identity())).toEqual({ revision: 2, entries: [existing, { content: "Testowy zapis" }] });
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });
 it("finishes an interrupted upload from durable private bytes but discards a tombstoned reservation", async () => {
   const { createHash } = await import("node:crypto");
