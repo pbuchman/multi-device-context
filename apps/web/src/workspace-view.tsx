@@ -6,6 +6,8 @@ import type { ContextRecord, ItemRecord } from "./model.js";
 import type { WorkspaceCloud } from "./App.js";
 import { AttachmentPreview } from "./media.js";
 import { AccountAvatar } from "./account-avatar.js";
+import { VoicePlayback, VoiceRecorderStatus } from "./voice-view.js";
+import type { CaptureState } from "./voice-capture.js";
 
 const paths = {
   pin: "M9 3h6l-1 6 4 4v2h-5v7l-2-2v-5H6v-2l4-4-1-6Z",
@@ -16,6 +18,8 @@ const paths = {
   edit: "M13 5H5v14h14v-8M10 14l1-4 8-8 3 3-8 8-4 1Z", stack: "M4 4h12v12H4zM9 20h11V9",
   file: "M6 2h8l4 4v16H6zM14 2v5h4M9 12h6M9 16h5", save: "M12 3v12M7 10l5 5 5-5M4 17v4h16v-4",
   share: "M9 6h12v12M21 6 9 18M15 3H3v18h12", code: "m7 6-6 6 6 6M17 6l6 6-6 6M14 3l-4 18",
+  mic: "M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0V5ZM5 11v1a7 7 0 0 0 14 0v-1M12 19v3M9 22h6",
+  stop: "M7 7h10v10H7z",
   trash: "M3 5h18M9 5V2h6v3M5 5l1 16h12l1-16M10 9v8M14 9v8", link: "m9 15 6-6M8 8l3-3a5 5 0 0 1 7 7l-2 2M16 16l-3 3a5 5 0 0 1-7-7l2-2",
   settings: "m10 3 1-2h2l1 2 2 1 2-1 2 2-1 2 1 2 2 1v2l-2 1-1 2 1 2-2 2-2-1-2 1-1 2h-2l-1-2-2-1-2 1-2-2 1-2-1-2-2-1v-2l2-1 1-2-1-2 2-2 2 1 2-1M15 11a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
 } as const;
@@ -67,19 +71,19 @@ function originStyle(origin: ContextOrigin | undefined): CSSProperties | undefin
   return { "--origin-light": palette[0], "--origin-light-active": palette[1], "--origin-dark": palette[2], "--origin-dark-active": palette[3] } as CSSProperties;
 }
 
-export function ChatSidebar({ elementRef, compact, open, contexts, origins = EMPTY_ORIGINS, selectedId, search, onSearch, onSelect, onNew, onClose, onOptions, onContextMenu, onSettings, onRefresh, refreshing, blocked, name, email, avatarUrl }: {
+export function ChatSidebar({ elementRef, compact, open, contexts, origins = EMPTY_ORIGINS, selectedId, search, onSearch, onSelect, onNew, onClose, onOptions, onContextMenu, onSettings, onRefresh, refreshing, blocked, navigationBlocked, name, email, avatarUrl }: {
   elementRef: RefObject<HTMLElement | null>; compact: boolean; open: boolean; contexts: ContextRecord[]; origins?: ReadonlyMap<string, ContextOrigin>; selectedId: string; search: string; onSearch(value: string): void;
-  onSelect(id: string): void; onNew(): void; onClose(): void; onOptions(context: ContextRecord, opener: HTMLElement): void; onContextMenu(context: ContextRecord, anchor: { x: number; y: number }, opener: HTMLElement): void; onSettings(): void; onRefresh(): void; refreshing: boolean; blocked: boolean; name: string; email?: string | undefined; avatarUrl?: string | undefined;
+  onSelect(id: string): void; onNew(): void; onClose(): void; onOptions(context: ContextRecord, opener: HTMLElement): void; onContextMenu(context: ContextRecord, anchor: { x: number; y: number }, opener: HTMLElement): void; onSettings(): void; onRefresh(): void; refreshing: boolean; blocked: boolean; navigationBlocked?: boolean; name: string; email?: string | undefined; avatarUrl?: string | undefined;
 }) {
   return <aside ref={elementRef} className="sidebar" aria-label="Chats sidebar" role={compact && open ? "dialog" : undefined} aria-modal={compact && open ? true : undefined}>
     <div className="brand"><span className="brand-mark"><WorkspaceIcon name="stack" /></span><span>Multi Device Context<small>Chat with yourself</small></span><button type="button" className="icon-button drawer-close" aria-label="Close chats menu" onClick={onClose}><WorkspaceIcon name="close" /></button></div>
-    <button type="button" className="new-context" aria-label="New chat" onClick={onNew} disabled={blocked}><WorkspaceIcon name="edit" />New chat</button>
+    <button type="button" className="new-context" aria-label="New chat" onClick={onNew} aria-disabled={navigationBlocked || undefined} disabled={blocked}><WorkspaceIcon name="edit" />New chat</button>
     <div className="search"><WorkspaceIcon name="search" /><input type="text" role="searchbox" aria-label="Search chat titles" placeholder="Search chats" value={search} onChange={event => onSearch(event.target.value)} />{search ? <button type="button" className="icon-button" aria-label="Clear search" onClick={() => onSearch("")}><WorkspaceIcon name="close" /></button> : null}</div>
     <div className="context-list-wrap"><div className="sidebar-label"><span>{refreshing ? "Refreshing…" : "Your chats"}</span><button className="icon-button refresh" type="button" aria-label="Refresh chats and messages" disabled={refreshing || blocked} aria-busy={refreshing} onClick={onRefresh}><WorkspaceIcon name="refresh" /></button></div>
       <nav className="context-list" aria-label="Your chats">{contexts.length ? contexts.map(context => <div className={`context-row ${context.id === selectedId ? "selected" : ""}`} key={context.id} data-origin-color={contextOrigin(context, origins)?.colorIndex} style={originStyle(contextOrigin(context, origins))}
         onContextMenu={event => { if (blocked) return; event.preventDefault(); event.stopPropagation(); const opener = (event.target as HTMLElement).closest("button") ?? event.currentTarget.querySelector("button")!; onContextMenu(context, { x: event.clientX, y: event.clientY }, opener); }}
         onKeyDown={event => { if (blocked || !(event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) return; event.preventDefault(); event.stopPropagation(); const opener = (event.target as HTMLElement).closest("button") ?? event.currentTarget.querySelector("button")!; const rect = opener.getBoundingClientRect(); onContextMenu(context, { x: rect.left, y: rect.bottom }, opener); }}>
-        <button type="button" className="context-select" title={displayTitle(context.title)} aria-label={context.title === "New context" ? "Open new chat" : displayTitle(context.title)} aria-description={[context.pinnedAt != null ? "Pinned chat" : "", context.unread ? "Unread messages" : ""].filter(Boolean).join(". ") || undefined} aria-current={context.id === selectedId ? "page" : undefined} onClick={event => { if (event.ctrlKey) { event.preventDefault(); event.stopPropagation(); onContextMenu(context, { x: event.clientX, y: event.clientY }, event.currentTarget); } else onSelect(context.id); }} disabled={blocked}><span>{displayTitle(context.title)}</span>{context.pinnedAt != null ? <span className="chat-pin" aria-hidden="true"><WorkspaceIcon name="pin" /></span> : null}{context.unread ? <i aria-hidden="true" /> : null}</button>
+        <button type="button" className="context-select" title={displayTitle(context.title)} aria-label={context.title === "New context" ? "Open new chat" : displayTitle(context.title)} aria-description={[context.pinnedAt != null ? "Pinned chat" : "", context.unread ? "Unread messages" : ""].filter(Boolean).join(". ") || undefined} aria-current={context.id === selectedId ? "page" : undefined} aria-disabled={navigationBlocked && context.id !== selectedId || undefined} onClick={event => { if (event.ctrlKey) { event.preventDefault(); event.stopPropagation(); onContextMenu(context, { x: event.clientX, y: event.clientY }, event.currentTarget); } else onSelect(context.id); }} disabled={blocked}><span>{displayTitle(context.title)}</span>{context.pinnedAt != null ? <span className="chat-pin" aria-hidden="true"><WorkspaceIcon name="pin" /></span> : null}{context.unread ? <i aria-hidden="true" /> : null}</button>
         <ContextOptionsButton context={context} sourceLabel={contextSourceLabel(context, origins)} blocked={blocked} onOptions={onOptions} />
       </div>) : <p className="no-results">No chats match this title. Clear your search to see all chats.</p>}</nav>
     </div>
@@ -97,16 +101,54 @@ export function ChatTopbar({ title, status, offline, drawerOpen, menuRef, onMenu
   </header>;
 }
 
-export function ChatMessage({ item, cloud, onCopy, onDelete, onMore, blocked }: { item: ItemRecord; cloud: WorkspaceCloud; onCopy(item: ItemRecord): void; onDelete(item: ItemRecord): void; onMore(item: ItemRecord): void; blocked: boolean }) {
+type VoiceActions = {
+  label: string;
+  load(): Promise<Uint8Array>;
+  playbackBlocked: boolean;
+  canRetryUpload: boolean;
+  retryUpload(): void;
+  uploadLabel?: string;
+  showTranscription?: () => void;
+};
+type TranscriptionActions = {
+  showSource?: () => void;
+  sourceLabel?: string;
+  retry?: () => void;
+  retryStatus?: string;
+};
+
+export function ChatMessage({ item, cloud, onCopy, onDelete, onMore, blocked, playbackBlocked, voice, transcription }: {
+  item: ItemRecord; cloud: WorkspaceCloud; onCopy(item: ItemRecord): void; onDelete(item: ItemRecord): void; onMore(item: ItemRecord): void; blocked: boolean;
+  playbackBlocked?: boolean; voice?: VoiceActions | undefined; transcription?: TranscriptionActions | undefined;
+}) {
   const attachment = item.content.kind === "attachment" ? item.content : undefined;
   const text = item.content.kind !== "attachment" ? item.content.text : "";
-  const isUrl = item.content.kind === "text" && /^https?:\/\/\S+$/.test(text);
+  const isUrl = !item.transcription && item.content.kind === "text" && /^https?:\/\/\S+$/.test(text);
   const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(item.createdAt);
-  return <article className="item-card" data-item-id={item.id}>
+
+  const transcriptionState = item.transcription?.state;
+  const stateLabel = transcriptionState === "processing" ? "Transcription in progress" : transcriptionState === "failed" ? "Transcription failed" : "Transcription";
+  return <article className="item-card" data-item-id={item.id} tabIndex={voice || transcription ? -1 : undefined}>
     {item.content.kind === "code" ? <div className="code-card"><div className="code-label">Code</div><pre>{text}</pre></div>
-      : attachment ? <div className="file-card"><AttachmentPreview item={item} cloud={cloud} onCopy={() => onCopy(item)} blocked={blocked} /><div className="file-detail"><WorkspaceIcon name="file" /><span title={attachment.name}>{attachment.name}<small>{formatFileSize(attachment.size)} · {item.ready ? attachment.contentType : "Uploading"}</small></span></div></div>
-        : isUrl ? <a className="text-card link-card" href={text} target="_blank" rel="noreferrer">{text}</a> : <div className="text-card">{text}</div>}
-    <div className="item-actions"><span className="item-meta" title={`${item.device.name} · ${time}`}>{item.syncState === "pending" ? "Pending · " : item.syncState === "failed" || item.syncState === "paused" ? "Not sent · " : ""}{item.device.name} · {time}</span>
+      : voice ? <div className="file-card voice-card">
+        <div className="file-detail"><WorkspaceIcon name="mic" /><span>Voice note<small>{attachment ? formatFileSize(attachment.size) : ""}</small></span></div>
+        <VoicePlayback item={item} label={`voice note from ${voice.label}`} load={voice.load} disabled={voice.playbackBlocked || blocked} />
+        {voice.uploadLabel ? <p className="voice-detail" role="status">{voice.uploadLabel}</p> : null}
+        {voice.showTranscription ? <button type="button" className="voice-action" disabled={blocked} onClick={voice.showTranscription}>Go to transcription</button> : null}
+        {voice.canRetryUpload ? <button type="button" className="voice-action" disabled={blocked} onClick={voice.retryUpload}>Retry upload</button> : null}
+      </div>
+      : attachment ? <div className="file-card"><AttachmentPreview item={item} cloud={cloud} onCopy={() => onCopy(item)} blocked={blocked} playbackBlocked={playbackBlocked} /><div className="file-detail"><WorkspaceIcon name="file" /><span title={attachment.name}>{attachment.name}<small>{formatFileSize(attachment.size)} · {item.ready ? attachment.contentType : "Uploading"}</small></span></div></div>
+      : transcription ? <div className="text-card transcription-card">
+        <div className={`transcription-label${transcriptionState === "failed" ? " voice-error" : ""}`} role="status">{stateLabel}</div>
+        {transcriptionState !== "processing" ? <div className="transcription-text">{text}</div> : null}
+        {transcription.showSource || transcription.retry ? <div className="transcription-actions">
+          {transcription.showSource ? <button type="button" className="voice-action" disabled={blocked} onClick={transcription.showSource}>Go to voice note · {transcription.sourceLabel}</button> : null}
+          {transcription.retry ? <button type="button" className="voice-action" disabled={blocked || transcription.retryStatus === "Requesting retry…"} onClick={transcription.retry}>Retry transcription</button> : null}
+        </div> : null}
+        {transcription.retryStatus ? <p className="voice-detail" role="status">{transcription.retryStatus}</p> : null}
+      </div>
+      : isUrl ? <a className="text-card link-card" href={text} target="_blank" rel="noreferrer">{text}</a> : <div className="text-card">{text}</div>}
+    <div className="item-actions"><span className="item-meta" title={voice?.label ?? `${item.device.name} · ${time}`}>{!voice && item.syncState === "pending" ? "Pending · " : !voice && (item.syncState === "failed" || item.syncState === "paused") ? "Not sent · " : ""}{voice?.label ?? `${item.device.name} · ${time}`}</span>
       <button type="button" className="icon-button" aria-label={attachment ? `Copy ${attachment.name}` : "Copy message"} title="Copy to this device" disabled={blocked || (!!attachment && !item.ready)} onClick={() => onCopy(item)}><WorkspaceIcon name="copy" /></button>
       <button type="button" className="icon-button danger" aria-label={attachment ? `Delete ${attachment.name}` : "Delete message"} title="Delete" disabled={blocked} onClick={() => onDelete(item)}><WorkspaceIcon name="trash" /></button>
       <button type="button" className="icon-button" aria-label={attachment ? `Options for ${attachment.name}` : "Message options"} disabled={blocked} onClick={() => onMore(item)}><WorkspaceIcon name="more" /></button>
@@ -114,16 +156,18 @@ export function ChatMessage({ item, cloud, onCopy, onDelete, onMore, blocked }: 
   </article>;
 }
 
-export function ChatComposer({ text, code, android, nativeClipboard, blocked, sending, textareaRef, onText, onPaste, onKey, onAdd, onCodeOff, onFastPaste, onSend }: {
+export function ChatComposer({ text, code, android, nativeClipboard, blocked, sending, textareaRef, onText, onPaste, onKey, onAdd, onCodeOff, onFastPaste, onSend, voice }: {
   text: string; code: boolean; android: boolean; nativeClipboard: boolean; blocked: boolean; sending: boolean; textareaRef: RefObject<HTMLTextAreaElement | null>;
   onText(value: string): void; onPaste(event: ClipboardEvent<HTMLTextAreaElement>): void; onKey(event: KeyboardEvent<HTMLTextAreaElement>): void;
   onAdd(): void; onCodeOff(): void; onFastPaste(): void; onSend(): void;
+  voice?: { state: CaptureState; disabled: boolean; toggle(): void; retry(): void; discard?: () => void; target?: { title: string; open(): void } } | undefined;
 }) {
   useLayoutEffect(() => {
     const element = textareaRef.current; if (!element) return;
     const grow = () => { element.style.height = "auto"; element.style.height = `${Math.max(48, Math.min(element.scrollHeight, 160, (window.visualViewport?.height ?? window.innerHeight) * 0.25))}px`; };
     grow(); window.addEventListener("resize", grow); return () => window.removeEventListener("resize", grow);
   }, [text, code, textareaRef]);
+  const recording = voice?.state.phase === "recording";
   return <div className="composer-wrap"><div className={`composer ${code ? "code-mode" : ""}`}>
     {code ? <div className="code-indicator"><span>Code mode</span><button type="button" className="icon-button" aria-label="Turn off code mode" disabled={blocked} onClick={onCodeOff}><WorkspaceIcon name="close" /></button></div> : null}
     <textarea ref={textareaRef} rows={2} value={text} aria-label="Message to yourself" placeholder={code ? "Write or paste code…" : "Message yourself…"} disabled={blocked} onPointerDown={event => {
@@ -135,9 +179,13 @@ export function ChatComposer({ text, code, android, nativeClipboard, blocked, se
       field.focus();
       field.setSelectionRange(field.value.length, field.value.length);
     }} onChange={event => onText(event.target.value)} onPaste={onPaste} onKeyDown={onKey} />
+    {voice ? <VoiceRecorderStatus state={voice.state} onRetry={voice.retry} onDiscard={voice.discard} target={voice.target} /> : null}
     <div className="composer-tools"><button type="button" className="icon-button" aria-label="Add files or code" aria-haspopup="dialog" disabled={blocked} onClick={onAdd}><WorkspaceIcon name="plus" /></button>
       {nativeClipboard ? <button type="button" className="paste-send" disabled={blocked} onClick={onFastPaste}><WorkspaceIcon name="paste" />Paste and send</button> : null}
+      {voice ? <button type="button" className={`icon-button voice-mic${recording ? " voice-mic-recording" : ""}`} aria-label={recording ? "Stop recording" : "Record voice note"} title={recording ? "Stop recording" : "Record voice note (up to 5 minutes)"}
+        aria-describedby={recording ? undefined : "voice-recording-description"} disabled={blocked || voice.disabled} onClick={voice.toggle}><WorkspaceIcon name={recording ? "stop" : "mic"} />{recording ? <span>Stop</span> : null}</button> : null}
       <button type="button" className="send" aria-label="Send" title="Send message" disabled={blocked || sending || !text.length} onClick={onSend}><WorkspaceIcon name="send" /></button>
     </div>
+    {voice ? <span id="voice-recording-description" className="voice-sr-only">Voice notes can record up to five minutes. After syncing, audio is sent for transcription with your account’s dictionary hints.</span> : null}
   </div><div className="composer-note">{android ? "Chat with yourself · Your devices" : code ? "Enter for a new line · Ctrl/⌘+Enter to send" : "Enter to send · Shift+Enter for a new line"}</div></div>;
 }

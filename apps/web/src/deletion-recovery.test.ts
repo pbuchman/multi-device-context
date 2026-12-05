@@ -1,4 +1,5 @@
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
+import { ContextOperations } from "./operations.js";
 import { IDBFactory } from "fake-indexeddb";
 import { DurableOutbox, PublishFailure } from "./outbox.js";
 import { applyLocalAccess } from "./local-access.js";
@@ -63,4 +64,25 @@ it.each([false, true])("preserves recovery committed by another tab during expli
   expect(await second.recoverLegacyDeletions()).toBe(0);
   expect(await first.deletions()).toEqual([expect.objectContaining({ recoveryVersion: 1, paused: true, errorCategory: "access", httpStatus: 404 })]);
   first.close(); second.close();
+});
+
+it("stages a native voice tombstone before touching the only local recording", async () => {
+  const box = new DurableOutbox({ projectId: "voice-deletion", uid: crypto.randomUUID() });
+  const contextId = crypto.randomUUID(), itemId = crypto.randomUUID();
+  const deleteItem = vi.fn(async () => {});
+  const cloud = { deletionMarkers: async () => ({ contexts: [], items: [] }), publish: async () => {}, deleteItem, deleteContext: async () => {} };
+  const operations = new ContextOperations(box, cloud);
+  const nativeDelete = vi.fn(async () => {
+    expect(await box.deletions()).toMatchObject([{ contextId, itemId }]);
+    expect(await box.cancelled()).toMatchObject({ items: [{ contextId, itemId }] });
+    expect(deleteItem).not.toHaveBeenCalled();
+    throw new Error("Native app closed after local commit");
+  });
+  await expect(operations.remove(contextId, itemId, false, { locallyCreated: true, afterStage: nativeDelete })).rejects.toThrow("Native app closed");
+  expect(nativeDelete).toHaveBeenCalledOnce();
+  expect(await box.deletions()).toMatchObject([{ contextId, itemId }]);
+  await new ContextOperations(box, cloud).runner.drain();
+  expect(deleteItem).toHaveBeenCalledWith(contextId, itemId, false);
+  expect(await box.deletions()).toEqual([]);
+  box.close();
 });

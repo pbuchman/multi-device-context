@@ -4,11 +4,11 @@ import type { ShareDraft } from "./model.js";
 import type { ActiveSession } from "./auth.js";
 import { NativeSignOutReviewRequired } from "./platform.js";
 import { applyLocalAccess } from "./local-access.js";
-const state = vi.hoisted(() => ({ device: { id: "11111111-1111-4111-8111-111111111111", name: "Verified Phone", platform: "android" as const, mode: "all" as "own" | "all", version: 1, createdAt: 1, updatedAt: 1 }, listener: undefined as undefined | ((value: unknown) => void), failed: undefined as undefined | (() => void), deleteItem: vi.fn(async()=>{}), publish: vi.fn(async()=>{}), invalidated: vi.fn() }));
+const state = vi.hoisted(() => ({ device: { id: "11111111-1111-4111-8111-111111111111", name: "Verified Phone", platform: "android" as const, mode: "all" as "own" | "all", version: 1, createdAt: 1, updatedAt: 1 }, listener: undefined as undefined | ((value: unknown) => void), failed: undefined as undefined | ((error?: Error) => void), deleteItem: vi.fn(async()=>{}), publish: vi.fn(async()=>{}), invalidated: vi.fn() }));
 vi.mock("./history.js",()=>({prepareHistory:async()=>{}}));
 vi.mock("./cloud.js",async importOriginal=>({ ...await importOriginal<typeof import("./cloud.js")>(), FirebaseCloud: class {
  constructor(){} refreshContexts=async()=>({records:[],fromCache:false,hasPendingWrites:false}); refreshDevice=async()=>state.device;
- subscribeDevice=(emit:(value:unknown)=>void,fail:()=>void)=>{state.listener=emit;state.failed=fail;return()=>{state.listener=undefined;state.failed=undefined;}};
+ subscribeDevice=(emit:(value:unknown)=>void,fail:(error:Error)=>void)=>{state.listener=emit;state.failed=(error = new Error("Unavailable"))=>fail(error);return()=>{state.listener=undefined;state.failed=undefined;}};
  deletionMarkers=async()=>({contexts:[],items:[]});publish=state.publish;deleteContext=async()=>{};deleteItem=state.deleteItem;invalidate=state.invalidated;
 } }));
 import { buildServices } from "./App.js";
@@ -97,4 +97,38 @@ it("production initialization resumes legacy deletion only after verified access
  const bundle=await buildServices(active,vi.fn());
  expect(await box.deletions()).toEqual([expect.objectContaining({paused:false,nextAttemptAt:0,recoveryVersion:1})]);
  bundle.dispose();box.close();
+});
+
+it.each([false, true])("offers reviewed local sign-out only after definitive Android access loss (%s)", async definitive => {
+  const active = session();
+  const itemId = crypto.randomUUID();
+  const token = `mdc.voice.review:${crypto.randomUUID()}`;
+  const reviewSignOut = vi.fn(async () => ({ pending: [itemId], active: [], reviewToken: token }));
+  const nativeSignOut = vi.fn(async () => {});
+  const getPendingClipboardShares = vi.fn(async () => []);
+  const getPendingSignOutIds = vi.fn(async () => []);
+  const voice = { reviewSignOut, state: vi.fn(), invalidate: vi.fn(async () => {}), read: vi.fn() };
+  active.platform = { kind: "android", native: { signOut: nativeSignOut, getPendingClipboardShares, getPendingSignOutIds }, voice } as unknown as ActiveSession["platform"];
+  const restart = vi.fn();
+  const bundle = await buildServices(active, restart);
+  const error = Object.assign(new Error("Device access unavailable"), { code: definitive ? "permission-denied" : "unavailable" });
+  state.failed!(error);
+  await bundle.settle();
+  expect(restart).toHaveBeenCalledOnce();
+  if (definitive) {
+    expect(voice.invalidate).toHaveBeenCalledOnce();
+    const flow = bundle.revokedSignOut!;
+    const review = await flow.prepare();
+    expect(review).toMatchObject({ voiceNotes: 1, activeRecordings: 0 });
+    expect(reviewSignOut).toHaveBeenCalledWith({ uid: active.uid, deviceId: active.device.id });
+    expect(nativeSignOut).not.toHaveBeenCalled();
+    expect(await flow.confirm(review)).toEqual({ status: "complete" });
+    expect(nativeSignOut).toHaveBeenCalledWith([itemId, token]);
+    expect(voice.state).not.toHaveBeenCalled();
+    expect(voice.read).not.toHaveBeenCalled();
+  } else {
+    expect(voice.invalidate).not.toHaveBeenCalled();
+    expect(bundle.revokedSignOut).toBeUndefined();
+  }
+  bundle.dispose();
 });

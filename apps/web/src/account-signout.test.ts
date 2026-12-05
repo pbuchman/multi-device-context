@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBObjectStore } from "fake-indexeddb";
+import { NativeSignOutReviewRequired } from "./platform.js";
 import { DraftStore, emptyDraft } from "./drafts.js";
 import { openLocalDatabase, done, result } from "./local-db.js";
 import { createAccountSignOut, SignOutError } from "./account-signout.js";
@@ -159,4 +160,31 @@ describe("account sign-out transaction", () => {
     expect((await drafts.list())[id]?.text).toBe("retained"); expect(await records()).toHaveLength(1);
     expect(await f.flow.retry()).toEqual({ status: "complete" });
   });
+});
+
+it("reviews paused and active voice recordings separately and passes both native IDs", async () => {
+  const f = fixture();
+  const db = await openLocalDatabase();
+  const tx = db.transaction("records", "readwrite"), complete = done(tx);
+  tx.objectStore("records").put({ key: "web-voice", kind: "action", namespace, voiceNote: true });
+  await complete; db.close();
+  const flow = createAccountSignOut({ ...f.ports, readNativeVoice: async () => ({ pending: ["native-voice"], active: ["native-active"] }) });
+  const summary = await flow.prepare();
+  expect(summary).toMatchObject({ webShares: 0, voiceNotes: 2, activeRecordings: 1 });
+  expect(f.ports.signOut).not.toHaveBeenCalled();
+  expect(await flow.confirm(summary)).toEqual({ status: "complete" });
+  expect(f.ports.signOut).toHaveBeenCalledWith(expect.any(Function), ["native-one", "native-voice", "native-active"]);
+});
+
+it("keeps a desktop recording running when native sign-out requires another review", async () => {
+  const f = fixture(), discard = vi.fn();
+  const flow = createAccountSignOut({ ...f.ports, readWebVoice: () => id, discardWebVoice: discard });
+  const summary = await flow.prepare();
+  expect(summary.activeRecordings).toBe(1);
+  f.ports.signOut.mockRejectedValueOnce(new NativeSignOutReviewRequired());
+  const result = await flow.confirm(summary);
+  expect(result).toMatchObject({ status: "changed", summary: { activeRecordings: 1 } });
+  expect(discard).not.toHaveBeenCalled();
+  if (result.status === "changed") await flow.confirm(result.summary);
+  expect(discard).toHaveBeenCalledOnce();
 });

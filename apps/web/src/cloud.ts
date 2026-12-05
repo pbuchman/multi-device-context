@@ -1,6 +1,6 @@
 import { apiUrl } from "./api.js";
 import { liveDocumentQuery } from "./queries.js";
-import { ContextOriginsRequestSchema, ContextOriginsResponseSchema, type ContextOrigin, ContentSchema, DeviceSchema, AccessDeviceSchema, type AccessDevice, type Content, type Device, type Id, type AgentKeyInfo } from "@mdc/contracts";
+import { ContextOriginsRequestSchema, ContextOriginsResponseSchema, type ContextOrigin, ContentSchema, DeviceSchema, AccessDeviceSchema, type AccessDevice, type Content, type Device, type Id, type AgentKeyInfo, IdSchema, VoiceDictionarySchema, type VoiceDictionary } from "@mdc/contracts";
 import type { FirebaseApp } from "firebase/app";
 import {
   collection,
@@ -23,7 +23,7 @@ import {
   type Unsubscribe,
 } from "firebase/firestore";
 
-import type { ContextRecord, ItemRecord } from "./model.js";
+import type { ContextRecord, ItemRecord, Transcription } from "./model.js";
 import { PublishFailure, type QueuedShare } from "./outbox.js";
 
 type ExistingItem = { content: Content; device: Device; ready: boolean };
@@ -135,9 +135,16 @@ function itemFromDocument(contextId: Id, document: QueryDocumentSnapshot<Documen
   const content = ContentSchema.safeParse(data.content);
   const device = DeviceSchema.safeParse(data.device);
   if (!content.success || !device.success || typeof data.ready !== "boolean") return undefined;
+  const state = data.transcription?.state;
+  const source = IdSchema.safeParse(data.transcription?.sourceItemId);
+  const transcription: Transcription | undefined = content.data.kind === "text" && source.success &&
+    (state === "processing" || state === "completed" || state === "failed") && typeof data.transcription.retryable === "boolean"
+    ? { sourceItemId: source.data, state, retryable: data.transcription.retryable } : undefined;
   return {
     id: document.id as Id,
     contextId,
+    ...(data.voiceNote === true && content.data.kind === "attachment" && content.data.contentType.startsWith("audio/") ? { voiceNote: true } : {}),
+    ...(transcription ? { transcription } : {}),
     content: content.data.kind === "attachment" ? { ...content.data, contentType: content.data.contentType.toLowerCase() } : content.data,
     device: device.data,
     createdAt: timestampMillis(data.createdAt),
@@ -155,6 +162,7 @@ function sorted<T extends { id: Id; createdAt: number }>(records: T[], descendin
 export class FirebaseCloud {
   readonly #firestore: Firestore;
   #active = true;
+  readonly #http = new AbortController();
   readonly #listeners = new Set<Unsubscribe>();
   readonly #confirmedPins = new Map<Id, number | null>();
   #networkEnabled = true;
@@ -172,7 +180,7 @@ export class FirebaseCloud {
 
   }
 
-  invalidate(): void { this.#active = false; for (const stop of this.#listeners) stop(); this.#listeners.clear(); }
+  invalidate(): void { this.#active = false; this.#http.abort(); for (const stop of this.#listeners) stop(); this.#listeners.clear(); }
   #current(): void { if (!this.#active) throw new Error("Device access changed. Refresh to continue."); }
   #scope() { return this.device.mode === "own" ? [where("originDeviceId", "==", this.device.id)] : []; }
   #contexts(id?: Id) {
@@ -277,7 +285,8 @@ export class FirebaseCloud {
   async publish(record: QueuedShare): Promise<void> {
     try {
       this.#current();
-      await publishQueuedShare(record, this.#writePort());
+      if (record.voiceNote) await this.#uploadVoice(record);
+      else await publishQueuedShare(record, this.#writePort());
     } catch (error) {
       throw cloudFailure(error);
     }
@@ -346,6 +355,33 @@ export class FirebaseCloud {
     return { contexts: contexts!.docs.map(d => d.id), items: items!.docs.map(d => { const [contextId, itemId] = d.id.split("_"); return { contextId: contextId!, itemId: itemId! }; }) };
   }
 
+  async #uploadVoice(record: QueuedShare) {
+    if (record.content.kind !== "attachment" || !record.bytes || record.bytes.byteLength !== record.content.size) {
+      throw new PublishFailure("Recording bytes are missing or changed", false);
+    }
+    const { contextId, itemId } = record;
+    const response = await this.#api(`/api/contexts/${contextId}/voice-notes/${itemId}`, "PUT", undefined, {
+      bytes: record.bytes, mime: record.content.contentType, createsContext: record.createsContext,
+    });
+    const receipt = await response.json().catch(() => undefined);
+    this.#current();
+    if ((response.status !== 200 && response.status !== 201) || receipt?.contextId !== contextId || receipt?.itemId !== itemId) {
+      throw new PublishFailure("Voice upload was not confirmed", true);
+    }
+  }
+
+  async retryTranscription(contextId: Id, sourceItemId: Id): Promise<void> {
+    await this.#api(`/api/contexts/${contextId}/voice-notes/${sourceItemId}/retry`, "POST", {});
+  }
+  async getVoiceDictionary(): Promise<VoiceDictionary> {
+    const response = await this.#api("/api/voice/dictionary", "GET");
+    return VoiceDictionarySchema.parse(await response.json());
+  }
+  async setVoiceDictionary(value: VoiceDictionary): Promise<VoiceDictionary> {
+    const response = await this.#api("/api/voice/dictionary", "PUT", VoiceDictionarySchema.parse(value));
+    return VoiceDictionarySchema.parse(await response.json());
+  }
+
   async getSettings(): Promise<{ aiTitlesEnabled: boolean }> { return (await this.#api("/api/settings", "GET")).json(); }
   async setSettings(aiTitlesEnabled: boolean): Promise<{ aiTitlesEnabled: boolean }> { return (await this.#api("/api/settings", "PATCH", { aiTitlesEnabled })).json(); }
   async listKeys(): Promise<AgentKeyInfo[]> { return (await this.#api("/api/agent-keys", "GET")).json(); }
@@ -372,7 +408,8 @@ export class FirebaseCloud {
     return new Uint8Array(await blob.arrayBuffer());
   }
 
-  async #api(path: string, method: "GET" | "POST" | "DELETE" | "PATCH", body?: unknown): Promise<Response> {
+  async #api(path: string, method: "GET" | "POST" | "DELETE" | "PATCH" | "PUT", body?: unknown,
+    binary?: { bytes: Uint8Array; mime: string; createsContext: boolean }): Promise<Response> {
     this.#current();
     const token = await this.accessToken().catch(error => {
       const failure = cloudFailure(error);
@@ -380,10 +417,11 @@ export class FirebaseCloud {
       throw new PublishFailure("Sign in again to continue", false, 0, { category: "auth" });
     });
     this.#current();
-    const response = await fetch(apiUrl(path), {
-      method,
-      headers: { authorization: `Bearer ${token}`, ...(body ? { "content-type": "application/json" } : {}) },
-      ...(body ? { body: JSON.stringify(body) } : {}),
+    const url = apiUrl(path) + (binary ? `?new=${binary.createsContext ? 1 : 0}` : "");
+    const response = await fetch(url, {
+      method, ...(path.startsWith("/api/voice/") || path.includes("/voice-notes/") ? { signal: this.#http.signal } : {}),
+      headers: { authorization: `Bearer ${token}`, ...(binary ? { "content-type": binary.mime } : body ? { "content-type": "application/json" } : {}) },
+      ...(binary ? { body: binary.bytes.slice().buffer as ArrayBuffer } : body ? { body: JSON.stringify(body) } : {}),
     }).catch(error => { throw cloudFailure(error); });
     this.#current();
     if (!response.ok) throw new PublishFailure(response.status === 401 ? "Sign in again to continue" : "Cloud request failed", response.status >= 500 || response.status === 429,

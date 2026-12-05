@@ -50,3 +50,17 @@ it("does not acknowledge or partially save a native batch rejected by the policy
  await expect(outbox.enqueueNativeRequest(request,[draft(crypto.randomUUID(),true),draft(crypto.randomUUID())])).rejects.toThrow(/access/i);
  expect(await outbox.hasNativeRequest(request)).toBe(false);expect(await outbox.list()).toEqual([]);outbox.close();
 });
+
+it("excludes a private voice recording after its chat falls outside this installation’s access", async () => {
+ const { outbox } = fixture(), foreign = crypto.randomUUID(), own = crypto.randomUUID();
+ const voice = (contextId: string) => ({ ...draft(contextId), voiceNote: true as const,
+   content: { kind: "attachment" as const, name: "Voice note.webm", contentType: "audio/webm", size: 2 }, bytes: Uint8Array.of(1, 2) });
+ await applyLocalAccess(outbox.namespace, policy("all", 1), [own]);
+ await outbox.enqueueBatch([voice(own), voice(foreign)]);
+ await applyLocalAccess(outbox.namespace, policy("own", 2), [own]);
+ expect((await outbox.list()).map(record => record.contextId)).toEqual([own]);
+ await expect(outbox.enqueue(voice(foreign))).rejects.toThrow(/access/i);
+ await applyLocalAccess(outbox.namespace, { ...policy("all", 1), id: crypto.randomUUID() }, []);
+ expect(await outbox.list()).toEqual([]);
+ outbox.close();
+});

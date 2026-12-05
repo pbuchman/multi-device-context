@@ -128,3 +128,42 @@ describe("context deletion listener race", () => {
     expect(await isDeletedContextError({ code: "unauthenticated" }, async () => false)).toBe(false);
   });
 });
+
+describe("voice upload", () => {
+  it("sends raw bytes and clears only an explicitly accepted recording identity", async () => {
+    const app = initializeApp({ projectId: "demo-mdc-voice", apiKey: "synthetic" }, "voice-upload-test");
+    const cloud = new FirebaseCloud(app, "test-upload", async () => "synthetic-token", {
+      ...textRecord.device, platform: "browser", mode: "all", version: 1, createdAt: 1, updatedAt: 1,
+    });
+    const { contextId, itemId } = textRecord;
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ contextId, itemId }), { status: 201 }));
+    vi.stubGlobal("fetch", fetcher);
+    try {
+      const row = { ...textRecord, voiceNote: true as const, bytes: Uint8Array.of(42), content: { kind: "attachment" as const, name: "Voice note.ogg", contentType: "audio/ogg", size: 1 } };
+      await cloud.publish(row);
+      expect(fetcher).toHaveBeenCalledWith(`/api/contexts/${contextId}/voice-notes/${itemId}?new=1`, expect.objectContaining({ method: "PUT", headers: { authorization: "Bearer synthetic-token", "content-type": "audio/ogg" }, body: row.bytes.buffer }));
+      fetcher.mockResolvedValueOnce(new Response(JSON.stringify({ contextId, itemId: contextId }), { status: 201 }));
+      await expect(cloud.publish(row)).rejects.toThrow("Voice upload was not confirmed");
+    } finally { vi.unstubAllGlobals(); await deleteApp(app); }
+  });
+});
+
+it("reads and updates the private dictionary with the current revision", async () => {
+  const app = initializeApp({ projectId: "demo-mdc-voice", apiKey: "synthetic" }, "voice-dictionary-test");
+  const cloud = new FirebaseCloud(app, "test-dictionary", async () => "synthetic-token", {
+    ...textRecord.device, platform: "browser", mode: "all", version: 1, createdAt: 1, updatedAt: 1,
+  });
+  const entries = [{ content: "Example Lab", sounds_like: ["Egzample Lab"] }];
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ revision: 1, entries }))
+    .mockResolvedValueOnce(Response.json({ revision: 2, entries }))
+    .mockResolvedValueOnce(new Response(null, { status: 409 }));
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    const current = await cloud.getVoiceDictionary();
+    expect(fetcher).toHaveBeenNthCalledWith(1, "/api/voice/dictionary", expect.objectContaining({ method: "GET", headers: { authorization: "Bearer synthetic-token" } }));
+    expect(await cloud.setVoiceDictionary(current)).toEqual({ revision: 2, entries });
+    expect(fetcher).toHaveBeenNthCalledWith(2, "/api/voice/dictionary", expect.objectContaining({ method: "PUT", body: JSON.stringify(current) }));
+    await expect(cloud.setVoiceDictionary(current)).rejects.toMatchObject({ httpStatus: 409 });
+  } finally { vi.unstubAllGlobals(); await deleteApp(app); }
+});

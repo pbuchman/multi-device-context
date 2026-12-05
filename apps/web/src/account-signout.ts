@@ -2,7 +2,7 @@ import { openLocalDatabase, result, done, changed } from "./local-db.js";
 import type { Draft } from "./drafts.js";
 import { NativeSignOutReviewRequired } from "./platform.js";
 
-export type SignOutSummary = Readonly<{ token: string; drafts: number; webShares: number; nativeBatches: number; deletions: number }>;
+export type SignOutSummary = Readonly<{ token: string; drafts: number; webShares: number; nativeBatches: number; voiceNotes: number; activeRecordings: number; deletions: number }>;
 export type SignOutResult = { status: "changed"; summary: SignOutSummary } | { status: "complete" };
 export type SignOutStage = "preparation" | "auth" | "cleanup" | "handoff";
 export class SignOutError extends Error {
@@ -24,6 +24,9 @@ export interface AccountSignOut {
 export type SignOutPorts = {
   namespace: string;
   readNativeRequests?: () => Promise<readonly { id: string }[]>;
+  readNativeVoice?(): Promise<{ pending: readonly string[]; active: readonly string[]; reviewToken?: string }>;
+  readWebVoice?(): string | undefined;
+  discardWebVoice?(): void;
   checkAvailable?(): void;
   /** Synchronously disable intake and stop publication; restore only pre-auth state. */
   pause(): () => void;
@@ -32,16 +35,17 @@ export type SignOutPorts = {
   /** Invalidate auth first, invoke cleanup, then complete any external navigation. */
   signOut(cleanup: () => Promise<void>, nativeIds: readonly string[]): Promise<void>;
 };
-type LocalInventory = { drafts: string[]; webShares: string[]; deletions: string[] };
-type Inventory = LocalInventory & { nativeBatches: string[] };
+type LocalInventory = { drafts: string[]; webShares: string[]; webVoice: string[]; deletions: string[] };
+type Inventory = LocalInventory & { nativeBatches: string[]; nativeVoice: string[]; nativeActive: string[]; nativeReview: string[]; webActive: string[] };
 type LocalDraft = Draft & { id: string };
-type LocalRecord = { key: string; kind: string };
+type LocalRecord = { key: string; kind: string; itemId?: string; voiceNote?: true };
 const noop = async () => {};
 function localInventory(drafts: LocalDraft[], records: LocalRecord[]): LocalInventory {
   return {
     drafts: drafts.filter(d => d.text.length > 0 || (d.local && d.title !== "New context"))
       .map(d => JSON.stringify([d.id, d.text, d.code, d.title])),
-    webShares: records.filter(r => r.kind === "action").map(r => r.key),
+    webShares: records.filter(r => r.kind === "action" && r.voiceNote !== true).map(r => r.key),
+    webVoice: records.filter(r => r.kind === "action" && r.voiceNote === true).map(r => r.itemId ?? r.key),
     deletions: records.filter(r => r.kind === "deletion").map(r => r.key),
   };
 }
@@ -59,7 +63,9 @@ async function readLocal(namespace: string): Promise<LocalInventory> {
 }
 function grew(current: LocalInventory | Inventory, previous: LocalInventory | Inventory): boolean {
   return Object.entries(current).some(([kind, entries]) => {
-    const old = new Set(previous[kind as keyof typeof previous]);
+    const old = kind === "webVoice" || kind === "webActive" ? new Set([...previous.webVoice, ...("webActive" in previous ? previous.webActive : [])])
+      : kind === "nativeVoice" || kind === "nativeActive" ? new Set("nativeVoice" in previous ? [...previous.nativeVoice, ...previous.nativeActive] : [])
+      : new Set(previous[kind as keyof LocalInventory]);
     return (entries as string[]).some(entry => !old.has(entry));
   });
 }
@@ -97,14 +103,19 @@ export function createAccountSignOut(ports: SignOutPorts): AccountSignOut {
   let settleDrafts = noop;
   let operation: Promise<SignOutResult> | undefined;
   const read = async (): Promise<Inventory> => {
-    const [local, native] = await Promise.all([readLocal(ports.namespace), ports.readNativeRequests?.() ?? []]);
-    return { ...local, nativeBatches: [...new Set(native.map(request => request.id))] };
+    const [local, native, voice] = await Promise.all([readLocal(ports.namespace), ports.readNativeRequests?.() ?? [], ports.readNativeVoice?.()]);
+    const webActive = ports.readWebVoice?.();
+    const nativeVoice = [...new Set(voice?.pending)];
+    return { ...local, nativeBatches: [...new Set(native.map(request => request.id))],
+      nativeVoice, nativeReview: voice?.reviewToken ? [voice.reviewToken] : [], nativeActive: [...new Set(voice?.active)].filter(id => !nativeVoice.includes(id)), webActive: webActive ? [webActive] : [] };
   };
+  const nativeIds = (inventory: Inventory) => [...new Set([...inventory.nativeBatches, ...inventory.nativeVoice, ...inventory.nativeActive, ...inventory.nativeReview])];
   const summarize = (inventory: Inventory): SignOutSummary => {
     const token = crypto.randomUUID();
     snapshots.clear(); snapshots.set(token, inventory);
     return Object.freeze({ token, drafts: inventory.drafts.length, webShares: inventory.webShares.length,
-      nativeBatches: inventory.nativeBatches.length, deletions: inventory.deletions.length });
+      nativeBatches: inventory.nativeBatches.length, voiceNotes: inventory.webVoice.length + inventory.nativeVoice.length,
+      activeRecordings: inventory.webActive.length + inventory.nativeActive.length, deletions: inventory.deletions.length });
   };
   const unlockPreparation = () => {
     if (authStarted) return;
@@ -119,7 +130,7 @@ export function createAccountSignOut(ports: SignOutPorts): AccountSignOut {
       if (!authStarted) ports.checkAvailable?.();
       if (purged) {
         stage = "handoff";
-        await ports.signOut(noop, expected.nativeBatches);
+        await ports.signOut(noop, nativeIds(expected));
         completed = true;
         return { status: "complete" };
       }
@@ -134,10 +145,11 @@ export function createAccountSignOut(ports: SignOutPorts): AccountSignOut {
       authStarted = true; stage = "auth";
       await ports.signOut(async () => {
         stage = "cleanup";
+        ports.discardWebVoice?.();
         await purgeLocal(ports.namespace, current);
         purged = true;
         stage = "handoff";
-      }, current.nativeBatches);
+      }, nativeIds(current));
       completed = true;
       return { status: "complete" };
     } catch (cause) {
@@ -150,6 +162,7 @@ export function createAccountSignOut(ports: SignOutPorts): AccountSignOut {
           throw new SignOutError("preparation", false, { cause: readError });
         } finally { unlockPreparation(); }
       }
+      if (stage === "auth") ports.discardWebVoice?.();
       if (cause instanceof LossChanged) {
         try {
           reconfirm = summarize(await read());

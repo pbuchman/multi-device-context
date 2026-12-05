@@ -8,7 +8,7 @@ import { applyLocalAccess, readLocalAccess } from "./local-access.js";
 import { createAccountSignOut, type AccountSignOut, type SignOutSummary } from "./account-signout.js";
 import { NativeSignOutReviewRequired } from "./platform.js";
 import { prepareHistory } from "./history.js";
-import { ContextOperations } from "./operations.js";
+import { ContextOperations, type LocalDeletion } from "./operations.js";
 import { subscribeLocal } from "./local-db.js";
 import { AttachmentPreview, fileParts, dayLabel } from "./media.js";
 import { browserCopyFile, clipboardImageFile } from "./clipboard-image.js";
@@ -22,7 +22,7 @@ import { SessionManager, type ActiveSession, type SessionProfile } from "./auth.
 import { FirebaseCloud, type CloudSnapshot } from "./cloud.js";
 import { drainNativeClipboardQueue, type NativeQueueStore } from "./desktop.js";
 import { itemKey, type ContextRecord, type ItemIdentity, type ItemRecord, type ShareDraft, type Viewer } from "./model.js";
-import { DurableOutbox, type CancelledShares, type FailureCategory, type QueuedShare } from "./outbox.js";
+import { DurableOutbox, PublishFailure, type CancelledShares, type FailureCategory, type QueuedShare } from "./outbox.js";
 import { DeletionCleanup, ForegroundCatchup, ForegroundRefresh } from "./sync.js";
 import { ChatSidebar, ChatTopbar, ChatMessage, ChatComposer, WorkspaceIcon, displayTitle, formatFileSize } from "./workspace-view.js";
 import { contextSourceLabel, useContextOrigins } from "./context-origins.js";
@@ -32,13 +32,17 @@ import { useTimelineScroll } from "./use-timeline-scroll.js";
 import { HostedUpdateNotice, UpdateSettings, useUpdateController } from "./update-ui.js";
 import { createNativeUpdateClient, type NativeUpdateClient } from "./updates.js";
 import { frozenClipboardParts, insertClipboardText, keyboardSends, type SharePart } from "./workspace-input.js";
+import { WebVoiceCapture, type CaptureState, type VoiceTarget } from "./voice-capture.js";
+import { nativeVoiceBytes, nativeVoiceInventory, nativeVoiceVisible, type NativeVoiceBridge, type NativeVoiceItem } from "./voice-native.js";
+import { useNativeVoice } from "./use-native-voice.js";
+import { VoiceDictionaryPanel, type VoiceDictionaryService } from "./voice-dictionary.js";
+import { RevokedLocalSignOut, SignOutCounts } from "./signout-view.js";
 import "./theme.css";
-import { useDictation } from "./use-dictation.js";
-import type { DictationBridge, DictationAuthority } from "./dictation.js";
-import { watchDictationItems } from "./dictation.js";
 
 type Unsubscribe = () => void;
 const emptySubscribe = () => () => {};
+const idleCapture: CaptureState = { phase: "idle" };
+const noCapture = () => idleCapture;
 
 export type WorkspaceCloud = {
   subscribeDeletedItems?(emit: (items: ItemIdentity[]) => void, fail: (error: Error) => void): Unsubscribe;
@@ -59,7 +63,6 @@ export type WorkspaceCloud = {
 };
 
 export type WorkspaceOutbox = {
-  enqueueDictation?(sessionId: Id, draft: ShareDraft, authority: DictationAuthority): Promise<{ contextId: Id; itemId: Id; created: boolean }>;
   readonly namespace: string;
   removeContext?(id: Id): Promise<void>;
   removeItem?(contextId: Id, itemId: Id): Promise<void>;
@@ -74,8 +77,11 @@ export type WorkspaceOutbox = {
 };
 
 export type WorkspaceServices = {
-  dictation?: DictationBridge;
-  remove?(contextId: Id, itemId?: Id, deleteEmptyContext?: boolean): Promise<boolean>;
+  webVoice?: WebVoiceCapture;
+  nativeVoice?: NativeVoiceBridge;
+  voiceDictionary?: VoiceDictionaryService;
+  retryTranscription?(contextId: Id, sourceItemId: Id): Promise<void>;
+  remove?(contextId: Id, itemId?: Id, deleteEmptyContext?: boolean, local?: LocalDeletion): Promise<boolean>;
   initialContextId?: Id;
   settings?: { getSettings(): Promise<{ aiTitlesEnabled: boolean }>; setSettings(enabled: boolean): Promise<{ aiTitlesEnabled: boolean }> };
   isDesktop?: boolean;
@@ -168,9 +174,14 @@ type WorkspacePanel =
   | { kind: "delete-item"; item: ItemRecord }
   | { kind: "clipboard"; snapshot: ClipboardConfirmation }
   | { kind: "add"; contextId: Id; title: string }
-  | { kind: "settings" | "signout" };
+  | { kind: "voice-intro"; target: VoiceTarget }
+  | { kind: "settings" | "signout" | "dictionary" };
 
 export function ContextWorkspace({ services }: { services: WorkspaceServices }) {
+  return <AccountWorkspace key={`${services.outbox.namespace}:${services.viewer.uid}:${services.device.id}`} services={services} />;
+}
+
+function AccountWorkspace({ services }: { services: WorkspaceServices }) {
   const viewer = useSyncExternalStore(services.profile?.subscribe ?? emptySubscribe, services.profile?.getSnapshot ?? (() => services.viewer));
   const profileState = useSyncExternalStore(services.profile?.getState ? services.profile.subscribe : emptySubscribe, services.profile?.getState ?? defaultProfileState);
   const [contexts, setContexts] = useState<ContextRecord[]>([]);
@@ -178,13 +189,24 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
   const [confirmedContextIds, setConfirmedContextIds] = useState(() => readConfirmedContexts(confirmedKey));
   const confirmedContextIdsRef = useRef(confirmedContextIds);
   confirmedContextIdsRef.current = confirmedContextIds;
-  const navigation = useNavigation(services.outbox.namespace, services.initialContextId);
-  const { selectedId, select: setSelectedId, draftContext, text, codeMode } = navigation;
+  const voiceNavigationLock = useRef<Id | undefined>(undefined);
+  const navigation = useNavigation(services.outbox.namespace, services.initialContextId, voiceNavigationLock);
+  const { selectedId, select, draftContext, text, codeMode } = navigation;
+  const setSelectedId = useCallback((id?: Id, replace?: boolean) => {
+    if (!voiceNavigationLock.current || voiceNavigationLock.current === id) select(id, replace);
+  }, [select]);
   const setText = (text: string) => navigation.patch({ text });
   const setCodeMode = (change: (value: boolean) => boolean) => navigation.patch({ code: change(codeMode) });
   const setDraftContext = (context?: ContextRecord) => navigation.patch(context ? { title: context.title } : { local: false });
   const [items, setItems] = useState<ItemRecord[]>([]);
   const [optimisticItems, setOptimisticItems] = useState<ItemRecord[]>([]);
+  const [queuedVoice, setQueuedVoice] = useState<QueuedShare[]>([]);
+  const [retainedNativeVoice, setRetainedNativeVoice] = useState<NativeVoiceItem[]>([]);
+  const [transcriptionRetries, setTranscriptionRetries] = useState<Record<string, string>>({});
+  const [voiceUploadRetries, setVoiceUploadRetries] = useState<Set<string>>(new Set());
+  const confirmedVoiceItems = useRef(new Set<string>());
+  const acknowledgedNativeVoice = useRef(new Set<string>());
+  const { notice: webVoiceNotice, ...localCapture } = useSyncExternalStore(services.webVoice?.subscribe ?? emptySubscribe, services.webVoice?.state ?? noCapture);
   const [search, setSearch] = useState("");
 
   const [aiEnabled, setAiEnabled] = useState<boolean>();
@@ -209,7 +231,9 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
   const signOutFlow = useMemo(() => services.accountSignOut ?? createAccountSignOut({
     namespace: services.outbox.namespace,
     pause: () => { services.pause?.(); return () => services.resume?.(); },
-    settle: async () => {},
+    settle: async () => { await services.webVoice?.settle(); },
+    ...(services.webVoice ? { readWebVoice: () => services.webVoice!.state().itemId, discardWebVoice: () => services.webVoice!.discard() } : {}),
+    ...(services.nativeVoice ? { readNativeVoice: async () => nativeVoiceInventory(await services.nativeVoice!.state()) } : {}),
     signOut: async cleanup => { await services.signOut(); await cleanup(); },
   }), [services]);
   const backgroundRef = useRef<HTMLDivElement>(null);
@@ -261,6 +285,7 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
   const fileInput = useRef<HTMLInputElement>(null);
   const toastTimer = useRef<number | undefined>(undefined);
   const localQueuedContexts = useRef(new Set<Id>());
+  const nativeVoiceContexts = useRef(new Set<Id>());
   const readKey = `mdc-read:${services.viewer.uid}:${services.device.id}`;
   const lastRead = useRef<Record<string, number>>((() => {
     try { return JSON.parse(localStorage.getItem(readKey) ?? "{}"); } catch { return {}; }
@@ -382,12 +407,16 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
   const applyDeleted = useCallback(async (ids: Id[]) => {
     if (!isLive()) return;
     for (const id of ids) deleted.current.add(id);
+    const capture = services.webVoice?.state();
+    if (capture?.contextId && deleted.current.has(capture.contextId)) services.webVoice?.discard();
+    if (voiceNavigationLock.current && deleted.current.has(voiceNavigationLock.current)) voiceNavigationLock.current = undefined;
     if (panelRef.current?.kind === "clipboard" && deleted.current.has(panelRef.current.snapshot.target)) {
       closePanel(true); showToast("The target chat was deleted. Pasted files were not sent.");
     }
     navigation.remove(ids);
     setContexts(current => current.filter(context => !deleted.current.has(context.id)));
     setOptimisticItems(current => current.filter(item => !deleted.current.has(item.contextId)));
+    setQueuedVoice(current => current.filter(item => !deleted.current.has(item.contextId)));
     setConfirmedContextIds(current => {
       const retained = [...current].filter(id => !deleted.current.has(id));
       return retained.length === current.size ? current : new Set(retained);
@@ -407,7 +436,7 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
       setError("Could not remove local pending shares");
       throw cause;
     }
-  }, [deletionCleanup, isLive, navigation.remove, services.outbox, setSelectedId]);
+  }, [deletionCleanup, isLive, navigation.remove, services.outbox, services.webVoice, setSelectedId]);
   const applyDeletedItems = useCallback(async (records: ItemIdentity[]) => {
     if (!isLive()) return;
     for (const item of records) {
@@ -417,6 +446,7 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
     }
     setItems(current => current.filter(item => !isItemDeleted(item)));
     setOptimisticItems(current => current.filter(item => !isItemDeleted(item)));
+    setQueuedVoice(current => current.filter(item => !deletedItems.current.has(itemKey(item.contextId, item.itemId))));
     try {
       await deletionCleanup.reconcile(knownDeletedItems.current.keys(), key => {
         const item = knownDeletedItems.current.get(key)!;
@@ -473,8 +503,8 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
       } else seenContexts.current = new Set();
       for (const context of ready) seenContexts.current.add(context.id);
       for (const context of snapshot.records) if (context.syncState === "synced") acknowledged.current.add(context.id);
-      if (acknowledged.current.has(currentId) && !snapshot.records.some(c => c.id === currentId) && !localQueuedContexts.current.has(currentId)) setSelectedId(undefined);
-      else if (!navigation.selectedRef.current.drafts[currentId]?.local && !snapshot.records.some(c => c.id === currentId) && !localQueuedContexts.current.has(currentId)) setError("This context is unavailable or has been deleted");
+      if (acknowledged.current.has(currentId) && !snapshot.records.some(c => c.id === currentId) && !localQueuedContexts.current.has(currentId) && !nativeVoiceContexts.current.has(currentId)) setSelectedId(undefined);
+      else if (!navigation.selectedRef.current.drafts[currentId]?.local && !snapshot.records.some(c => c.id === currentId) && !localQueuedContexts.current.has(currentId) && !nativeVoiceContexts.current.has(currentId)) setError("This context is unavailable or has been deleted");
     }
     mergeContextSnapshot(snapshot.records, currentId);
     }, cause => {
@@ -511,7 +541,12 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
     });
   }, [active, applyDeletedItems, isLive, services.cloud, services.platformKind]);
 
-  useEffect(() => services.subscribeNavigation?.(id => { if (!isLive()) return; setSelectedId(id); setError(undefined); }), [isLive, services, setSelectedId]);
+  const feedbackOnLockedNavigation = useCallback(() => showToast("Stop recording or wait for the local save before changing chats."), [showToast]);
+  useEffect(() => services.subscribeNavigation?.(id => {
+    if (!isLive()) return;
+    if (voiceNavigationLock.current && id !== voiceNavigationLock.current) { feedbackOnLockedNavigation(); return; }
+    setSelectedId(id); setError(undefined);
+  }), [feedbackOnLockedNavigation, isLive, services, setSelectedId]);
 
   useEffect(() => {
     if (!selectedId) return;
@@ -523,6 +558,62 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
   }, [contexts, readKey, selectedId]);
 
   const selectedContextConfirmed = selectedId !== undefined && confirmedContextIds.has(selectedId);
+  const selectedOrigin = contexts.find(context => context.id === selectedId)?.originDeviceId;
+  const createsVoiceContext = !selectedContextConfirmed && Boolean(navigation.selectedRef.current.drafts[selectedId]?.local ||
+    localQueuedContexts.current.has(selectedId) || retainedNativeVoice.some(record => record.contextId === selectedId && record.createsContext));
+  const nativeBinding = { uid: services.viewer.uid, deviceId: services.device.id, contextId: selectedId, createsContext: createsVoiceContext,
+    ...(createsVoiceContext ? { originDeviceId: services.device.id } : selectedOrigin ? { originDeviceId: selectedOrigin } : {}) };
+  const allowedVoiceTarget = services.accessMode !== "own" || nativeBinding.originDeviceId === services.device.id;
+  const nativeRecorder = useNativeVoice(services.nativeVoice, nativeBinding, active && !accountBlocked && (services.accessActive?.() ?? true));
+  const nativeState = nativeRecorder.state;
+  const busyRecording = nativeRecorder.busy || nativeState.recording || nativeState.starting || nativeState.saving || localCapture.phase === "starting" || localCapture.phase === "recording" || localCapture.phase === "saving";
+  const recordingTarget = services.nativeVoice ? nativeState.contextId : localCapture.contextId;
+  voiceNavigationLock.current = busyRecording ? recordingTarget ?? selectedId : undefined;
+  const pausePlayback = useCallback(() => {
+    for (const media of mainRef.current?.querySelectorAll<HTMLMediaElement>("audio,video") ?? []) if (!media.paused) media.pause();
+  }, []);
+  useLayoutEffect(() => { if (busyRecording) pausePlayback(); }, [busyRecording, pausePlayback]);
+  const voiceStatus: CaptureState = services.nativeVoice ? {
+    phase: nativeState.saving ? "saving" : nativeState.starting ? "starting" : nativeState.recording ? "recording" : nativeRecorder.busy ? "starting" : "idle",
+    ...(nativeState.createdAt ? { createdAt: nativeState.createdAt } : {}),
+    ...(nativeState.error || nativeRecorder.error ? { error: (nativeState.error || nativeRecorder.error)! } : {}),
+    ...(nativeState.needsLogin ? { notice: "Sign in again to sync recordings saved on this device." } : {}),
+  } : localCapture;
+  const nativePending = useMemo(() => nativeState.pending.filter(item => nativeVoiceVisible(item, services.accessMode ?? "all", services.device.id)),
+    [nativeState, services.accessMode, services.device.id]);
+  nativeVoiceContexts.current = new Set([...nativePending, ...retainedNativeVoice].map(record => record.contextId));
+  useEffect(() => {
+    if (!services.nativeVoice || !isLive()) return;
+    const removed = nativePending.filter(item => deleted.current.has(item.contextId) || deletedItems.current.has(itemKey(item.contextId, item.itemId)));
+    if (nativeState.contextId && nativeState.itemId && (deleted.current.has(nativeState.contextId) || deletedItems.current.has(itemKey(nativeState.contextId, nativeState.itemId)))) {
+      void services.nativeVoice.delete({ contextId: nativeState.contextId, itemId: nativeState.itemId }).catch(() => {});
+    }
+    for (const item of removed) void services.nativeVoice.delete({ contextId: item.contextId, itemId: item.itemId }).catch(() => {});
+  }, [items, contexts, nativePending, nativeState.contextId, nativeState.itemId, services.nativeVoice, isLive]);
+  useEffect(() => {
+    for (const receipt of nativeState.accepted ?? []) acknowledgedNativeVoice.current.add(itemKey(receipt.contextId, receipt.itemId));
+    setRetainedNativeVoice(current => {
+      const available = new Map(nativePending.map(record => [itemKey(record.contextId, record.itemId), record]));
+      for (const record of current) {
+        const key = itemKey(record.contextId, record.itemId);
+        if (!available.has(key) && acknowledgedNativeVoice.current.has(key)) available.set(key, record);
+      }
+      return [...available.values()].filter(record => !deleted.current.has(record.contextId) && !deletedItems.current.has(itemKey(record.contextId, record.itemId))
+        && !confirmedVoiceItems.current.has(itemKey(record.contextId, record.itemId))
+        && nativeVoiceVisible(record, services.accessMode ?? "all", services.device.id));
+    });
+  }, [nativeState, nativePending, services.accessMode, services.device.id]);
+  useEffect(() => { if (webVoiceNotice) showToast(webVoiceNotice); }, [webVoiceNotice, showToast]);
+  const lastNativeCapture = useRef<Id | undefined>(undefined);
+  useEffect(() => {
+    if (nativeState.itemId) { lastNativeCapture.current = nativeState.itemId; return; }
+    const stopped = lastNativeCapture.current;
+    if (!stopped) return;
+    if ([...nativeState.pending, ...nativeState.accepted ?? []].some(item => item.itemId === stopped)) {
+      lastNativeCapture.current = undefined;
+      if (!accountBlocked) showToast(nativeState.notice ?? "Voice note saved on this device.");
+    } else if (nativeState.error || nativeState.needsLogin) lastNativeCapture.current = undefined;
+  }, [nativeState, accountBlocked, showToast]);
   useEffect(() => {
     if (itemStatusScope.current !== selectedId) {
       itemStatusScope.current = selectedId;
@@ -537,6 +628,16 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
       setItems(snapshot.records.filter(item => !isItemDeleted(item)));
       setSyncStreams(current => ({ ...current, items: { fromCache: snapshot.fromCache, pending: snapshot.hasPendingWrites, failed: snapshot.fromCache && current.items.failed } }));
       const cloudIds = new Set(snapshot.records.map((item) => item.id));
+      if (!snapshot.fromCache) {
+        for (const item of snapshot.records) if (item.voiceNote && item.ready) confirmedVoiceItems.current.add(itemKey(item.contextId, item.id));
+        setQueuedVoice(current => current.filter(item => !confirmedVoiceItems.current.has(itemKey(item.contextId, item.itemId))));
+        setRetainedNativeVoice(current => current.filter(item => !confirmedVoiceItems.current.has(itemKey(item.contextId, item.itemId))));
+        setTranscriptionRetries(current => {
+          const next = { ...current };
+          for (const item of snapshot.records) if (item.transcription?.state !== "failed") delete next[itemKey(item.contextId, item.id)];
+          return next;
+        });
+      }
       setOptimisticItems((current) => current.filter((item) => item.contextId !== selectedId || !cloudIds.has(item.id)));
     }, (cause) => {
       if (!isLive() || navigation.selectedRef.current.id !== selectedId) return;
@@ -546,13 +647,30 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
     });
   }, [active, isItemDeleted, isLive, navigation.selectedRef, selectedContextConfirmed, selectedId, services.cloud, services.platformKind]);
 
-  const allContexts = [...navigation.localContexts, ...contexts.filter(context => !navigation.localContexts.some(draft => draft.id === context.id))].sort(comparePinnedContexts);
+  const voiceContexts = new Map<Id, ContextRecord>();
+  for (const record of [...queuedVoice, ...retainedNativeVoice]) if (!deleted.current.has(record.contextId) && !deletedItems.current.has(itemKey(record.contextId, record.itemId))) {
+    const time = "queuedAt" in record ? record.capturedAt ?? record.queuedAt : record.createdAt;
+    if (!voiceContexts.has(record.contextId)) voiceContexts.set(record.contextId, { id: record.contextId, title: "title" in record ? record.title : "Voice note", createdAt: time, updatedAt: time, syncState: "pending" });
+  }
+  const byContextId = new Map<Id, ContextRecord>();
+  for (const context of [...navigation.localContexts, ...contexts, ...voiceContexts.values()]) {
+    if (!byContextId.has(context.id)) byContextId.set(context.id, context);
+  }
+  const allContexts = [...byContextId.values()].sort(comparePinnedContexts);
   useEffect(() => {
     if (chatMenu && (chatMenu.owner !== services || accountBlocked || panel || !allContexts.some(context => context.id === chatMenu.context.id))) setChatMenu(undefined);
   }, [chatMenu, services, accountBlocked, panel, allContexts]);
   const selected = allContexts.find((context) => context.id === selectedId);
   const visibleContexts = allContexts.filter((context) => context.title.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
-  const visibleItems = [...items.filter(item => item.contextId === selectedId), ...optimisticItems.filter((item) => item.contextId === selectedId)]
+  const voiceItems: ItemRecord[] = [
+    ...queuedVoice.map((record): ItemRecord => ({ id: record.itemId, contextId: record.contextId, content: record.content, device: record.device,
+      createdAt: record.capturedAt ?? record.queuedAt, ready: true, syncState: record.status, voiceNote: true })),
+    ...retainedNativeVoice.map((record): ItemRecord => ({ id: record.itemId, contextId: record.contextId,
+      content: { kind: "attachment", name: record.name, contentType: record.contentType, size: record.size }, device: services.device,
+      createdAt: record.createdAt, ready: true, syncState: record.status === "uploading" ? "pending" : record.status, voiceNote: true })),
+  ];
+  const visibleItems = [...new Map([...optimisticItems, ...voiceItems, ...items]
+    .filter(item => item.contextId === selectedId && !isItemDeleted(item) && !deleted.current.has(item.contextId)).map(item => [item.id, item])).values()]
     .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id));
 
   const scroll = useTimelineScroll(selectedId, visibleItems.map(item => item.id));
@@ -692,7 +810,7 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
       const existing = new Set(current.map((context) => context.id));
       return [...queuedContexts.values()].filter((context) => !existing.has(context.id)).concat(current);
     });
-    setOptimisticItems(queued.map((record) => ({
+    setOptimisticItems(queued.filter(record => !record.voiceNote).map((record) => ({
       id: record.itemId,
       contextId: record.contextId,
       content: record.content,
@@ -740,8 +858,18 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
       setOptimisticItems(current => current.filter(item => !isItemDeleted(item) && !deleted.current.has(item.contextId)));
       if (cancelledLocalChats.has(navigation.selectedRef.current.id)) setSelectedId(undefined);
     }
+    setQueuedVoice(previous => {
+      const rows = new Map(queued.filter(record => record.voiceNote).map(record => [itemKey(record.contextId, record.itemId), record]));
+      // A receipt can clear the outbox before the selected chat listener sees the audio.
+      for (const record of previous) {
+        const key = itemKey(record.contextId, record.itemId);
+        if (!rows.has(key)) rows.set(key, { ...record, status: "pending" });
+      }
+      return [...rows.values()].filter(record => !confirmedVoiceItems.current.has(itemKey(record.contextId, record.itemId))
+        && !deleted.current.has(record.contextId) && !deletedItems.current.has(itemKey(record.contextId, record.itemId)));
+    });
     setQueueCount(queued.length);
-    const failed = queued.find((record) => record.status === "paused" || record.status === "failed");
+    const failed = queued.find((record) => !record.voiceNote && (record.status === "paused" || record.status === "failed"));
     if (failed?.lastError) setError(failed.lastError);
   }, [isItemDeleted, isLive, navigation.selectedRef, services.outbox, setSelectedId]);
   useEffect(() => { void refreshQueue(); return subscribeLocal(() => { void refreshQueue(); }); }, [refreshQueue]);
@@ -845,53 +973,6 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
     void operation.finally(() => pendingPublishes.current.delete(operation));
     return operation;
   }, [accountBlocked, contexts, isLive, navigation.commit, navigation.selectedRef, refreshQueue, scroll.scrollToBottom, services, showToast]);
-
-  useDictation({
-    ...(services.dictation ? { bridge: services.dictation } : {}),
-    eligible: () => isLive() && !accountBlocked && !lifecycleLocked.current && !panelRef.current && !navigation.issue,
-    owns: editor => {
-      const node = textareaRef.current, current = navigation.selectedRef.current;
-      return node !== null && document.activeElement === node && current.id === editor.chatId && current.drafts[current.id]?.code === editor.code;
-    },
-    read: () => {
-      const node = textareaRef.current, current = navigation.selectedRef.current;
-      const draft = current.drafts[current.id];
-      if (!node || !draft || node.value !== draft.text) return undefined;
-      return { chatId: current.id, revision: navigation.revisionRef.current, text: draft.text, start: node.selectionStart, end: node.selectionEnd, code: draft.code, focused: document.activeElement === node };
-    },
-    send: (sessionId, editor, authority) => {
-      const operation = (async () => {
-      if (!services.outbox.enqueueDictation || !isLive() || deleted.current.has(editor.chatId) || navigation.selectedRef.current.id !== editor.chatId || navigation.revisionRef.current !== editor.revision) throw new Error("Dictation editor changed");
-      const createsContext = !contexts.some(context => context.id === editor.chatId) && !localQueuedContexts.current.has(editor.chatId);
-      const localTitle = navigation.selectedRef.current.drafts[editor.chatId]?.title;
-      const manualTitle = Boolean(createsContext && localTitle && localTitle !== "New context");
-      const content = ContentSchema.parse({ kind: editor.code ? "code" : "text", text: editor.text });
-      const title = manualTitle ? localTitle! : deriveTitle(content);
-      const result = await services.outbox.enqueueDictation(sessionId, { contextId: editor.chatId, itemId: newId(), title, content, device: services.device, createsContext, ...(manualTitle ? { manualTitle: true } : {}) }, {
-        signal: authority.signal,
-        validate: authority.validate,
-        current: () => authority.current() && navigation.selectedRef.current.id === editor.chatId && navigation.revisionRef.current === editor.revision && !deleted.current.has(editor.chatId),
-      });
-      // Enqueue has committed durably. Retire insertion authority before our own
-      // editor reset can replace Chromium's native InputConnection.
-      await services.dictation?.report({ id: sessionId, phase: "queued", contextId: result.contextId, itemId: result.itemId });
-      if (!result.created || !authority.current() || !live.current.mounted || live.current.services !== services || deleted.current.has(editor.chatId)) return result;
-      navigation.commit(editor.chatId, editor.text);
-      if (createsContext) {
-        localQueuedContexts.current.add(editor.chatId);
-        setContexts(current => [{ id: editor.chatId, title, createdAt: Date.now(), updatedAt: Date.now(), syncState: "pending" }, ...current.filter(context => context.id !== editor.chatId)]);
-      }
-      setOptimisticItems(current => [...current, { id: result.itemId, contextId: editor.chatId, content, device: services.device, createdAt: Date.now(), ready: true, syncState: "pending" }]);
-      void services.drain().then(refreshQueue).catch(() => {});
-      await refreshQueue();
-      return result;
-      })();
-      pendingPublishes.current.add(operation);
-      void operation.finally(() => pendingPublishes.current.delete(operation)).catch(() => {});
-      return operation;
-    },
-    watch: (chat, emit, fail) => watchDictationItems(services.cloud, chat, emit, fail),
-  });
 
   const captureInput = () => ({
     target: navigation.selectedRef.current.id, owner: services, revision: navigation.revisionRef.current,
@@ -1018,10 +1099,88 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
     }
   };
 
+  const voiceBytes = async (item: ItemRecord) => {
+    if (item.content.kind !== "attachment") throw new Error("This recording is unavailable.");
+    const current = () => isLive() && !deleted.current.has(item.contextId) && !isItemDeleted(item);
+    if (!current()) throw new Error("This recording is unavailable.");
+    const local = queuedVoice.find(row => row.contextId === item.contextId && row.itemId === item.id);
+    if (local?.bytes && local.bytes.byteLength === item.content.size) return local.bytes;
+    if (services.nativeVoice && retainedNativeVoice.some(row => row.contextId === item.contextId && row.itemId === item.id)) {
+      try { return await nativeVoiceBytes(services.nativeVoice, { contextId: item.contextId, itemId: item.id }, item.content.size, current); }
+      catch (error) {
+        if (!current() || !acknowledgedNativeVoice.current.has(itemKey(item.contextId, item.id))) throw error;
+      }
+    }
+    const bytes = await services.cloud.attachmentBytes(item.contextId, item.id, item.content);
+    if (!current()) throw new Error("This recording is unavailable.");
+    return bytes;
+  };
+  const attachmentBytes = (item: ItemRecord, content: Extract<Content, { kind: "attachment" }>) => item.voiceNote
+    ? voiceBytes(item) : services.cloud.attachmentBytes(item.contextId, item.id, content);
+  const goToVoiceItem = (id: Id, scroll = false) => {
+    const target = mainRef.current?.querySelector<HTMLElement>(`[data-item-id="${id}"]`);
+    if (scroll) target?.scrollIntoView?.({ block: "nearest" });
+    target?.focus({ preventScroll: true });
+  };
+  const retryTranscription = async (item: ItemRecord) => {
+    if (!services.retryTranscription || !item.transcription?.retryable || !isLive() || accountBlocked) return;
+    const key = itemKey(item.contextId, item.id);
+    goToVoiceItem(item.id);
+    setTranscriptionRetries(current => ({ ...current, [key]: "Requesting retry…" }));
+    try {
+      await services.retryTranscription(item.contextId, item.transcription.sourceItemId);
+      if (isLive()) setTranscriptionRetries(current => ({ ...current, [key]: "Retry requested." }));
+    } catch { if (isLive()) setTranscriptionRetries(current => ({ ...current, [key]: "Could not request a retry. Check your connection and try again." })); }
+  };
+  const retryVoiceUpload = async (item: ItemRecord) => {
+    if (!isLive() || accountBlocked) return;
+    const key = itemKey(item.contextId, item.id);
+    if (voiceUploadRetries.has(key)) return;
+    const nativeOwns = nativePending.some(record => record.contextId === item.contextId && record.itemId === item.id);
+    const web = queuedVoice.find(record => record.contextId === item.contextId && record.itemId === item.id);
+    goToVoiceItem(item.id);
+    setVoiceUploadRetries(current => new Set(current).add(key));
+    try {
+      if (nativeOwns && services.nativeVoice) {
+        await services.nativeVoice.retry({ contextId: item.contextId, itemId: item.id }); await nativeRecorder.refresh();
+      } else if (web) {
+        await services.outbox.retry(web.key); await refreshQueue(); await services.drain(); await refreshQueue();
+      }
+    } catch { if (isLive()) showToast("The recording is still saved here. Try again when you’re connected."); }
+    finally { setVoiceUploadRetries(current => { const next = new Set(current); next.delete(key); return next; }); }
+  };
+  const voiceLabel = (item: ItemRecord) => {
+    const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" }).format(item.createdAt);
+    const sameSecond = visibleItems.filter(other => other.voiceNote && other.device.name === item.device.name
+      && Math.floor(other.createdAt / 1000) === Math.floor(item.createdAt / 1000));
+    const ordinal = sameSecond.length > 1 ? ` · Recording ${sameSecond.findIndex(other => other.id === item.id) + 1}` : "";
+    return `${item.device.name} · ${time}${ordinal}`;
+  };
+  const messageVoice = (item: ItemRecord) => {
+    if (!item.voiceNote) return undefined;
+    const key = itemKey(item.contextId, item.id);
+    const uploading = nativePending.some(record => record.contextId === item.contextId && record.itemId === item.id && record.status === "uploading");
+    const failed = item.syncState === "failed" || item.syncState === "paused";
+    const local = item.syncState === "pending" || failed;
+    const companion = visibleItems.find(other => other.transcription?.sourceItemId === item.id);
+    return { label: voiceLabel(item), load: () => voiceBytes(item), playbackBlocked: !!busyRecording, canRetryUpload: failed && !voiceUploadRetries.has(key),
+      ...(companion ? { showTranscription: () => goToVoiceItem(companion.id, true) } : {}),
+      retryUpload: () => void retryVoiceUpload(item), ...(local ? { uploadLabel: failed ? "Saved on this device · upload needs attention" : uploading ? "Uploading recording…" : online ? "Saved on this device · waiting to sync" : "Saved on this device · syncs when online" } : {}) };
+  };
+  const messageTranscription = (item: ItemRecord) => {
+    if (!item.transcription) return undefined;
+    const { sourceItemId, state, retryable } = item.transcription;
+    const source = visibleItems.find(other => other.id === sourceItemId && other.voiceNote);
+    const retryStatus = state === "failed" ? transcriptionRetries[itemKey(item.contextId, item.id)] : undefined;
+    return { ...(source ? { showSource: () => goToVoiceItem(sourceItemId, true), sourceLabel: voiceLabel(source) } : {}),
+      ...(state === "failed" && retryable && source && services.retryTranscription ? { retry: () => void retryTranscription(item) } : {}),
+      ...(retryStatus ? { retryStatus } : {}) };
+  };
+
   const copyItem = async (item: ItemRecord) => {
     try {
       if (item.content.kind === "attachment") {
-        const bytes = await services.cloud.attachmentBytes(item.contextId, item.id, item.content);
+        const bytes = await attachmentBytes(item, item.content);
         if (!isLive() || deleted.current.has(item.contextId) || isItemDeleted(item)) return;
         const file = await clipboardImageFile({ name: item.content.name, contentType: item.content.contentType, bytes });
         if (!isLive() || deleted.current.has(item.contextId) || isItemDeleted(item)) return;
@@ -1033,7 +1192,7 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
   const saveItem = async (item: ItemRecord) => {
     if (item.content.kind !== "attachment") return;
     try {
-      const bytes = await services.cloud.attachmentBytes(item.contextId, item.id, item.content);
+      const bytes = await attachmentBytes(item, item.content);
       if (!isLive() || deleted.current.has(item.contextId) || isItemDeleted(item)) return;
       if (await services.saveFile({ name: item.content.name, contentType: item.content.contentType, bytes })) showToast("File saved");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Save failed"); }
@@ -1041,7 +1200,7 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
   const shareItem = async (item: ItemRecord) => {
     if (item.content.kind !== "attachment" || !services.shareFile) return;
     try {
-      const bytes = await services.cloud.attachmentBytes(item.contextId, item.id, item.content);
+      const bytes = await attachmentBytes(item, item.content);
       if (!isLive() || deleted.current.has(item.contextId) || isItemDeleted(item)) return;
       if (await services.shareFile({ name: item.content.name, contentType: item.content.contentType, bytes })) showToast("Share sheet opened");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Share failed"); }
@@ -1065,15 +1224,36 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
   };
 
   const fallbackDeletes = useRef(new Map<string, () => Promise<void>>());
-  const remove = async (contextId: Id, itemId?: Id, deleteEmptyContext = false): Promise<boolean> => {
-    if (services.remove) return services.remove(contextId, itemId, deleteEmptyContext);
+  const remove = async (contextId: Id, itemId?: Id, deleteEmptyContext = false, forgetNativeContext = false): Promise<boolean> => {
+    const pending = retainedNativeVoice.filter(row => row.contextId === contextId && (!itemId || row.itemId === itemId));
+    const activeRecord = services.webVoice?.state();
+    const discardsWebVoice = activeRecord?.contextId === contextId && (!itemId || activeRecord.itemId === itemId);
+    const nativeIds = new Set(pending.map(row => row.itemId));
+    if (nativeState.itemId && nativeState.contextId === contextId && (!itemId || itemId === nativeState.itemId)) nativeIds.add(nativeState.itemId);
+    const afterStage = async () => {
+      if (discardsWebVoice && services.webVoice?.state().itemId === activeRecord.itemId) services.webVoice?.discard();
+      if (services.nativeVoice && nativeIds.size) {
+        await Promise.all([...nativeIds].map(id => services.nativeVoice!.delete({ contextId, itemId: id, ...(forgetNativeContext ? { forgetContext: true } : {}) })));
+        void nativeRecorder.refresh();
+      }
+    };
+    if (services.remove) {
+      return discardsWebVoice || nativeIds.size
+        ? services.remove(contextId, itemId, deleteEmptyContext, {
+          locallyCreated: !confirmedContextIds.has(contextId) && (pending.some(row => row.createsContext)
+            || (discardsWebVoice && activeRecord.createsContext === true)
+            || navigation.selectedRef.current.drafts[contextId]?.local === true),
+          afterStage,
+        })
+        : services.remove(contextId, itemId, deleteEmptyContext);
+    }
     const key = `${contextId}:${itemId ?? "context"}`;
     const action = async () => {
       if (itemId) { await services.outbox.removeItem?.(contextId, itemId); await services.cloud.deleteItem(contextId, itemId, deleteEmptyContext); }
       else { await services.outbox.removeContext?.(contextId); await services.cloud.deleteContext(contextId); }
       fallbackDeletes.current.delete(key);
     };
-    fallbackDeletes.current.set(key, action); await action(); return true;
+    fallbackDeletes.current.set(key, action); await action(); await afterStage(); return true;
   };
   const deleteContext = async (context: ContextRecord) => {
     if (accountBlocked || !isLive()) return;
@@ -1097,11 +1277,24 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
       const key = itemKey(item.contextId, item.id);
       const firstVisible = visibleItems[0];
       const finalVisibleItem = visibleItems.length === 1 && firstVisible !== undefined && itemKey(firstVisible.contextId, firstVisible.id) === key;
-      const complete = await remove(item.contextId, item.id, finalVisibleItem);
+      const freshNativeChat = !confirmedContextIds.has(item.contextId) && retainedNativeVoice.some(record => record.contextId === item.contextId && record.itemId === item.id && record.createsContext);
+      const draft = navigation.selectedRef.current.drafts[item.contextId];
+      const anotherRecording = nativeState.contextId === item.contextId && !!nativeState.itemId && nativeState.itemId !== item.id;
+      const preserveChat = freshNativeChat && (anotherRecording || Boolean(draft?.text || draft?.code || draft && draft.title !== "New context"));
+      const rotateNativeChat = freshNativeChat && finalVisibleItem && !preserveChat && !(await services.outbox.list()).some(record => record.contextId === item.contextId);
+      const complete = await remove(item.contextId, item.id, finalVisibleItem && !preserveChat, rotateNativeChat);
       if (!isLive()) return;
       deletedItems.current.add(key);
       setItems(current => current.filter(i => itemKey(i.contextId, i.id) !== key));
       setOptimisticItems(current => current.filter(i => itemKey(i.contextId, i.id) !== key));
+      setQueuedVoice(current => current.filter(i => itemKey(i.contextId, i.itemId) !== key));
+      setRetainedNativeVoice(current => current.filter(i => itemKey(i.contextId, i.itemId) !== key));
+      if (rotateNativeChat) {
+        localQueuedContexts.current.delete(item.contextId);
+        navigation.remove([item.contextId]);
+        setContexts(current => current.filter(context => context.id !== item.contextId));
+        if (navigation.selectedRef.current.id === item.contextId) setSelectedId(undefined, true);
+      }
       if (!services.outbox.cancelled && !confirmedContextIds.has(item.contextId) && !(await services.outbox.list()).some(record => record.contextId === item.contextId)) {
         localQueuedContexts.current.delete(item.contextId);
         setContexts(current => current.filter(context => context.id !== item.contextId));
@@ -1111,6 +1304,34 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
       await refreshQueue();
     } catch { if (isLive()) setError("Deletion is not confirmed yet. Retry to request confirmation."); }
     finally { if (live.current.services === services && live.current.mounted) setActiveDeletions(count => Math.max(0, count - 1)); }
+  };
+  const voiceIntroKey = `mdc-voice-intro:${services.outbox.namespace}:${services.device.id}`;
+  const startVoiceNote = (target: VoiceTarget) => {
+    if (!isLive() || deleted.current.has(target.contextId)
+      || (services.accessMode === "own" && !target.createsContext && target.originDeviceId !== services.device.id)) return;
+    pausePlayback();
+    if (services.nativeVoice) {
+      void nativeRecorder.toggle({ uid: services.viewer.uid, deviceId: target.device.id, contextId: target.contextId,
+        createsContext: target.createsContext, ...(target.originDeviceId ? { originDeviceId: target.originDeviceId } : {}) });
+    } else if (services.webVoice) {
+      void services.webVoice.start(target);
+    }
+  };
+  const toggleVoiceNote = () => {
+    if (!isLive() || lifecycleLocked.current || accountBlocked) return;
+    if (voiceStatus.phase === "recording") {
+      if (services.nativeVoice) void nativeRecorder.toggle(nativeBinding, false); else void services.webVoice?.stop();
+      return;
+    }
+    if (voiceStatus.phase !== "idle" || !selectedId || !allowedVoiceTarget) return;
+    const title = navigation.selectedRef.current.drafts[selectedId]?.title;
+    const target: VoiceTarget = { contextId: selectedId, createsContext: nativeBinding.createsContext, device: services.device,
+      ...(nativeBinding.originDeviceId ? { originDeviceId: nativeBinding.originDeviceId } : {}),
+      ...(title && title !== "New context" ? { title } : {}) };
+    let introSeen = false;
+    try { introSeen = localStorage.getItem(voiceIntroKey) === "1"; } catch { /* Continue with a disclosure. */ }
+    if (!introSeen) openPanel({ kind: "voice-intro", target });
+    else startVoiceNote(target);
   };
   const retry = async () => {
     setError(undefined); navigation.retry();
@@ -1124,12 +1345,18 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
     while (pendingLocalInput.current.size || pendingPublishes.current.size) {
       await Promise.all([...pendingLocalInput.current, ...pendingPublishes.current]);
     }
+    await services.webVoice?.settle();
     await navigation.flush();
+  };
+  const settleBeforeReload = async () => {
+    await services.webVoice?.stop();
+    if (services.webVoice?.state().phase === "failed") throw new Error("Save or discard this recording before reloading.");
+    await settleLocalInput();
   };
   const updateController = useUpdateController({
     platformKind: services.platformKind ?? "browser",
     ...(services.nativeUpdates ? { nativeUpdates: services.nativeUpdates } : {}),
-    settle: settleLocalInput,
+    settle: settleBeforeReload,
     freeze: saving => { lifecycleLocked.current = saving; setLifecycleSaving(saving); },
     reload: services.reloadPage ?? (() => window.location.reload()),
     current: isLive,
@@ -1139,6 +1366,7 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
   });
   const newChat = () => {
     if (accountBlocked) return;
+    if (voiceNavigationLock.current) { feedbackOnLockedNavigation(); return; }
     setSelectedId(undefined); setError(undefined); closeDrawer(false);
     window.setTimeout(() => textareaRef.current?.focus(), 0);
   };
@@ -1149,7 +1377,7 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
     complete: services.completeCommand,
     newChat,
     deleteChat: () => openPanel({ kind: "delete-context", context: selected ?? { id: selectedId, title: "New context", createdAt: Date.now(), updatedAt: Date.now(), syncState: "pending" } }),
-    flush: settleLocalInput,
+    flush: settleBeforeReload,
     reload: () => window.location.reload(),
     error: setError,
     freeze: saving => { lifecycleLocked.current = saving; setLifecycleSaving(saving); },
@@ -1188,7 +1416,8 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
 
   const pendingWrites = syncStreams.contexts.pending || syncStreams.items.pending;
   const fromCache = syncStreams.contexts.fromCache || syncStreams.items.fromCache;
-  const syncLabel = refreshing ? "Refreshing…" : deletionFailed ? "Deletion needs retry" : deletionCount > 0 || activeDeletions > 0 ? "Deleting…" : queueCount > 0 || pendingWrites ? `Syncing ${Math.max(queueCount, 1)} item${Math.max(queueCount, 1) === 1 ? "" : "s"}`
+  const pendingCount = queueCount + nativePending.length;
+  const syncLabel = !online ? "Offline · pending work is kept on this device" : refreshing ? "Refreshing…" : deletionFailed ? "Deletion needs retry" : deletionCount > 0 || activeDeletions > 0 ? "Deleting…" : pendingCount > 0 || pendingWrites ? `Syncing ${Math.max(pendingCount, 1)} item${Math.max(pendingCount, 1) === 1 ? "" : "s"}`
     : fromCache ? "Offline history" : syncStreams.contexts.failed || syncStreams.items.failed || syncStreams.deleted.failed || !syncStreams.deleted.confirmed || syncStreams.deletedItems.failed || !syncStreams.deletedItems.confirmed ? "Sync incomplete"
     : profileState.status === "loading" ? "Loading account details…" : profileState.status === "unavailable" ? "Account details unavailable" : "Synced";
 
@@ -1223,7 +1452,7 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
       if (isLive()) setPinRevision(value => value + 1);
     }
   };
-  const panelTitle = panel?.kind === "context" ? "Chat options" : panel?.kind === "rename" ? "Rename chat" : panel?.kind === "delete-context" ? "Delete chat?" : panel?.kind === "item" ? "Message options" : panel?.kind === "delete-item" ? "Delete message?" : panel?.kind === "clipboard" ? (panel.snapshot.source === "drop" ? "Send dropped files?" : "Send pasted files?") : panel?.kind === "add" ? "Add to this chat" : panel?.kind === "signout" ? "Sign out?" : "Settings";
+  const panelTitle = panel?.kind === "context" ? "Chat options" : panel?.kind === "rename" ? "Rename chat" : panel?.kind === "delete-context" ? "Delete chat?" : panel?.kind === "item" ? "Message options" : panel?.kind === "delete-item" ? "Delete message?" : panel?.kind === "clipboard" ? (panel.snapshot.source === "drop" ? "Send dropped files?" : "Send pasted files?") : panel?.kind === "add" ? "Add to this chat" : panel?.kind === "signout" ? "Sign out?" : panel?.kind === "dictionary" ? "My voice dictionary" : panel?.kind === "voice-intro" ? "Record a voice note" : "Settings";
   const option = (icon: Parameters<typeof WorkspaceIcon>[0]["name"], label: string, action: () => void, disabled = false, description?: string) => <button type="button" className={`dialog-action ${icon === "trash" ? "danger" : ""}`} onClick={action} disabled={disabled || dialogBusy}><WorkspaceIcon name={icon} /><span>{label}{description ? <small>{description}</small> : null}</span></button>;
   const confirmDelete = async () => {
     if (!panel || dialogBusy) return;
@@ -1244,7 +1473,11 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
     <div ref={backgroundRef} className={`app-shell ${compact && drawerOpen ? "drawer-open" : ""}`}>
       {compact && drawerOpen ? <button className="drawer-backdrop" type="button" tabIndex={-1} aria-label="Close chats menu backdrop" onClick={() => closeDrawer()} /> : null}
       <ChatSidebar elementRef={sidebarRef} compact={compact} open={drawerOpen} contexts={visibleContexts} origins={origins} selectedId={selectedId} search={search} onSearch={setSearch}
-        onSelect={id => { if (!accountBlocked) { setSelectedId(id); closeDrawer(false); } }}
+        onSelect={id => {
+          if (accountBlocked) return;
+          if (voiceNavigationLock.current && id !== voiceNavigationLock.current) { feedbackOnLockedNavigation(); if (compact) closeDrawer(); return; }
+          setSelectedId(id); closeDrawer(false);
+        }} navigationBlocked={!!voiceNavigationLock.current}
         onNew={newChat}
         onClose={() => closeDrawer()} onOptions={(context, opener) => {
           if (services.platformKind === "android" || window.matchMedia?.("(pointer: coarse)").matches) openPanel({ kind: "context", context });
@@ -1267,13 +1500,17 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
         {error || navigation.issue ? <div className="error-banner" role="alert"><span>{error ?? navigation.issue}</span><button type="button" disabled={accountBlocked} onClick={() => void retry()}>Retry</button>{error ? <button type="button" className="icon-button" aria-label="Dismiss error" onClick={() => setError(undefined)}><WorkspaceIcon name="close" /></button> : null}</div> : null}
         <div className="timeline-region">
           <section ref={scroll.viewport} className="timeline" aria-label="Messages to yourself"><div ref={scroll.content} className="timeline-content">
-            {visibleItems.length ? visibleItems.map((item, index) => <Fragment key={itemKey(item.contextId, item.id)}>{index === 0 || dayLabel(visibleItems[index - 1]!.createdAt) !== dayLabel(item.createdAt) ? <div className="day-label">{dayLabel(item.createdAt)}</div> : null}<ChatMessage item={item} cloud={services.cloud} blocked={accountBlocked || lifecycleSaving} onCopy={value => void copyItem(value)} onDelete={item => openPanel({ kind: "delete-item", item })} onMore={item => openPanel({ kind: "item", item })} /></Fragment>)
+            {visibleItems.length ? visibleItems.map((item, index) => <Fragment key={itemKey(item.contextId, item.id)}>{index === 0 || dayLabel(visibleItems[index - 1]!.createdAt) !== dayLabel(item.createdAt) ? <div className="day-label">{dayLabel(item.createdAt)}</div> : null}<ChatMessage item={item} cloud={services.cloud} blocked={accountBlocked || lifecycleSaving} playbackBlocked={!!busyRecording} voice={messageVoice(item)} transcription={messageTranscription(item)} onCopy={value => void copyItem(value)} onDelete={item => openPanel({ kind: "delete-item", item })} onMore={item => openPanel({ kind: "item", item })} /></Fragment>)
               : <div className="empty"><WorkspaceIcon name="stack" /><strong>A place for your thoughts.</strong><span>Message yourself. Send it to pick it up on another device.</span></div>}
           </div></section>
           {scroll.newMessages ? <button type="button" className="new-messages" onClick={() => scroll.scrollToBottom(selectedId)}>New messages <WorkspaceIcon name="save" /></button> : null}
         </div>
         <HostedUpdateNotice updates={updateController} />
-        <ChatComposer text={text} code={codeMode} android={services.platformKind === "android"} nativeClipboard={!!services.readClipboard} blocked={accountBlocked || lifecycleSaving} sending={sendsInFlight.current.has(`${selectedId}:${navigation.revisionRef.current}`)} textareaRef={textareaRef}
+        <ChatComposer text={text} code={codeMode} android={services.platformKind === "android"} nativeClipboard={!!services.readClipboard} blocked={accountBlocked || lifecycleSaving} sending={sendsInFlight.current.has(`${selectedId}:${navigation.revisionRef.current}`)} textareaRef={textareaRef} voice={services.webVoice || services.nativeVoice ? { state: voiceStatus,
+            disabled: voiceStatus.phase === "starting" || voiceStatus.phase === "saving" || voiceStatus.phase === "failed" || (!allowedVoiceTarget && voiceStatus.phase !== "recording"),
+            toggle: toggleVoiceNote, retry: () => void services.webVoice?.retrySave(),
+            ...(busyRecording && recordingTarget && recordingTarget !== selectedId ? { target: { title: displayTitle(allContexts.find(context => context.id === recordingTarget)?.title), open: () => setSelectedId(recordingTarget) } } : {}),
+            ...(services.webVoice ? { discard: () => services.webVoice!.discard() } : {}) } : undefined}
           onText={value => { if (!accountBlocked && !lifecycleLocked.current) setText(value); }} onPaste={event => { trackLocalInput(receivePaste(event)); }} onKey={event => {
             if (keyboardSends({ key: event.key, shiftKey: event.shiftKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, altKey: event.altKey, isComposing: event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 }, services.platformKind === "android", codeMode)) { event.preventDefault(); sendText(); }
           }} onAdd={() => openPanel({ kind: "add", contextId: selectedId, title: displayTitle(selected?.title) })} onCodeOff={() => setCodeMode(() => false)} onFastPaste={() => trackLocalInput(fastPaste())} onSend={sendText} />
@@ -1311,6 +1548,14 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
         {option("file", "Choose and send files…", () => { fileTarget.current = { id: panel.contextId, owner: services }; closePanel(); fileInput.current?.click(); }, false, "Selected files are sent immediately to this chat.")}
         <button type="button" className="dialog-action" aria-label="Code mode" aria-pressed={navigation.selectedRef.current.drafts[panel.contextId]?.code ?? false} onClick={() => { if (!deleted.current.has(panel.contextId)) navigation.patchFor(panel.contextId, { code: !navigation.selectedRef.current.drafts[panel.contextId]?.code }); closePanel(); }}><WorkspaceIcon name="code" /><span>Code mode<small>{navigation.selectedRef.current.drafts[panel.contextId]?.code ? "On" : "Off"} · Applies to typed and pasted text</small></span></button>
       </> : null}
+      {panel.kind === "voice-intro" ? <>
+        <p className="dialog-description">Record up to five minutes. MDC saves the audio on this device first. After it syncs, the audio and your account’s dictionary hints are sent to Speechmatics for transcription.</p>
+        <div className="dialog-buttons"><button type="button" onClick={() => closePanel()}>Cancel</button><button type="button" className="primary" onClick={() => {
+          try { localStorage.setItem(voiceIntroKey, "1"); } catch { /* The browser may block preferences. */ }
+          closePanel(); startVoiceNote(panel.target);
+        }}>Continue to microphone</button></div>
+      </> : null}
+      {panel.kind === "dictionary" && services.voiceDictionary ? <VoiceDictionaryPanel service={services.voiceDictionary} online={online} allowed={services.accessMode !== "own"} /> : null}
       {panel.kind === "settings" ? <>
         <AccountDetails viewer={viewer} profile={services.profile} />
         {services.renameDevice ? <DeviceNameEditor name={deviceName} onSave={async name => { const current = await services.renameDevice!(name); setDeviceName(current.name); return current.name; }} /> : null}
@@ -1318,13 +1563,18 @@ export function ContextWorkspace({ services }: { services: WorkspaceServices }) 
         <label className="setting-row"><span>Theme<small>Choose how your chats look.</small></span><select value={theme} onChange={event => setTheme(event.target.value as Theme)}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
         {services.platformKind !== "android" ? <label className="setting-row"><span>Launch at login<small>{services.setLaunchAtLogin ? "Start with this computer." : "Available in the desktop app."}</small></span><input type="checkbox" disabled={!services.setLaunchAtLogin || launchAtLogin === undefined} checked={launchAtLogin ?? false} onChange={event => { const enabled = event.target.checked; setLaunchAtLoginState(enabled); void services.setLaunchAtLogin?.(enabled).catch(() => { if (isLive()) setError("Could not change the startup setting"); }); }} /></label> : null}
         {services.settings ? <label className="setting-row"><span>AI context titles<small>Send the first text (up to 8,000 characters), or a supported first image up to 5 MiB, to OpenRouter. Other files send only filename/type. Turning off prevents new requests; already sent requests cannot be recalled. This does not add AI replies.</small></span><input aria-label="AI context titles" type="checkbox" disabled={aiEnabled === undefined || services.accessMode === "own"} checked={aiEnabled ?? false} onChange={event => { const enabled = event.target.checked; setAiEnabled(undefined); void services.settings!.setSettings(enabled).then(value => { if (isLive()) setAiEnabled(value.aiTitlesEnabled); }).catch(() => { if (isLive()) setError("Could not save AI setting. Reopen Settings to retry."); }); }} /></label> : null}
+        {services.voiceDictionary ? option("mic", "My voice dictionary", () => openPanel({ kind: "dictionary" }), false, "Spelling and pronunciation hints for voice notes.") : null}
+        {services.nativeVoice?.openShortcutSettings ? option("settings", "Hands-free recording…", () => {
+          void services.nativeVoice!.openShortcutSettings!().catch(() => setDialogError("Hands-free setup is unavailable on this device."));
+        }, false, "Set up and test your steering wheel button while parked.") : null}
         <div className="privacy-note">Incoming items stay here until you explicitly choose Copy. Other accounts cannot access your contexts. Service operators process data; this is not end-to-end encryption.</div>
         {services.openAccessPanel ? <><div className="setting-row"><span>Device access<small>{services.accessMode === "all" ? "All contexts" : "Only contexts created on this device"}</small></span></div><button type="button" className="dialog-action" onClick={() => void services.openAccessPanel!().catch(cause => setError(cause instanceof Error ? cause.message : "Could not open device access"))}>Manage device access…</button></> : null}
         <button type="button" className="signout" onClick={() => void prepareSignOut()}>Sign out</button>
       </> : null}
       {panel.kind === "signout" ? <>
         <p className="dialog-description">Signing out removes this account’s local drafts and pending work from this device. Messages already synchronized remain on your other devices.</p>
-        {signOutSummary ? <dl className="signout-counts"><div><dt>Unsent drafts</dt><dd>{signOutSummary.drafts}</dd></div><div><dt>Queued messages and files</dt><dd>{signOutSummary.webShares}</dd></div><div><dt>Incoming native share batches</dt><dd>{signOutSummary.nativeBatches}</dd></div><div><dt>Unfinished deletions</dt><dd>{signOutSummary.deletions}</dd></div></dl> : <p>{dialogBusy ? "Checking local data…" : "Local data could not be checked. No cleanup was performed."}</p>}
+        {signOutSummary?.activeRecordings ? <p className="dialog-description">Confirming stops the microphone and discards unsaved voice recordings.</p> : null}
+        {signOutSummary ? <SignOutCounts summary={signOutSummary} /> : <p>{dialogBusy ? "Checking local data…" : "Local data could not be checked. No cleanup was performed."}</p>}
         <div className="dialog-buttons"><button type="button" disabled={dialogBusy || accountBlocked} onClick={() => closePanel()}>Cancel</button>
           {signOutSummary ? <button type="button" className="destructive" disabled={dialogBusy} onClick={() => void completeSignOut()}>Confirm sign out</button> : <button type="button" disabled={dialogBusy} onClick={() => void prepareSignOut()}>Retry checking data</button>}
           {accountBlocked && dialogError ? <button type="button" disabled={dialogBusy} onClick={() => void completeSignOut(true)}>Retry sign out</button> : null}
@@ -1344,9 +1594,10 @@ async function browserSaveFile(file: NativeFile): Promise<boolean> {
   return true;
 }
 
-type WorkspaceBundle = { services: WorkspaceServices; invalidate(): void; settle(): Promise<void>; dispose(): void };
+type WorkspaceBundle = { services: WorkspaceServices; readonly revokedSignOut?: AccountSignOut | undefined; invalidate(definitive?: boolean): void; settle(): Promise<void>; dispose(): void };
 export async function buildServices(session: ActiveSession, onAccessChange: () => void): Promise<WorkspaceBundle> {
   const native = session.platform.native;
+  const nativeVoice = session.platform.voice;
   const nativeUpdates = session.platform.updates ?? createNativeUpdateClient(native ?? {});
   let device = { id: session.device.id, name: session.device.name };
   const deviceListeners = new Set<(device: Device) => void>();
@@ -1361,6 +1612,7 @@ export async function buildServices(session: ActiveSession, onAccessChange: () =
   const cloud = new FirebaseCloud(session.firebaseApp, session.uid, session.accessToken, session.device);
   const outbox = new DurableOutbox({ projectId: session.config.firebase.projectId, uid: session.uid });
   let accessActive = true;
+  let definitiveAccessLoss = false;
   let checkPending: Promise<void> | undefined;
   const checkAccess = (): Promise<void> => {
     if (!accessActive) return Promise.reject(new Error("Device access changed. Refresh to continue."));
@@ -1370,6 +1622,9 @@ export async function buildServices(session: ActiveSession, onAccessChange: () =
           invalidate(); onAccessChange(); throw new Error("Device access changed. Reloading your contexts.");
         }
         updateDeviceName(current);
+      }).catch(error => {
+        if (accessActive && error instanceof PublishFailure && (error.httpStatus === 401 || error.httpStatus === 403)) { invalidate(); onAccessChange(); }
+        throw error;
       });
       checkPending = operation;
       void operation.finally(() => { if (checkPending === operation) checkPending = undefined; }).catch(() => {});
@@ -1396,6 +1651,11 @@ export async function buildServices(session: ActiveSession, onAccessChange: () =
   });
   const runner = operations.runner;
   runner.stop();
+  const webVoice = session.platform.kind !== "android" ? new WebVoiceCapture(async draft => {
+    if (!accessActive) throw new Error("Device access changed.");
+    await outbox.enqueue(draft);
+    if (accessActive) void runner.drain().catch(() => {});
+  }) : undefined;
   let lastNativeContext: Id | undefined;
   let nativeIntakeEnabled = true;
   let nativeDrainRequested = false;
@@ -1440,10 +1700,12 @@ export async function buildServices(session: ActiveSession, onAccessChange: () =
     })().finally(() => { nativeDrainPending = undefined; });
     return nativeDrainPending;
   };
-  function invalidate() {
+  function invalidate(definitive = true) {
     if (!accessActive) return;
+    definitiveAccessLoss = definitive;
     accessActive = false; nativeIntakeEnabled = false; runner.stop(); cloud.invalidate();
-    transferInvalidation = session.platform.invalidateTransfers?.() ?? Promise.resolve();
+    webVoice?.discard();
+    transferInvalidation = Promise.all([session.platform.invalidateTransfers?.(), definitive ? nativeVoice?.invalidate() : undefined]).then(() => {});
     void transferInvalidation.catch(() => {});
   }
   await checkAccess();
@@ -1454,16 +1716,25 @@ export async function buildServices(session: ActiveSession, onAccessChange: () =
   });
   let activityActive = session.platform.activity?.initialActive ?? true;
   const stopActivity = session.platform.activity?.subscribe(value => { activityActive = value; });
+  const readNativeRequests = native ? async () => native.getPendingSignOutIds
+    ? (await native.getPendingSignOutIds()).map(id => ({ id }))
+    : (await native.getPendingClipboardShares()).map(request => ({ id: request.id })) : undefined;
+  const readVoiceReview = nativeVoice ? async () => nativeVoice.reviewSignOut
+    ? nativeVoice.reviewSignOut({ uid: session.uid, deviceId: device.id })
+    : nativeVoiceInventory(await nativeVoice.state()) : undefined;
+  let reviewedNativeSignedOut = false;
   const accountSignOut = createAccountSignOut({
     namespace: outbox.namespace,
     checkAvailable: () => session.platform.assertCanSignOut?.(),
-    ...(native ? { readNativeRequests: () => native.getPendingClipboardShares() } : {}),
+    ...(readNativeRequests ? { readNativeRequests } : {}),
     pause: () => {
       const wasStopped = runner.stopped, previousIntake = nativeIntakeEnabled;
       nativeIntakeEnabled = false; runner.stop();
       return () => { nativeIntakeEnabled = previousIntake; if (!wasStopped && activityActive) runner.resume(); };
     },
-    settle: async () => { await Promise.all([runner.stopAndWait(), nativeDrainPending ?? Promise.resolve()]); },
+    ...(webVoice ? { readWebVoice: () => webVoice.state().itemId, discardWebVoice: () => webVoice.discard() } : {}),
+    ...(readVoiceReview ? { readNativeVoice: () => reviewedNativeSignedOut ? Promise.resolve({ pending: [], active: [] }) : readVoiceReview() } : {}),
+    settle: async () => { await Promise.all([runner.stopAndWait(), nativeDrainPending, webVoice?.settle()]); },
     signOut: async (cleanup, nativeIds) => {
       const closeAccess = () => {
         if (!accessActive) return;
@@ -1471,13 +1742,25 @@ export async function buildServices(session: ActiveSession, onAccessChange: () =
         cloud.invalidate();
       };
       try {
-        await session.signOut(async () => { closeAccess(); await cleanup(); }, nativeIds);
+        await session.signOut(async () => { reviewedNativeSignedOut = true; closeAccess(); await cleanup(); }, nativeIds);
       } catch (error) {
         if (!(error instanceof NativeSignOutReviewRequired)) closeAccess();
         throw error;
       }
     },
   });
+  let nativeRevokedSignedOut = false;
+  const revokedSignOut = session.platform.kind === "android" && native && readVoiceReview ? createAccountSignOut({
+    namespace: outbox.namespace,
+    ...(readNativeRequests ? { readNativeRequests } : {}),
+    readNativeVoice: () => nativeRevokedSignedOut ? Promise.resolve({ pending: [], active: [] }) : readVoiceReview(),
+    pause: () => () => {},
+    settle: async () => { await Promise.all([runner.stopAndWait(), nativeDrainPending, transferInvalidation]); },
+    signOut: async (cleanup, ids) => {
+      if (!nativeRevokedSignedOut) { await native.signOut(ids); nativeRevokedSignedOut = true; }
+      await cleanup();
+    },
+  }) : undefined;
   const initialNavigation = await native?.takeNavigation?.();
   if (initialNavigation && !initialNavigation.contextId && !initialNativeId) window.history.replaceState({}, "", "/");
   // Every platform starts paused until policy verification, scoped reads and durable cleanup finish.
@@ -1485,13 +1768,16 @@ export async function buildServices(session: ActiveSession, onAccessChange: () =
   const stopLocalPolicy = subscribeLocal(() => {
     void readLocalAccess(outbox.namespace).then(local => {
       if (accessActive && !accountSignOut.locked && local && (local.deviceId !== device.id || local.version > session.device.version || local.mode !== session.device.mode)) { invalidate(); onAccessChange(); }
-    }).catch(() => { if (accessActive && !accountSignOut.locked) { invalidate(); onAccessChange(); } });
+    }).catch(() => { if (accessActive && !accountSignOut.locked) { invalidate(false); onAccessChange(); } });
   });
   const stopPolicy = cloud.subscribeDevice(current => {
     if (!accessActive || accountSignOut.locked) return;
     if (current.id !== device.id || current.version !== session.device.version || current.mode !== session.device.mode) { invalidate(); onAccessChange(); return; }
     updateDeviceName(current);
-  }, () => { if (accessActive && !accountSignOut.locked) { invalidate(); onAccessChange(); } });
+  }, error => { if (accessActive && !accountSignOut.locked) {
+    const code = "code" in error ? error.code : undefined;
+    invalidate(code === "permission-denied" || code === "unauthenticated" || error.message === "This installation is no longer registered"); onAccessChange();
+  } });
   return {
     services: {
       ...(initialNavigation?.contextId || initialNativeId ? { initialContextId: initialNavigation?.contextId ?? initialNativeId! } : {}),
@@ -1504,10 +1790,11 @@ export async function buildServices(session: ActiveSession, onAccessChange: () =
         else window.open(`${session.config.appOrigin}/access?device=${encodeURIComponent(device.id)}`, "_blank", "noopener,noreferrer");
       },
       settings: cloud,
-      remove: (contextId, itemId, deleteEmptyContext) => operations.remove(contextId, itemId, deleteEmptyContext),
+      ...(webVoice ? { webVoice } : {}), ...(nativeVoice ? { nativeVoice } : {}),
+      voiceDictionary: cloud, retryTranscription: (contextId, itemId) => cloud.retryTranscription(contextId, itemId),
+      remove: (contextId, itemId, deleteEmptyContext, local) => operations.remove(contextId, itemId, deleteEmptyContext, local),
       isDesktop: session.platform.kind === "desktop",
       platformKind: session.platform.kind,
-      ...(session.platform.dictation ? { dictation: session.platform.dictation } : {}),
       appOrigin: session.config.appOrigin,
       ...(session.platform.activity ? { activity: session.platform.activity } : {}),
       ...(native?.onNavigate ? { subscribeNavigation: (listener: (id?: Id) => void) => {
@@ -1560,8 +1847,9 @@ export async function buildServices(session: ActiveSession, onAccessChange: () =
       } : {}),
     },
     invalidate,
+    get revokedSignOut() { return definitiveAccessLoss ? revokedSignOut : undefined; },
     settle: async () => { await Promise.all([runner.stopAndWait(), nativeDrainPending ?? Promise.resolve(), transferInvalidation]); },
-    dispose: () => { stopPolicy(); stopLocalPolicy(); stopActivity?.(); nativeIntakeEnabled = false; accessActive = false; cloud.invalidate(); runner.stop(); outbox.close(); },
+    dispose: () => { webVoice?.discard(); stopPolicy(); stopLocalPolicy(); stopActivity?.(); nativeIntakeEnabled = false; accessActive = false; cloud.invalidate(); runner.stop(); outbox.close(); },
   };
 }
 
@@ -1569,6 +1857,8 @@ function WorkspaceApp() {
   const manager = useMemo(() => new SessionManager(), []);
   const [session, setSession] = useState<ActiveSession>();
   const [workspace, setWorkspace] = useState<WorkspaceBundle>();
+  const [revokedSignOut, setRevokedSignOut] = useState<AccountSignOut>();
+  const gateRef = useRef<HTMLDivElement>(null);
   const workspaceRef = useRef<WorkspaceBundle | undefined>(undefined);
   const lastBuiltSession = useRef<ActiveSession | undefined>(undefined);
   const changing = useRef<Promise<void> | undefined>(undefined);
@@ -1578,11 +1868,13 @@ function WorkspaceApp() {
   const reloadAccess = useCallback(() => {
     if (changing.current) return;
     const previous = workspaceRef.current;
-    previous?.invalidate();
+    previous?.invalidate(false);
+    setRevokedSignOut(previous?.revokedSignOut);
     setState("loading");
     const operation = (async () => {
+      await previous?.settle();
       const next = await manager.restartDataSession();
-      await previous?.settle(); previous?.dispose(); workspaceRef.current = undefined;
+      previous?.dispose(); workspaceRef.current = undefined;
       setWorkspace(undefined); setSession(next);
     })().catch(cause => { setError(cause instanceof Error ? cause.message : "Could not verify device access"); setState("error"); });
     changing.current = operation;
@@ -1594,7 +1886,7 @@ function WorkspaceApp() {
     try {
       await manager.prepare();
       let restored = await manager.restore();
-      if (restored && restored === lastBuiltSession.current) { workspaceRef.current?.invalidate(); restored = await manager.restartDataSession(); await workspaceRef.current?.settle(); }
+      if (restored && restored === lastBuiltSession.current) { workspaceRef.current?.invalidate(false); await workspaceRef.current?.settle(); restored = await manager.restartDataSession(); }
       if (!restored) { setState("login"); return; }
       setSession(restored);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Contexts is unavailable"); setState("error"); }
@@ -1605,18 +1897,19 @@ function WorkspaceApp() {
     lastBuiltSession.current = session;
     let cancelled = false;
     void buildServices(session, reloadAccess).then((created) => {
-      if (cancelled) created.dispose(); else { workspaceRef.current = created; setWorkspace(created); setState("ready"); }
+      if (cancelled) created.dispose(); else { workspaceRef.current = created; setWorkspace(created); setRevokedSignOut(undefined); setState("ready"); }
     }).catch((cause: unknown) => { if (cancelled) return; setError(cause instanceof Error ? cause.message : "Could not start synchronization"); setState("error"); });
     return () => { cancelled = true; };
   }, [session, reloadAccess]);
   useEffect(() => () => workspace?.dispose(), [workspace]);
 
   if (state === "ready" && workspace) return <ContextWorkspace services={workspace.services} />;
-  return <main className="gate"><div className="gate-card"><div className="brand gate-brand"><span className="brand-mark"><Icon>▦</Icon></span>Contexts</div>
+  return <><main className="gate"><div className="gate-card" ref={gateRef}><div className="brand gate-brand"><span className="brand-mark"><Icon>▦</Icon></span>Contexts</div>
     {state === "loading" ? <><div className="spinner" /><h1>Connecting your contexts</h1><p>Restoring your private, synchronized history.</p></> : null}
     {state === "login" ? <><h1>Move a thought between your computers.</h1><p>Sign in with your Google account. Your contexts are isolated from other accounts. AI titles are optional; service operators process stored data.</p><button type="button" className="login-button" onClick={() => void manager.login().then((active) => { if (active) setSession(active); }).catch((cause: unknown) => { setError(cause instanceof Error ? cause.message : "Sign in failed"); setState("error"); })}>Continue with Google</button></> : null}
     {state === "error" ? <><h1>Contexts is unavailable</h1><p role="alert">{error}</p><button type="button" className="login-button" onClick={() => void start()}>Retry</button></> : null}
-  </div></main>;
+    {(state === "error" || state === "login") && revokedSignOut ? <RevokedLocalSignOut flow={revokedSignOut} backgroundRef={gateRef} onDone={() => window.location.replace("/")} /> : null}
+  </div></main></>;
 }
 
 export default function App() {

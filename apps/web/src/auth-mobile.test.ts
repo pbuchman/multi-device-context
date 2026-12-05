@@ -135,8 +135,8 @@ it("retries failed cleanup without repeating successful native sign-out", async 
   expect(cleanup).toHaveBeenCalledTimes(2);
 });
 
-it("passes only explicitly reviewed native IDs and allows reconfirmation after a native race", async () => {
-  const f = fixture("desktop"), session = (await f.manager.login())!, cleanup = vi.fn(async () => {});
+it.each(["desktop", "android"] as const)("keeps the %s session when native sign-out requires a new review", async kind => {
+  const f = fixture(kind), session = (await f.manager.login())!, cleanup = vi.fn(async () => {});
   f.native.signOut.mockRejectedValueOnce(new NativeSignOutReviewRequired());
   await expect(session.signOut(cleanup, ["reviewed"])).rejects.toBeInstanceOf(NativeSignOutReviewRequired);
   expect(cleanup).not.toHaveBeenCalled();

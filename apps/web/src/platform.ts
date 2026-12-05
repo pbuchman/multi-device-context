@@ -2,16 +2,17 @@ import type { DesktopBridge, NativeFile } from "@mdc/contracts";
 import { mobileBuild } from "./api.js";
 import { inspectDesktopBridge, type NativeQueueBridge } from "./desktop.js";
 import { createNativeUpdateClient, type NativeUpdateClient } from "./updates.js";
-import type { DictationBridge } from "./dictation.js";
+import type { NativeVoiceBridge } from "./voice-native.js";
 
 /** Desktop v1 remains unchanged; shared callers use only supported capabilities. */
 export type NativePlatform = Omit<DesktopBridge, "version" | "platform" | "getLaunchAtLogin" | "setLaunchAtLogin" | "signOut" | "signOutReviewed" | keyof NativeQueueBridge> & NativeQueueBridge &
   Partial<Pick<DesktopBridge, "getLaunchAtLogin" | "setLaunchAtLogin">> & {
     /** Private adapter argument, never part of the public DesktopBridge v1 contract. */
+    getPendingSignOutIds?(): Promise<readonly string[]>;
     signOut(reviewedNativeIds?: readonly string[]): Promise<void>;
   };
 export type PlatformAdapter = {
-  dictation?: DictationBridge;
+  voice?: NativeVoiceBridge;
   kind: "browser" | "desktop" | "android";
   native?: NativePlatform;
   updates?: NativeUpdateClient;
@@ -27,7 +28,7 @@ export type PlatformAdapter = {
 
 export class DesktopUpdateRequiredError extends Error {}
 export class NativeSignOutReviewRequired extends Error {
-  constructor() { super("Incoming shares changed. Review pending shares and confirm sign-out again."); }
+  constructor() { super("Pending voice notes or incoming shares changed. Review the updated counts and confirm sign-out again."); }
 }
 
 /** Only the installed preload advertises this private implementation affordance. */

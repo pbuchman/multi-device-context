@@ -7,6 +7,7 @@ export type OperationCloud = {
   deleteContext(id: Id): Promise<void>;
   deleteItem(contextId: Id, itemId: Id, deleteEmptyContext?: boolean): Promise<void>;
 };
+export type LocalDeletion = { locallyCreated: boolean; afterStage(): Promise<void> };
 /** All local cancellations commit before HTTP; ID-only intents survive ambiguous responses. */
 export class ContextOperations {
   readonly runner: OutboxRunner;
@@ -40,8 +41,9 @@ export class ContextOperations {
       }
     }
   }
-  async remove(contextId: Id, itemId?: Id, deleteEmptyContext = false): Promise<boolean> {
-    await this.outbox.requestDeletion(contextId, itemId, deleteEmptyContext);
+  async remove(contextId: Id, itemId?: Id, deleteEmptyContext = false, local?: LocalDeletion): Promise<boolean> {
+    await this.outbox.requestDeletion(contextId, itemId, deleteEmptyContext, local?.locallyCreated);
+    await local?.afterStage();
     await this.runner.drain().catch(() => {});
     return !(await this.outbox.deletions()).some(d => d.contextId === contextId && d.itemId === itemId);
   }
