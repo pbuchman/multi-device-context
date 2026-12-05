@@ -1,9 +1,12 @@
 # Agent API
 
-In Settings → Agent access, create a named key. The value is shown only once.
-Every key grants full read/write/delete access to its owner's contexts. Revoking
-it takes effect on the next request. These keys cannot create other keys or
-obtain browser/Firebase sessions. Key administration uses Google/Auth0 only.
+Open **Settings → Manage device access…** to reach the browser's **Device
+access** page. Sign in with Google and create a passkey if prompted. Under
+**Agent access**, enter a name and choose **Create key**, then confirm with your
+passkey. Copy the key when it appears. Every key grants full read, write, and
+permanent-delete access to its owner's contexts. To revoke one, use **Revoke**
+in the same panel and confirm with your passkey. This takes effect for subsequent
+API authentication.
 
 Store `{ "url": "https://YOUR_APP_HOST", "key": "YOUR_AGENT_KEY" }` outside the
 repository, in `~/.config/multi-device-context/agent.json` (owned, mode 0600,
@@ -16,7 +19,12 @@ Copy `skills/multi-device-context` to the agent's skill directory, for example
 `~/.agents/skills/multi-device-context`. No package installation is required;
 Node.js 22 or newer runs the bundled `scripts/mdc.mjs`. The API exposes online
 saved contexts; local Drafts are not available through this CLI. The same folder
-works on Windows, macOS and Linux. The CLI supports:
+works on Windows, macOS and Linux. To update an existing copy, replace the whole
+skill directory with the one from the relevant release. The v0.7.4 CLI can retry
+an interrupted download to the same destination and preserves existing files.
+See the [v0.7.4 release](https://github.com/pbuchman/multi-device-context/releases/tag/v0.7.4).
+
+The CLI supports the following commands.
 
 ```sh
 node scripts/mdc.mjs list

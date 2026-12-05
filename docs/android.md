@@ -10,37 +10,33 @@ remain private.
 Realtime chat updates run while the app is active. Returning to the app or
 reconnecting refreshes the context list, selected items and deletion markers,
 and resumes eligible pending sends. **Refresh** repeats those reads and retains
-the selected chat and its draft unless the server confirms deletion.
-Voice recording uses a microphone foreground service and WorkManager uploads
-saved recordings when connectivity returns. Preview APKs can update in the
-app after the first updater-capable build is installed manually.
+the selected chat and its draft unless the server confirms deletion. Preview
+APKs can update in the app after the first updater-capable build is installed
+manually.
 
-CI debug APKs use synthetic configuration and a generic test key; they are not
-installation or upgrade artifacts for personal devices. Device-specific coverage
-that remains necessary is listed under [Device support boundaries](#device-support-boundaries).
+## Install the Preview APK
 
-Voice notes target Preview 0.8.0, Android version code 27. Preview 0.7.4 (code 26) introduced file-save cleanup and incoming share recovery.
+1. Download the signed `Multi-Device-Context-VERSION-android-vCODE-release.apk`
+   from the [Preview releases](https://github.com/pbuchman/multi-device-context/releases).
+2. Open the APK and confirm installation in Android’s installer. If prompted,
+   allow **Install unknown apps** for the app opening the APK.
+3. Open **Multi Device Context** and choose **Continue with Google**. Use the same
+   account on your other devices. To open chats created on those devices, follow
+   the [Device access instructions](installation.md#device-access).
 
-Version 0.7.3 used Android version code 25 to keep the shared Preview catalog
-aligned with the desktop expired-session sign-in recovery fix. Android receives
-version metadata changes only; its authentication behavior is unchanged. Physical
-Android installation and update acceptance must be recorded separately.
+Update in place to keep your drafts and queued shares. Open **Settings → Check
+for updates**, then choose **Download and install** when an update is available.
+See [application updates](updates.md) for the verification and retry behavior.
 
-Version 0.7.2 incremented Android's package version and version code to stay
-aligned with the shared Preview update catalog for the macOS menu bar icon fix.
-Android behavior is unchanged.
-
-Version 0.7.1 added subtle pastel saved-chat rows based on the original source
-device, with automatic account-stable colors for light and dark themes. Unknown
-origins stay neutral. The origin name appears on hover or focus of the row's
-options button and in the opened context options for touch access; no extra
-labels appear at rest and there are no manual color settings. Account-wide pins
-from 0.7.0 remain included; local Drafts become pinnable after saving online.
-Source and CI checks remain separate from physical Android installation,
-update and radio acceptance; see the
-[Preview update procedure](updates.md).
+Preview v0.7.4 (code 26) cleans up temporary exports after saving a file and
+continues processing readable files when an incoming share contains an unreadable
+attachment. See the [v0.7.4 release notes](https://github.com/pbuchman/multi-device-context/releases/tag/v0.7.4).
 
 ## Build tools
+
+CI debug APKs use synthetic configuration and a generic test key. Use the signed
+Preview APK for a personal installation or upgrade. See
+[Device support boundaries](#device-support-boundaries) for physical-device checks.
 
 Use Node.js 22.12+ and pnpm 10.29.3. Install JDK 21 and the Android command-line
 tools from the [Android SDK tools distribution](https://developer.android.com/studio#command-tools).
@@ -130,9 +126,10 @@ access panel and its passkey confirmation to grant access to all account context
 For an existing installation, follow the identity-preserving migration in the
 [device-access guide](operations/device-access.md).
 
-The first release that contains the updater must still be installed with the
-manual `adb install -r` command above. Later Preview releases appear in the app's
-settings. The app checks its fixed public Preview catalog at startup, every six
+To bootstrap an older installation without the updater, install the same-key
+Preview APK in place using Android’s system installer or `adb install -r` as
+shown above. Later Preview releases appear in the app's settings. The app
+checks its fixed public Preview catalog at startup, every six
 hours while its process is running, and when it returns to the foreground after
 six hours. It does not use a GitHub token or the product server for update
 downloads. The Android package contains bundled interface assets, so a hosted
@@ -198,21 +195,24 @@ acceptance.
 
 ## Recording a voice note
 
-Use the microphone beside Send. Stop saves a playable audio attachment on the
-device. Android can upload it with WorkManager when connected, even after
-switching to navigation. Keep the originating account signed in.
+The Android recorder and launcher shortcut are in the main branch. The published
+v0.7.4 APK predates them. A compatible build uses a microphone foreground service
+and can upload saved recordings in the background when connected, including
+after switching to navigation. Keep the account that made the recording signed in.
 
 To configure a steering-wheel button while parked:
 
 1. Sign in, choose the destination chat and grant microphone access by starting
    a recording. Stop to save it.
-2. Open **Voice notes** in the Android launcher. Enable **Allow hands-free
-   recording with the pinned shortcut**, then choose **Pin voice shortcut**.
+2. Open **Voice notes** from the Android launcher or use **Settings → Hands-free
+   recording…** in MDC. Enable **Allow hands-free recording with the pinned
+   shortcut**, then choose **Pin voice shortcut** if the launcher supports it.
+   If prompted, use **Allow recording notification** to show the recording status.
 3. If the head unit's button mapper can launch pinned Android shortcuts, assign
-   **Start or stop a voice note**. One activation starts recording, the next
-   stops it. If the mapper supports launching activities only, assign
-   **Voice notes** and activate its **Record voice note** or **Stop recording**
-   button with touch or an accessibility action.
+   **Start or stop a voice note**. One activation starts recording in the chat
+   selected in MDC and the next stops it. If the mapper supports launching
+   activities only, assign **Voice notes** and activate **Record voice note** or
+   **Stop recording** with touch or an accessibility action.
 4. Verify the saved attachment in the selected chat on the actual head unit.
    Available button-mapping targets depend on the head unit and its launcher.
 
@@ -352,6 +352,8 @@ not established by source, unit, lint, or synthetic CI checks alone:
 - rotation, Back/keyboard behavior, and process recreation with drafts, queued
   content, and the authenticated session;
 - Android external-share delivery and delivery to a second signed-in device;
+- microphone permission, voice playback and background upload, and pinned
+  shortcut behavior on the intended device or head unit;
 - private-signed in-place updater handoff, unknown-source refusal,
   system-confirmation cancellation, and offline recovery on the intended
   physical phone (the generic-debug-key API 36 emulator path is covered by the

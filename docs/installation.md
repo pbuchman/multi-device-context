@@ -1,21 +1,16 @@
 # Installing Multi Device Context
 
-If the client requests the one-time local history migration, reconnect and close
-older app tabs to complete it. Unsent drafts and the outbox are preserved. Synchronized
-history is now memory-only and requires a connection after restarting the app.
-
 ## Choose your installer
 
-| Platform | Artifact | Compatibility target |
+| Platform | Preview installer | Requirements |
 | --- | --- | --- |
 | Windows | `Multi-Device-Context-VERSION-win-x64.exe` | x64 |
 | macOS | `Multi-Device-Context-VERSION-mac-arm64.dmg` | Apple Silicon, macOS 13+ |
 
-Download the installer from the versioned release in the public
-[pbuchman/multi-device-context repository](https://github.com/pbuchman/multi-device-context/releases).
-The release also contains `SHA256SUMS.txt`. Compare the installer checksum before
-running it if the file was copied between machines. No developer tools or manual
-application configuration are required to use a published release.
+Download the installer and `SHA256SUMS` from the same versioned
+[Preview release](https://github.com/pbuchman/multi-device-context/releases).
+Check an installer copied between computers against that checksum. See the
+[Android guide](android.md) for the APK.
 
 The Windows installer has no code-signing identity. The macOS application has an
 ad-hoc signature required for its Apple Silicon package; it is not Developer ID
@@ -59,9 +54,10 @@ Mac. Confirm login launch on the target Mac after a real logout/login cycle.
 
 ## Sign in and share
 
-1. Choose **Continue with Google**. The system browser opens Auth0's Google login.
-2. Sign in using the same Google account on both computers. Allow the browser to
-   return to Multi Device Context when prompted.
+1. Choose **Continue with Google** and use the same Google account on each
+   device. Allow the system browser to return to the installed app when prompted.
+2. Grant each installation the access it needs. New installations start with
+   their own chats. See [Device access](#device-access) to share across devices.
 3. Open or create a context. Paste text, a link, code, a screenshot or copied files.
    Ordinary text paste edits the draft. Use **Send**, or Enter in desktop text
    mode, to share. Desktop code mode and Android use Enter for a new line;
@@ -70,13 +66,16 @@ Mac. Confirm login launch on the target Mac after a real logout/login cycle.
    to cancel. You can also drag files into the chat to review and confirm them
    the same way; your typed draft stays unchanged. **Paste and send** sends the current clipboard
    immediately while preserving your typed draft.
-4. A newly shared context opens automatically on the other running computer.
-   Unsent drafts are preserved. Choose **Copy** or **Save** on an item
-   when you need it. Receiving an item never changes the clipboard automatically.
+4. On another active installation with access, a new incoming chat can open
+   automatically. Your draft stays in its chat. Choose **Copy** or **Save to
+   this device** to take an item out of the app.
 
 **Share clipboard** in the tray captures the clipboard at that moment and queues
 it into a new context. The app does not monitor every clipboard change. Closing
 its window keeps it running; **Quit** ends it.
+
+The main branch also adds recorded audio and a separate transcript in the chat.
+See the [voice notes guide](voice-notes.md) for recording and build requirements.
 
 Text is limited to 262,144 UTF-8 bytes. Each file may be up to 100 MiB; a native
 clipboard capture may contain at most 32 files totaling 100 MiB. Local queued
@@ -120,10 +119,16 @@ The settings panel explains a failed lookup while chats remain usable.
 
 Right-click a chat, Control-click on macOS, or focus it and press Shift+F10 or the
 Menu key to open its menu. The row's **…** button opens the same desktop menu:
-**Rename chat**, **Copy link**, and **Delete chat…**. Opening the menu leaves the
+**Rename chat**, **Pin chat** or **Unpin chat**, **Copy link**, and **Delete chat…**.
+Opening the menu leaves the
 current conversation and its draft unchanged. Unsent local chats have no copyable
 link. Use arrow keys and Enter to choose an action, or Escape to close the menu.
 Phones retain the chat options sheet.
+
+Pin a saved chat while online to move it to the top of the list across devices
+that can access it. Local drafts become pinnable after they sync. Saved chat row
+colors identify the original device. Hover or focus the row’s options button,
+or open **Chat options**, to see the device name.
 
 Both refresh controls update chats, messages, and deletions. Circular arrows and
 **Refreshing…** show the operation in progress, including the access check. A
@@ -133,9 +138,7 @@ failed. Pending sends and offline status remain visible independently. Message
 
 ## Desktop keyboard shortcuts
 
-Desktop 0.5.2 adds these commands to the native application menu. Install the
-updated desktop application to get its menu and Quit handling; reloading the
-hosted interface alone cannot update the native shell.
+These commands are in the native desktop application menu.
 
 | Action | macOS | Windows |
 | --- | --- | --- |
@@ -154,9 +157,10 @@ Windows) keeps the app running in its tray/menu bar; use Quit to exit.
 
 ## Context links, names and agents
 
-Every manual opening starts a fresh context. Unsent drafts remain accessible in
-the sidebar. Existing contexts can be opened by their copied HTTPS link; the
-**Chat options** panel also offers **Open in app** in the browser. Sign-in preserves the target.
+Use **New chat** to start a fresh context. Unsent drafts remain accessible in the
+sidebar. Open an existing chat from its copied HTTPS link. In the browser, use
+**Chat options → Open in app** to open the chat in the installed desktop app.
+Sign-in preserves the target and your installation still needs access to the chat.
 
 Every context starts with a fallback name. AI-generated names require the
 account-level **Settings → AI context titles** setting and are not requested when
@@ -167,11 +171,27 @@ permanently after confirmation; there is no trash or restore. **Deleting…** me
 the operation is waiting for confirmation. A failed attempt shows **Deletion
 needs retry** and a retry warning; a pending request by itself is not an error.
 
-For agent access, open **Settings → Agent access**, create a named key and store
-it privately. The
-[agent API and portable skill guide](https://github.com/pbuchman/multi-device-context/blob/main/docs/agent-api.md)
-explains setup, watching for new contexts and returning results. Agent keys grant
-full access to your data and can be revoked from Settings.
+For agent access, open **Settings → Manage device access…** and find
+**Agent access** on the browser page. Your passkey confirms key creation and
+revocation. The [agent API and portable skill guide](agent-api.md) explains how
+to store the key, watch for new contexts, and return results.
+
+## Device access
+
+A new installation can create chats and read the full conversation in those
+chats, including replies sent from other devices. To open chats created elsewhere:
+
+1. On the installation you want to grant access to, open **Settings → Manage
+   device access…**. The browser opens the **Device access** page for that device.
+2. Sign in with the same Google account if prompted. Choose **Create passkey**
+   if this is your first time administering access.
+3. Under **Your devices**, select **Allow all contexts** for that device. Confirm
+   with your passkey, then return to the app and choose **Refresh**.
+
+Choose **Use own contexts** on that page to restrict an installation again. The app
+clears pending local work for other devices’ chats when it receives the change.
+Saved chats remain available to installations with access. If the hosted workspace
+requires account approval, downloading an installer leaves that requirement in place.
 
 ## Connection, updates and removal
 
@@ -180,6 +200,10 @@ Already captured native shares remain encrypted on the computer. Open the app
 and choose **Try again** when the connection returns. Pending web shares use the
 account's local outbox and retry when the connection returns. Sign-out explains
 pending local data before it is discarded.
+
+If the app requests the one-time local history migration, reconnect and close
+older app tabs. The migration preserves your drafts and outbox. Synchronized
+history is held in memory and needs a connection after an app restart.
 
 ### Troubleshoot a desktop connection
 
@@ -237,8 +261,8 @@ the updater does not remove quarantine attributes or bypass Gatekeeper.
 
 Install the first updater-enabled desktop release manually using the instructions
 at the top of this page. Older releases cannot discover the new catalog. A manual
-download from the versioned release remains the recovery path on either platform;
-compare `SHA256SUMS.txt` before installing it. Updating does not clear app data.
+download from the versioned release remains the recovery path on either platform.
+Compare `SHA256SUMS` before installing it. Updating preserves app data.
 
 Maintainers run the native A→B updater acceptance only on ephemeral Windows x64
 and Apple Silicon macOS CI runners with an interactive desktop and OS secure
