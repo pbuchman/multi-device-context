@@ -56,7 +56,7 @@ export type WorkspaceCloud = {
   refreshItems?(contextId: Id): Promise<CloudSnapshot<ItemRecord>>;
   setNetworkEnabled?(enabled: boolean): Promise<void>;
   setContextPinned?(contextId: Id, pinned: boolean): Promise<void>;
-  renameContext(contextId: Id, title: string): Promise<void>;
+  renameContext(contextId: Id, title: string, from?: "voice-draft"): Promise<void>;
   deleteContext(contextId: Id): Promise<void>;
   deleteItem(contextId: Id, itemId: Id, deleteEmptyContext?: boolean): Promise<void>;
   attachmentBytes(contextId: Id, itemId: Id, content: Extract<Content, { kind: "attachment" }>): Promise<Uint8Array>;
@@ -557,6 +557,28 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
     if (selected.unread) setContexts((current) => current.map((context) => context.id === selectedId ? { ...context, unread: false } : context));
   }, [contexts, readKey, selectedId]);
 
+  const draftTitlesInFlight = useRef(new Set<Id>());
+  const drafts = navigation.selectedRef.current.drafts;
+  useEffect(() => {
+    if (!isLive()) return;
+    for (const context of contexts) {
+      const draft = drafts[context.id];
+      if (context.syncState !== "synced" || deleted.current.has(context.id)) continue;
+      if (context.id === navigation.selectedRef.current.id && location.pathname === "/") history.replaceState({}, "", `/contexts/${context.id}`);
+      if (!draft?.local) continue;
+      const finish = () => {
+        const current = navigation.selectedRef.current;
+        if (!isLive() || deleted.current.has(context.id) || !current.drafts[context.id]?.local || current.drafts[context.id]?.title !== draft.title) return;
+        navigation.commit(context.id);
+      };
+      if (draft.title === "New context") { finish(); continue; }
+      if (!online || draftTitlesInFlight.current.has(context.id)) continue;
+      draftTitlesInFlight.current.add(context.id);
+      void services.cloud.renameContext(context.id, draft.title, "voice-draft").then(finish).catch(() => {
+        if (isLive()) setError("Could not sync the name chosen for this chat. Retry when online.");
+      }).finally(() => draftTitlesInFlight.current.delete(context.id));
+    }
+  }, [contexts, drafts, isLive, navigation.commit, navigation.selectedRef, online, services.cloud]);
   const selectedContextConfirmed = selectedId !== undefined && confirmedContextIds.has(selectedId);
   const selectedOrigin = contexts.find(context => context.id === selectedId)?.originDeviceId;
   const createsVoiceContext = !selectedContextConfirmed && Boolean(navigation.selectedRef.current.drafts[selectedId]?.local ||
@@ -650,13 +672,23 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
   const voiceContexts = new Map<Id, ContextRecord>();
   for (const record of [...queuedVoice, ...retainedNativeVoice]) if (!deleted.current.has(record.contextId) && !deletedItems.current.has(itemKey(record.contextId, record.itemId))) {
     const time = "queuedAt" in record ? record.capturedAt ?? record.queuedAt : record.createdAt;
-    if (!voiceContexts.has(record.contextId)) voiceContexts.set(record.contextId, { id: record.contextId, title: "title" in record ? record.title : "Voice note", createdAt: time, updatedAt: time, syncState: "pending" });
+    const context = voiceContexts.get(record.contextId);
+    if (context) context.updatedAt = Math.max(context.updatedAt, time);
+    else voiceContexts.set(record.contextId, { id: record.contextId, title: "title" in record ? record.title : "Voice note", createdAt: time, updatedAt: time, syncState: "pending" });
   }
   const byContextId = new Map<Id, ContextRecord>();
   for (const context of [...navigation.localContexts, ...contexts, ...voiceContexts.values()]) {
     if (!byContextId.has(context.id)) byContextId.set(context.id, context);
   }
-  const allContexts = [...byContextId.values()].sort(comparePinnedContexts);
+  const allContexts = [...byContextId.values()].sort((left, right) => {
+    const pinnedOrder = comparePinnedContexts(left, right);
+    if (pinnedOrder) return pinnedOrder;
+    // Keep saved local recordings discoverable while their chats are waiting to sync.
+    const leftLocal = !confirmedContextIds.has(left.id) && voiceContexts.get(left.id);
+    const rightLocal = !confirmedContextIds.has(right.id) && voiceContexts.get(right.id);
+    if (leftLocal && rightLocal) return rightLocal.updatedAt - leftLocal.updatedAt;
+    return Number(Boolean(rightLocal)) - Number(Boolean(leftLocal));
+  });
   useEffect(() => {
     if (chatMenu && (chatMenu.owner !== services || accountBlocked || panel || !allContexts.some(context => context.id === chatMenu.context.id))) setChatMenu(undefined);
   }, [chatMenu, services, accountBlocked, panel, allContexts]);
@@ -1159,11 +1191,13 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
   const messageVoice = (item: ItemRecord) => {
     if (!item.voiceNote) return undefined;
     const key = itemKey(item.contextId, item.id);
-    const uploading = nativePending.some(record => record.contextId === item.contextId && record.itemId === item.id && record.status === "uploading");
+    const native = nativePending.find(record => record.contextId === item.contextId && record.itemId === item.id);
+    const uploading = native?.status === "uploading";
     const failed = item.syncState === "failed" || item.syncState === "paused";
     const local = item.syncState === "pending" || failed;
+    const waitingForUpload = item.syncState === "pending" && native?.status === "pending" && online && !nativeState.needsLogin;
     const companion = visibleItems.find(other => other.transcription?.sourceItemId === item.id);
-    return { label: voiceLabel(item), load: () => voiceBytes(item), playbackBlocked: !!busyRecording, canRetryUpload: failed && !voiceUploadRetries.has(key),
+    return { label: voiceLabel(item), load: () => voiceBytes(item), playbackBlocked: !!busyRecording, canRetryUpload: (failed || waitingForUpload) && !voiceUploadRetries.has(key),
       ...(companion ? { showTranscription: () => goToVoiceItem(companion.id, true) } : {}),
       retryUpload: () => void retryVoiceUpload(item), ...(local ? { uploadLabel: failed ? "Saved on this device · upload needs attention" : uploading ? "Uploading recording…" : online ? "Saved on this device · waiting to sync" : "Saved on this device · syncs when online" } : {}) };
   };
@@ -1214,7 +1248,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
     if (deleted.current.has(target.id)) { setDialogError("This chat has been deleted."); return; }
     setDialogBusy(true); setDialogError(undefined);
     try {
-      if (navigation.selectedRef.current.drafts[target.id]?.local) navigation.patchFor(target.id, { title });
+      if (!confirmedContextIds.has(target.id) && navigation.selectedRef.current.drafts[target.id]?.local) navigation.patchFor(target.id, { title });
       else await services.cloud.renameContext(target.id, title);
       if (!isLive()) return;
       setContexts(current => current.map(context => context.id === target.id ? { ...context, title } : context));

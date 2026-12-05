@@ -28,6 +28,9 @@ Update in place to keep your drafts and queued shares. Open **Settings → Check
 for updates**, then choose **Download and install** when an update is available.
 See [application updates](updates.md) for the verification and retry behavior.
 
+Preview v0.8.1 (code 28) resumes pending voice uploads after reconnect or
+foreground return, and keeps pending voice chats visible below pinned chats.
+
 Preview v0.7.4 (code 26) cleans up temporary exports after saving a file and
 continues processing readable files when an incoming share contains an unreadable
 attachment. See the [v0.7.4 release notes](https://github.com/pbuchman/multi-device-context/releases/tag/v0.7.4).
@@ -89,12 +92,12 @@ update a privately signed installation.
 
 Set an explicit positive `MDC_ANDROID_VERSION_CODE` for every device build and
 increase it for each update. It is not automatically incremented. Keep the
-application ID and signing key unchanged. Version 0.8.0 uses code 27, above official
-0.7.4/code 26. Earlier compatible signed codes 15–23 also remain eligible
+application ID and signing key unchanged. Version 0.8.1 uses code 28, above official
+0.8.0/code 27 and 0.7.4/code 26. Earlier compatible signed codes 15–23 also remain eligible
 for an in-place upgrade with the same key; do not reuse a published code.
 
 ```sh
-export MDC_ANDROID_VERSION_CODE=27
+export MDC_ANDROID_VERSION_CODE=28
 pnpm --filter @mdc/mobile android:release
 ```
 

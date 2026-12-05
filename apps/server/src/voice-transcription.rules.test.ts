@@ -6,6 +6,11 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { Readable } from "node:stream";
 import { deleteApp, initializeApp } from "firebase-admin/app";
+import { initializeApp as initializeClient, deleteApp as deleteClient } from "firebase/app";
+import { connectFirestoreEmulator, getFirestore as clientFirestore, WriteBatch } from "firebase/firestore";
+import { emulatorAddress } from "../../../infra/emulator-address.js";
+import { FirebaseCloud } from "../../web/src/cloud.js";
+import type { QueuedShare } from "../../web/src/outbox.js";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
@@ -71,11 +76,68 @@ it("creates no note in a paused worker, then creates exactly one stable note and
   await job.update({ dueAt: 0 });
   await new TranscriptionWorker(store, api).runPass();
   expect((await note.get()).data()).toMatchObject({ createdAt: first.createdAt, content: { kind: "text", text: "Test transcription." }, transcription: { state: "completed" } });
+  expect((await parent.get()).data()?.title).toBe("Test transcription.");
   expect((await parent.collection("items").get()).size).toBe(2);
   await backend.deleteItem(uid, contextId, itemId, identity());
   expect((await note.get()).data()?.content.text).toBe("Test transcription.");
   expect((await job.get()).exists).toBe(false);
   await expect(put()).rejects.toThrow();
+});
+it.each(["voice", "text"] as const)("keeps both messages and the first chat title when %s commits first", async first => {
+  const client = initializeClient({ projectId: "demo-mdc", apiKey: "synthetic" }, uid);
+  const { parent, job } = refs();
+  const device = { ...policy, id: deviceId, mode: "own", platform: "android" } as const;
+  await db.doc(`users/${uid}/devices/${deviceId}`).update({ mode: device.mode, platform: device.platform });
+  const cloud = new FirebaseCloud(client, uid, async () => { throw new Error("Unexpected HTTP request"); }, device);
+  const { host, port } = emulatorAddress(process.env.FIRESTORE_EMULATOR_HOST);
+  connectFirestoreEmulator(clientFirestore(client), host, port, { mockUserToken: { sub: uid, mdcDeviceId: deviceId } });
+  const text: QueuedShare = { contextId, itemId: randomUUID(), device: { id: device.id, name: device.name }, createsContext: true,
+    title: "First text", content: { kind: "text", text: "First text" }, namespace: uid, key: "text", queuedAt: 1,
+    status: "pending", attempts: 0, nextAttemptAt: 0 };
+  try {
+    if (first === "voice") {
+      // Commit the audio after the text client observed an empty chat, before its initial batch reaches Firestore.
+      const commit = WriteBatch.prototype.commit;
+      vi.spyOn(WriteBatch.prototype, "commit").mockImplementationOnce(async function(this: WriteBatch) {
+        await put();
+        return commit.call(this);
+      });
+    }
+    await cloud.publish(text);
+    if (first === "text") {
+      await parent.update({ titleState: "generated", title: "A text-derived title" });
+      await put();
+    }
+    const worker = new TranscriptionWorker(store, provider());
+    await worker.runPass(); await job.update({ dueAt: 0 }); await worker.runPass();
+    const contexts = await cloud.refreshContexts();
+    expect(contexts.records.map(context => [context.id, context.title])).toEqual([[contextId,
+      first === "voice" ? "Test transcription." : "A text-derived title"]]);
+    const records = (await cloud.refreshItems(contextId)).records;
+    expect(records).toHaveLength(3);
+    expect(records).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: itemId, voiceNote: true, ready: true }),
+      expect.objectContaining({ id: text.itemId, content: text.content, ready: true }),
+      expect.objectContaining({ transcription: expect.objectContaining({ sourceItemId: itemId, state: "completed" }) }),
+    ]));
+    // Replay a queued first text carrying a name chosen before either writer was acknowledged.
+    await cloud.publish({ ...text, title: "Name chosen before sync", manualTitle: true });
+    await cloud.renameContext(contextId, "Stale draft name", "voice-draft");
+    expect((await parent.get()).data()).toMatchObject(first === "voice"
+      ? { title: "Name chosen before sync", titleState: "manual" }
+      : { title: "A text-derived title", titleState: "generated" });
+  } finally { vi.restoreAllMocks(); await deleteClient(client); }
+});
+it("preserves a voice chat name edited while transcription was pending", async () => {
+  await put();
+  const { parent, job } = refs();
+  const worker = new TranscriptionWorker(store, provider());
+  await worker.runPass();
+  await parent.update({ title: "My trip", titleState: "manual" });
+  await job.update({ dueAt: 0 });
+  await worker.runPass();
+  expect((await job.get()).data()?.state).toBe("completed");
+  expect((await parent.get()).data()?.title).toBe("My trip");
 });
 it("reclaims a preflight interrupted before the paid submission", async () => {
   await put();

@@ -28,7 +28,7 @@ import { PublishFailure, type QueuedShare } from "./outbox.js";
 
 type ExistingItem = { content: Content; device: Device; ready: boolean };
 export type CloudWritePort = {
-  findContext(contextId: Id): Promise<{ id: Id } | undefined>;
+  findContext(contextId: Id): Promise<{ id: Id; originDeviceId?: Id } | undefined>;
   findItem(contextId: Id, itemId: Id): Promise<ExistingItem | undefined>;
   createInitial(record: QueuedShare): Promise<void>;
   append(record: QueuedShare): Promise<void>;
@@ -63,12 +63,20 @@ export function cloudFailure(error: unknown): PublishFailure {
 }
 
 export async function publishQueuedShare(record: QueuedShare, port: CloudWritePort): Promise<void> {
-  const context = await port.findContext(record.contextId);
+  let context = await port.findContext(record.contextId);
   let item: ExistingItem | undefined;
   if (!context) {
     if (!record.createsContext) throw new PublishFailure("This context was deleted on another device", false);
-    await port.createInitial(record);
-  } else {
+    try {
+      await port.createInitial(record);
+    } catch (error) {
+      // A native upload can create the same chat between the lookup and the first text batch.
+      if ((error as { code?: string } | null)?.code !== "permission-denied") throw error;
+      context = await port.findContext(record.contextId);
+      if (context?.originDeviceId !== record.device.id) throw error;
+    }
+  }
+  if (context) {
     item = await port.findItem(record.contextId, record.itemId);
     if (item && !immutableEqual(record, item)) {
       throw new PublishFailure("A different item already uses this identifier", false);
@@ -286,7 +294,10 @@ export class FirebaseCloud {
     try {
       this.#current();
       if (record.voiceNote) await this.#uploadVoice(record);
-      else await publishQueuedShare(record, this.#writePort());
+      else {
+        await publishQueuedShare(record, this.#writePort());
+        if (record.createsContext && record.manualTitle) await this.renameContext(record.contextId, record.title, "voice-draft");
+      }
     } catch (error) {
       throw cloudFailure(error);
     }
@@ -308,12 +319,20 @@ export class FirebaseCloud {
     this.#current();
   }
 
-  async renameContext(contextId: Id, title: string): Promise<void> {
+  async renameContext(contextId: Id, title: string, from?: "voice-draft"): Promise<void> {
     this.#current();
-    await updateDoc(doc(this.#firestore, `users/${this.uid}/contexts/${contextId}`), {
-      title,
-      titleState: "manual",
-      updatedAt: serverTimestamp(),
+    const parent = doc(this.#firestore, `users/${this.uid}/contexts/${contextId}`);
+    const changes = { title, titleState: "manual", updatedAt: serverTimestamp() };
+    if (from !== "voice-draft") return updateDoc(parent, changes);
+    // A name chosen while the recording was still local can replace its automatic fallback.
+    await runTransaction(this.#firestore, async tx => {
+      this.#current();
+      const context = (await tx.get(parent)).data();
+      if (context?.deleting !== false || context.originDeviceId !== this.device.id || context.titleState !== "fallback" ||
+          !IdSchema.safeParse(context.firstItemId).success) return;
+      const first = (await tx.get(doc(parent, "items", context.firstItemId))).data();
+      this.#current();
+      if (first?.voiceNote === true && !first.deleting) tx.update(parent, changes);
     });
   }
 
@@ -436,7 +455,8 @@ export class FirebaseCloud {
     const findContext = async (contextId: Id) => {
       const snapshot = await getDocsFromServer(this.#contexts(contextId));
       this.#current();
-      return snapshot.docs.some((entry) => entry.id === contextId) ? { id: contextId } : undefined;
+      const found = snapshot.docs.find(entry => entry.id === contextId);
+      return found ? { id: contextId, originDeviceId: found.get("originDeviceId") } : undefined;
     };
     const findItem = async (contextId: Id, itemId: Id): Promise<ExistingItem | undefined> => {
       this.#current();

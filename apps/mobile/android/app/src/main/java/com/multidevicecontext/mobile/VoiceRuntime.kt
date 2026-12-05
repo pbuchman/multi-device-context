@@ -119,6 +119,13 @@ internal class VoiceRuntime private constructor(private val context: Context) {
         if (prior?.owner != owner || prior.version != version || prior.mode != mode) {
             fence()
             persistScope(Scope(owner, null, version, mode, true))
+        } else if (!prior.paused) {
+            // Reopening the same installation can recover a note whose job was lost after save.
+            // Unique work with KEEP preserves any attempt already running or waiting to retry.
+            runCatching {
+                VoiceWork.scheduleRecovery(context)
+                recoverUploads()
+            }
         }
         verified = owner to version
         rendererOwner = owner

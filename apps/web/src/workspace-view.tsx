@@ -19,7 +19,7 @@ const paths = {
   file: "M6 2h8l4 4v16H6zM14 2v5h4M9 12h6M9 16h5", save: "M12 3v12M7 10l5 5 5-5M4 17v4h16v-4",
   share: "M9 6h12v12M21 6 9 18M15 3H3v18h12", code: "m7 6-6 6 6 6M17 6l6 6-6 6M14 3l-4 18",
   mic: "M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0V5ZM5 11v1a7 7 0 0 0 14 0v-1M12 19v3M9 22h6",
-  stop: "M7 7h10v10H7z",
+  stop: "M4 4h16v16H4z",
   trash: "M3 5h18M9 5V2h6v3M5 5l1 16h12l1-16M10 9v8M14 9v8", link: "m9 15 6-6M8 8l3-3a5 5 0 0 1 7 7l-2 2M16 16l-3 3a5 5 0 0 1-7-7l2-2",
   settings: "m10 3 1-2h2l1 2 2 1 2-1 2 2-1 2 1 2 2 1v2l-2 1-1 2 1 2-2 2-2-1-2 1-1 2h-2l-1-2-2-1-2 1-2-2 1-2-1-2-2-1v-2l2-1 1-2-1-2 2-2 2 1 2-1M15 11a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
 } as const;
@@ -183,7 +183,7 @@ export function ChatComposer({ text, code, android, nativeClipboard, blocked, se
     <div className="composer-tools"><button type="button" className="icon-button" aria-label="Add files or code" aria-haspopup="dialog" disabled={blocked} onClick={onAdd}><WorkspaceIcon name="plus" /></button>
       {nativeClipboard ? <button type="button" className="paste-send" disabled={blocked} onClick={onFastPaste}><WorkspaceIcon name="paste" />Paste and send</button> : null}
       {voice ? <button type="button" className={`icon-button voice-mic${recording ? " voice-mic-recording" : ""}`} aria-label={recording ? "Stop recording" : "Record voice note"} title={recording ? "Stop recording" : "Record voice note (up to 5 minutes)"}
-        aria-describedby={recording ? undefined : "voice-recording-description"} disabled={blocked || voice.disabled} onClick={voice.toggle}><WorkspaceIcon name={recording ? "stop" : "mic"} />{recording ? <span>Stop</span> : null}</button> : null}
+        aria-describedby={recording ? undefined : "voice-recording-description"} disabled={blocked || voice.disabled} onClick={voice.toggle}><WorkspaceIcon name={recording ? "stop" : "mic"} /></button> : null}
       <button type="button" className="send" aria-label="Send" title="Send message" disabled={blocked || sending || !text.length} onClick={onSend}><WorkspaceIcon name="send" /></button>
     </div>
     {voice ? <span id="voice-recording-description" className="voice-sr-only">Voice notes can record up to five minutes. After syncing, audio is sent for transcription with your account’s dictionary hints.</span> : null}

@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Base64
+import android.util.Log
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -25,7 +26,9 @@ import org.json.JSONObject
 
 internal class VoiceUploadCancelled : IOException()
 internal class VoiceLoginRequired : IOException()
-private class VoiceHttpFailure(val status: Int) : IOException()
+private class VoiceHttpFailure(val stage: String, val status: Int) : IOException()
+private class VoiceReceiptMismatch : IOException()
+private const val VOICE_UPLOAD_LOG = "MdcVoiceUpload"
 
 internal object VoiceWork {
     const val ITEM = "itemId"
@@ -83,7 +86,10 @@ class VoiceUploadWorker internal constructor(
                     Result.success()
                 }
                 status == HttpURLConnection.HTTP_UNAUTHORIZED -> throw VoiceLoginRequired()
-                status == 408 || status == 425 || status == 429 || status >= 500 -> Result.retry()
+                status == 408 || status == 425 || status == 429 || status >= 500 -> {
+                    Log.w(VOICE_UPLOAD_LOG, "Retrying voice upload after HTTP $status")
+                    Result.retry()
+                }
                 else -> {
                     runtime.rejected(upload)
                     Result.failure()
@@ -94,8 +100,11 @@ class VoiceUploadWorker internal constructor(
         } catch (_: VoiceLoginRequired) {
             runtime.needsLogin(upload)
             Result.success()
-        } catch (_: Exception) {
-            if (runtime.current(upload)) Result.retry() else Result.success()
+        } catch (error: Exception) {
+            if (!runtime.current(upload)) return Result.success()
+            val category = if (error is VoiceHttpFailure) "${error.stage} HTTP ${error.status}" else error.javaClass.simpleName
+            Log.w(VOICE_UPLOAD_LOG, "Retrying voice upload after $category")
+            Result.retry()
         } finally {
             runtime.release(upload)
             active = null
@@ -162,7 +171,7 @@ internal class VoiceTransport(
             if (status == HttpURLConnection.HTTP_OK || status == HttpURLConnection.HTTP_CREATED) {
                 val receipt = readJson(connection, 4096)
                 if (receipt.optString("contextId") != capture.destination.contextId || receipt.optString("itemId") != capture.itemId) {
-                    throw IOException("Voice upload receipt did not match")
+                    throw VoiceReceiptMismatch()
                 }
             }
             status
@@ -178,7 +187,7 @@ internal class VoiceTransport(
         current()
         val session = try {
             source.installation.exchangeForVoice(accessToken, capture.owner) {
-                post("$origin/api/session", it, accessToken)
+                post("$origin/api/session", it, stage = "installation session", bearer = accessToken)
             }
         } catch (error: VoiceHttpFailure) {
             if (error.status == 401 || error.status == 403 || error.status == 428) throw VoiceLoginRequired()
@@ -193,6 +202,7 @@ internal class VoiceTransport(
             post(
                 "https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=${Uri.encode(key)}",
                 JSONObject().put("token", session.getString("customToken")).put("returnSecureToken", true),
+                stage = "Firebase token exchange",
                 // The bundled Firebase key is restricted to the hosted UI and this Capacitor origin.
                 referer = "https://localhost/",
             )
@@ -202,8 +212,10 @@ internal class VoiceTransport(
         }
         val idToken = response.getString("idToken")
         val claims = JSONObject(String(Base64.decode(idToken.split('.')[1], Base64.URL_SAFE or Base64.NO_WRAP), Charsets.UTF_8))
-        if (response.getString("localId") != capture.owner.uid || claims.getString("sub") != capture.owner.uid ||
-            claims.getString("mdcDeviceId") != capture.owner.deviceId) throw VoiceLoginRequired()
+        // signInWithCustomToken returns identity in the ID token claims.
+        if (claims.optString("sub") != capture.owner.uid || claims.optString("mdcDeviceId") != capture.owner.deviceId) {
+            throw VoiceLoginRequired()
+        }
         val lifetime = response.getString("expiresIn").toLong().coerceIn(0, 3600)
         current()
         token = CachedToken(capture.owner, upload.generation, upload.credentialRevision, idToken, now + (lifetime - 60) * 1000)
@@ -225,7 +237,7 @@ internal class VoiceTransport(
         throw IOException("Session renewal timed out")
     }
 
-    private fun post(url: String, body: JSONObject, bearer: String? = null, referer: String? = null): JSONObject = connect(url) { connection ->
+    private fun post(url: String, body: JSONObject, stage: String, bearer: String? = null, referer: String? = null): JSONObject = connect(url) { connection ->
         connection.requestMethod = "POST"
         connection.doOutput = true
         connection.setRequestProperty("Content-Type", "application/json")
@@ -237,7 +249,7 @@ internal class VoiceTransport(
         connection.outputStream.use { it.write(bytes) }
         current()
         val status = connection.responseCode
-        if (status !in 200..299) throw VoiceHttpFailure(status)
+        if (status !in 200..299) throw VoiceHttpFailure(stage, status)
         readJson(connection, 65_536)
     }
 
