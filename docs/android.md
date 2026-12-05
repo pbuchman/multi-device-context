@@ -7,20 +7,19 @@ API 36, JDK 21 and Capacitor 8.5.2. Preview APKs are distributed through GitHub
 and installed outside an app store. The signing key and local build configuration
 remain private.
 
-There is no store release, push notification, background service or background
-synchronization. Preview APKs can update through the app after one updater-capable
-build has been installed manually. Realtime updates run while the app is
-active. Returning to the app or reconnecting refreshes the context list, selected
-items and deletion markers and resumes eligible pending sends. **Refresh** does
-the same reads without changing the selected context or unsent drafts, except
-when the server confirms that the context was deleted. Desktop background
-behavior is unchanged.
+Realtime chat updates run while the app is active. Returning to the app or
+reconnecting refreshes the context list, selected items and deletion markers,
+and resumes eligible pending sends. **Refresh** repeats those reads and retains
+the selected chat and its draft unless the server confirms deletion.
+Voice recording uses a microphone foreground service and WorkManager uploads
+saved recordings when connectivity returns. Preview APKs can update in the
+app after the first updater-capable build is installed manually.
 
 CI debug APKs use synthetic configuration and a generic test key; they are not
 installation or upgrade artifacts for personal devices. Device-specific coverage
 that remains necessary is listed under [Device support boundaries](#device-support-boundaries).
 
-Version 0.7.4 uses Android version code 26 and fixes file-save cleanup and incoming share recovery.
+Voice notes target Preview 0.8.0, Android version code 27. Preview 0.7.4 (code 26) introduced file-save cleanup and incoming share recovery.
 
 Version 0.7.3 used Android version code 25 to keep the shared Preview catalog
 aligned with the desktop expired-session sign-in recovery fix. Android receives
@@ -94,12 +93,12 @@ update a privately signed installation.
 
 Set an explicit positive `MDC_ANDROID_VERSION_CODE` for every device build and
 increase it for each update. It is not automatically incremented. Keep the
-application ID and signing key unchanged. Version 0.7.4 uses code 26, above official
-0.7.3/code 25. Earlier compatible signed codes 15–23 also remain eligible
+application ID and signing key unchanged. Version 0.8.0 uses code 27, above official
+0.7.4/code 26. Earlier compatible signed codes 15–23 also remain eligible
 for an in-place upgrade with the same key; do not reuse a published code.
 
 ```sh
-export MDC_ANDROID_VERSION_CODE=26
+export MDC_ANDROID_VERSION_CODE=27
 pnpm --filter @mdc/mobile android:release
 ```
 
@@ -199,11 +198,25 @@ acceptance.
 
 ## Recording a voice note
 
-Use the microphone beside Send. Stop saves a private audio attachment on the
-device. After a successful local save, Android can upload it with WorkManager
-when connected, even after switching to navigation. Keep microphone permission,
-shortcut setup and the physical steering-wheel acceptance test for a parked
-vehicle. See [Voice notes](voice-notes.md).
+Use the microphone beside Send. Stop saves a playable audio attachment on the
+device. Android can upload it with WorkManager when connected, even after
+switching to navigation. Keep the originating account signed in.
+
+To configure a steering-wheel button while parked:
+
+1. Sign in, choose the destination chat and grant microphone access by starting
+   a recording. Stop to save it.
+2. Open **Voice notes** in the Android launcher. Enable **Allow hands-free
+   recording with the pinned shortcut**, then choose **Pin voice shortcut**.
+3. If the head unit's button mapper can launch pinned Android shortcuts, assign
+   **Start or stop a voice note**. One activation starts recording, the next
+   stops it. If the mapper supports launching activities only, assign
+   **Voice notes** and activate its **Record voice note** or **Stop recording**
+   button with touch or an accessibility action.
+4. Verify the saved attachment in the selected chat on the actual head unit.
+   Available button-mapping targets depend on the head unit and its launcher.
+
+See [Voice notes](voice-notes.md) for sync, transcription and dictionary settings.
 
 ## Production configuration prerequisites
 
