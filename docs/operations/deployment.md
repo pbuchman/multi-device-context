@@ -37,8 +37,10 @@ MDC_HOST
 MDC_PORT
 ```
 
-`MDC_HOST` must be `127.0.0.1`. The optional private keys are
+`MDC_HOST` must be `127.0.0.1`. The optional title settings are
 `MDC_OPENROUTER_API_KEY`, `MDC_TITLE_MODEL`, and `MDC_AI_EXISTING_OWNER_UID`.
+Voice transcription accepts `MDC_SPEECHMATICS_API_KEY` and the optional
+`MDC_TRANSCRIPTION_PAUSED` switch. See [Voice transcription rollout](#voice-transcription-rollout).
 Provision `MDC_OPENROUTER_API_KEY` as a dedicated inference key rather than an
 OpenRouter management key, with `limit: 1`, `limit_reset: monthly`, and
 `include_byok_in_limit: true`. The title worker limits attempts but does not
