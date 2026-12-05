@@ -125,6 +125,19 @@ it.each(["source", "note", "context"])("never resurrects a %s deleted during a p
   else expect((await note.get()).exists).toBe(false);
   expect((await note.get()).data()?.content.text).not.toBe("stale result");
 });
+it("keeps oversized transcripts terminal without resubmitting the audio", async () => {
+  await put();
+  const api = provider(), worker = new TranscriptionWorker(store, api), { job, parent } = refs();
+  api.getTranscript.mockRejectedValueOnce(new ProviderFailure("too-long"));
+  await worker.runPass();
+  await job.update({ dueAt: 0 });
+  await worker.runPass();
+  const failed = (await job.get()).data()!;
+  const note = await parent.collection("items").doc(failed.noteId).get();
+  expect(note.data()?.transcription).toMatchObject({ state: "failed", retryable: false });
+  await expect(store.retry(identity(), contextId, itemId)).rejects.toThrow();
+  expect(api.submitJob).toHaveBeenCalledTimes(1);
+});
 it("restricts dictionaries to full devices, compares revisions and uses the captured owner's dictionary", async () => {
   expect(await store.getDictionary(identity())).toEqual({ revision: 0, entries: [] });
   const value = { revision: 0, entries: [{ content: "Fikcja", sounds_like: ["fik cja"] }] };

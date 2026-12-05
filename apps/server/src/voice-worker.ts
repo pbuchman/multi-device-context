@@ -182,7 +182,7 @@ export class TranscriptionWorker {
         await this.update(ref, job, { ...soon, ...reset, state: job.providerId ? "polling" : "submitting" });
         event("retry", Date.now() - started, reason);
       } else {
-        const retryable = reason !== "no-speech";
+        const retryable = reason !== "no-speech" && reason !== "too-long";
         const applied = await this.update(ref, job, { ...reset, state: "failed", retryable, reason, ...terminal() },
           noteFields(job.itemId, "failed", retryable, reasons[reason]));
         if (applied) event("failed", Date.now() - job.startedAt, reason);
