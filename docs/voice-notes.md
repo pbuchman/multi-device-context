@@ -4,8 +4,9 @@ Voice notes are in the main branch. The published v0.7.4 installers predate
 recording support. Browser recording requires the updated web interface.
 Desktop recording also needs a shell with microphone permission support.
 Android needs an APK with the recorder bundled. Uploading and transcription
-require the updated server. See the
-[v0.7.4 Preview release](https://github.com/pbuchman/multi-device-context/releases/tag/v0.7.4).
+require the updated server. To find a compatible build, choose a published
+[Preview release](https://github.com/pbuchman/multi-device-context/releases)
+whose notes include voice recording.
 
 ## Record and sync
 

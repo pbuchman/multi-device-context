@@ -141,19 +141,18 @@ registration requires one. Verify public `uiBuild` and served asset hashes
 against the exact candidate, readiness, and older client compatibility. Then
 publish the complete release as a **prerelease**.
 
-For 0.7.4, use Android version code 26 with the existing package ID and release
-key. It must update official 0.7.3/code 25 in place, preserving existing data;
-earlier compatible signed codes 15–23 remain eligible for an in-place update. Record
-the APK's certificate digest and exact bytes before publication; a new version
-label alone does not prove signing continuity or a successful upgrade. Affected
-0.6.3 installations bootstrap through Android's system installer. Acceptance of
-the corrected updater starts from 0.6.4 and uses **Settings → Check for updates →
-Download and install** for 0.7.4/code 26, with existing data retained.
-Keep that pending physical result separate from phone, emulator and CI checks.
+For the 0.8.0 candidate, verify that Android code 27 updates the official
+0.7.4/code 26 installation in place with the existing package ID and signing
+key. Check that queued work survives. Record the certificate digest and verify
+the exact APK bytes before publication. Voice recording also changes the
+Electron shell, so verify the upgrade from the previous desktop installers.
 
-Voice recording changes the native Android and Electron shells. For a build
-with recording support, verify an in-place upgrade from the previous official
-package, including queued work. Keep download links pointed to published assets.
+The 0.7.4 release used Android code 26 after 0.7.3/code 25. Earlier compatible
+signed codes 15–23 were also eligible for in-place updates. Affected 0.6.3
+installations bootstrap through Android's system installer. The corrected
+updater test for 0.7.4/code 26 starts on 0.6.4 and uses **Settings → Check
+for updates → Download and install**. Record any outstanding physical result separately
+from emulator and CI results.
 
 Report physical device tests separately from runner-based checks. If a real Mac,
 Windows computer, or Android device was unavailable, say that its physical
