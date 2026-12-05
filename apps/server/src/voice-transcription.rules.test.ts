@@ -1,0 +1,182 @@
+import { randomUUID } from "node:crypto";
+import { Readable } from "node:stream";
+import { deleteApp, initializeApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
+import { getFirestore } from "firebase-admin/firestore";
+import { getStorage } from "firebase-admin/storage";
+import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
+import { VoiceStore } from "./voice-store.js";
+import { voiceCollection, voiceObjectPath, voiceRefs } from "./voice-data.js";
+import { FirebaseBackend } from "./firebase.js";
+import { AttachmentStore } from "./attachments.js";
+import { TranscriptionWorker } from "./voice-worker.js";
+import { ProviderFailure } from "./speechmatics.js";
+
+if (!process.env.FIRESTORE_EMULATOR_HOST || !process.env.FIREBASE_STORAGE_EMULATOR_HOST) throw new Error("Emulators required");
+const admin = initializeApp({ projectId: "demo-mdc", storageBucket: "demo-mdc.appspot.com" }, "voice-integration");
+const db = getFirestore(admin), bucket = getStorage(admin).bucket(), store = new VoiceStore(db, bucket);
+const backend = new FirebaseBackend({ firestore: db, bucket, auth: getAuth(admin) });
+let uid: string, deviceId: string, contextId: string, itemId: string;
+const identity = () => ({ uid, deviceId });
+const refs = () => voiceRefs(db, uid, contextId, itemId);
+const put = (text = "fixture bytes", fresh = true) => store.put(identity(), contextId, itemId, fresh, "audio/webm", Readable.from([text]));
+const policy = { mode: "all", name: "Test desk", platform: "desktop", createdAt: 1, updatedAt: 1, version: 1 };
+const provider = () => ({
+  submitJob: vi.fn(async (_reference?: string, _dictionary?: unknown, audio?: Readable) => { if (audio) for await (const _chunk of audio) { /* consume fixture */ } return "fixture-job"; }),
+  pollJob: vi.fn(async () => "done" as const), reconcile: vi.fn(async (_reference?: string) => ({} as { id?: string })),
+  getTranscript: vi.fn(async () => "Test transcription."),
+});
+beforeEach(async () => {
+  uid = "voice-" + randomUUID(); deviceId = randomUUID(); contextId = randomUUID(); itemId = randomUUID();
+  await db.doc(`users/${uid}/devices/${deviceId}`).set(policy);
+});
+afterEach(async () => {
+  for (const job of (await db.collection(voiceCollection).where("uid", "==", uid).get()).docs) await job.ref.delete();
+  await db.collection("internalVoiceDictionaries").doc(uid).delete();
+  await db.recursiveDelete(db.doc(`users/${uid}`));
+  await bucket.deleteFiles({ prefix: `users/${uid}/` });
+});
+afterAll(async () => { await backend.close(); await deleteApp(admin); });
+it("accepts concurrent identical bytes once and rejects changed or cross-device replay", async () => {
+  expect((await Promise.all([put(), put()])).sort()).toEqual([false, true]);
+  await expect(put("fixture other")).rejects.toThrow();
+  const { item, parent, job } = refs();
+  expect((await item.get()).data()).toMatchObject({ voiceNote: true, ready: true, content: { kind: "attachment", contentType: "audio/webm", size: 13 } });
+  expect((await parent.collection("items").get()).size).toBe(1);
+  expect((await job.get()).data()?.state).toBe("queued");
+  const object = bucket.file(voiceObjectPath(uid, contextId, itemId));
+  expect((await object.getMetadata())[0].metadata?.firebaseStorageDownloadTokens).toBeFalsy();
+  const file = await new AttachmentStore(db, bucket, backend).download(uid, contextId, itemId, identity());
+  const bytes = []; for await (const chunk of file.stream) bytes.push(chunk);
+  expect(Buffer.concat(bytes).toString()).toBe("fixture bytes");
+  deviceId = randomUUID();
+  await db.doc(`users/${uid}/devices/${deviceId}`).set(policy);
+  await expect(put("fixture bytes", false)).rejects.toThrow();
+});
+it("creates no note in a paused worker, then creates exactly one stable note and resumes a known job after a restart", async () => {
+  await put(); const { parent, job } = refs();
+  await new TranscriptionWorker(store).runPass();
+  expect((await parent.collection("items").get()).size).toBe(1);
+  const api = provider(), worker = new TranscriptionWorker(store, api);
+  await Promise.all([worker.runPass(), new TranscriptionWorker(store, api).runPass()]);
+  const note = parent.collection("items").doc((await job.get()).data()!.noteId);
+  const first = (await note.get()).data()!;
+  expect(first).toMatchObject({ content: { kind: "text" }, transcription: { sourceItemId: itemId, state: "processing" } });
+  expect(api.submitJob).toHaveBeenCalledTimes(1);
+  await job.update({ dueAt: 0 });
+  await new TranscriptionWorker(store, api).runPass();
+  expect((await note.get()).data()).toMatchObject({ createdAt: first.createdAt, content: { kind: "text", text: "Test transcription." }, transcription: { state: "completed" } });
+  expect((await parent.collection("items").get()).size).toBe(2);
+  await backend.deleteItem(uid, contextId, itemId, identity());
+  expect((await note.get()).data()?.content.text).toBe("Test transcription.");
+  expect((await job.get()).exists).toBe(false);
+  await expect(put()).rejects.toThrow();
+});
+it("recovers an ambiguous paid POST without ever reposting, including a manual retry", async () => {
+  await put(); const api = provider(), { parent, job } = refs();
+  api.submitJob.mockImplementationOnce(async (_ref, _dictionary, audio) => { audio?.destroy(); throw new ProviderFailure("uncertain"); });
+  const worker = new TranscriptionWorker(store, api);
+  await worker.runPass();
+  const tracking = (await job.get()).data()!.tracking;
+  for (let index = 0; index < 12 && (await job.get()).data()!.state !== "failed"; index++) {
+    await job.update({ dueAt: 0 }); await worker.runPass();
+  }
+  expect((await job.get()).data()!.state).toBe("failed");
+  const note = parent.collection("items").doc((await job.get()).data()!.noteId);
+  const initialTime = (await note.get()).data()?.createdAt;
+  api.reconcile.mockResolvedValue({ id: "original" });
+  await store.retry(identity(), contextId, itemId); await worker.runPass();
+  expect(api.reconcile.mock.calls.at(-1)?.[0]).toBe(tracking);
+  await job.update({ dueAt: 0 }); await worker.runPass();
+  expect(api.submitJob).toHaveBeenCalledTimes(1);
+  expect((await note.get()).data()).toMatchObject({ createdAt: initialTime, transcription: { state: "completed" } });
+});
+it.each(["source", "note", "context"])("never resurrects a %s deleted during a provider read", async target => {
+  await put(); const { parent, job } = refs(), api = provider(), worker = new TranscriptionWorker(store, api);
+  await worker.runPass(); await job.update({ dueAt: 0 });
+  const noteId = (await job.get()).data()!.noteId, note = parent.collection("items").doc(noteId);
+  api.getTranscript.mockImplementationOnce(async () => {
+    if (target === "context") await backend.deleteContext(uid, contextId, identity());
+    else await backend.deleteItem(uid, contextId, target === "note" ? noteId : itemId, identity());
+    return "stale result";
+  });
+  await worker.runPass();
+  if (target === "source") expect((await note.get()).data()?.transcription).toMatchObject({ state: "failed", retryable: false });
+  else expect((await note.get()).exists).toBe(false);
+  expect((await note.get()).data()?.content.text).not.toBe("stale result");
+});
+it("restricts dictionaries to full devices, compares revisions and uses the captured owner's dictionary", async () => {
+  expect(await store.getDictionary(identity())).toEqual({ revision: 0, entries: [] });
+  const value = { revision: 0, entries: [{ content: "Fikcja", sounds_like: ["fik cja"] }] };
+  expect((await store.putDictionary(identity(), value)).revision).toBe(1);
+  await expect(store.putDictionary(identity(), value)).rejects.toThrow();
+  await db.doc(`users/${uid}/devices/${deviceId}`).update({ mode: "own" });
+  await expect(store.getDictionary(identity())).rejects.toMatchObject({ statusCode: 403 });
+  await expect(store.putDictionary(identity(), { ...value, revision: 1 })).rejects.toMatchObject({ statusCode: 403 });
+  await put(); const api = provider(); await new TranscriptionWorker(store, api).runPass();
+  expect(api.submitJob.mock.calls[0]?.[1]).toEqual(value.entries);
+});
+it("finishes an interrupted upload from durable private bytes but discards a tombstoned reservation", async () => {
+  const { createHash } = await import("node:crypto");
+  const bytes = Buffer.from("staged"), digest = createHash("sha256").update(bytes).digest("hex");
+  for (const deleted of [false, true]) {
+    contextId = randomUUID(); itemId = randomUUID();
+    const { job, item, marker } = refs(), uploadId = randomUUID();
+    await job.set({ uid, deviceId, contextId, itemId, noteId: randomUUID(), digest, size: bytes.length, type: "audio/mp4",
+      state: "uploading", lease: randomUUID(), uploadId, createsContext: true, recoverAt: 0 });
+    const object = bucket.file(voiceObjectPath(uid, contextId, itemId));
+    await object.save(bytes, { metadata: { contentType: "audio/mp4", metadata: { voiceUpload: uploadId, sha256: digest } } });
+    if (deleted) await marker(itemId).set({ deleted: true, originDeviceId: deviceId });
+    await store.recoverUploads();
+    expect((await item.get()).exists).toBe(!deleted);
+    expect((await object.exists())[0]).toBe(!deleted);
+    expect((await job.get()).data()?.state).toBe(deleted ? undefined : "queued");
+  }
+});
+it("denies missing targets and cancels work when the source installation loses access", async () => {
+  await expect(put("fixture bytes", false)).rejects.toThrow();
+  const { parent, job } = refs();
+  await parent.set({ deleting: false, title: "Existing", originDeviceId: randomUUID() });
+  await put("fixture bytes", false);
+  await db.doc(`users/${uid}/devices/${deviceId}`).update({ mode: "own" });
+  const api = provider();
+  await new TranscriptionWorker(store, api).runPass();
+  expect(api.submitJob).not.toHaveBeenCalled();
+  expect((await job.get()).data()?.state).toBe("cancelled");
+  expect((await parent.collection("items").get()).size).toBe(1);
+  await expect(put("fixture bytes", false)).rejects.toThrow();
+});
+it("fences an expired worker from overwriting the next claim", async () => {
+  await put();
+  const { job, parent } = refs(), api = provider(), worker = new TranscriptionWorker(store, api);
+  await worker.runPass(); await job.update({ dueAt: 0 });
+  const next = new TranscriptionWorker(store, { ...api, getTranscript: async () => "Authoritative text." });
+  api.getTranscript.mockImplementationOnce(async () => {
+    await job.update({ dueAt: 0 });
+    await next.runPass();
+    return "stale text";
+  });
+  await worker.runPass();
+  const note = parent.collection("items").doc((await job.get()).data()!.noteId);
+  expect((await note.get()).data()?.content.text).toBe("Authoritative text.");
+});
+it("reuses the status note when a definitively rejected upload is retried", async () => {
+  await put(); const api = provider(), worker = new TranscriptionWorker(store, api), { parent, job } = refs();
+  api.submitJob.mockImplementationOnce(async (_ref, _dictionary, audio) => {
+    audio?.destroy();
+    const before = (await parent.collection("items").get()).docs.map(doc => doc.data());
+    expect(before.some(item => item.transcription?.state === "processing")).toBe(true);
+    throw new ProviderFailure("credentials");
+  });
+  await worker.runPass();
+  const failed = (await job.get()).data()!, note = parent.collection("items").doc(failed.noteId);
+  const createdAt = (await note.get()).data()!.createdAt;
+  expect(failed.state).toBe("failed");
+  expect(failed.tracking).toBeUndefined();
+  expect((await note.get()).data()?.content.text).toContain("credentials");
+  await Promise.all([store.retry(identity(), contextId, itemId), store.retry(identity(), contextId, itemId)]);
+  await worker.runPass(); await job.update({ dueAt: 0 }); await worker.runPass();
+  expect((await note.get()).data()).toMatchObject({ createdAt, transcription: { state: "completed" } });
+  expect((await parent.collection("items").get()).size).toBe(2);
+  expect(api.submitJob).toHaveBeenCalledTimes(2);
+});

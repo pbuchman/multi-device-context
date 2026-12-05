@@ -24,6 +24,7 @@ vi.mock("./device-access.js", () => ({ DeviceAccessStore: class { constructor(_d
 vi.mock("./context-origins.js", () => ({ ContextOriginsStore: class {} }));
 vi.mock("./settings.js", () => ({ AccountSettings: class {} }));
 vi.mock("./titles.js", () => ({ TitleWorker: class { start() {} async close() {} } }));
+vi.mock("./voice-worker.js", () => ({ TranscriptionWorker: class { start() {} async close() {} } }));
 import { startServer } from "./index.js";
 import { RecoveryLifecycle } from "./lifecycle.js";
 beforeEach(() => { vi.clearAllMocks(); fakes.fatal = false; fakes.deviceIo = undefined; fakes.startCleanup.mockResolvedValue(); fakes.listen.mockResolvedValue(); });

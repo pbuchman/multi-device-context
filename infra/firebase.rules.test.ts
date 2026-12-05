@@ -125,6 +125,20 @@ afterEach(async () => {
 afterAll(async () => environment.cleanup());
 
 describe("Firestore owner isolation and context validation", () => {
+  it("keeps voice jobs, vocabulary and transcription metadata server-controlled", async () => {
+    await seed(contextPath(), { title: "Voice", deleting: false, originDeviceId: DEVICE });
+    for (const session of [environment.authenticatedContext(OWNER, { mdcDeviceId: DEVICE }), environment.authenticatedContext(OTHER), environment.unauthenticatedContext()]) {
+      const client = session.firestore();
+      for (const name of ["internalVoiceDictionaries", "internalVoiceJobs"]) {
+        await assertFails(getDoc(doc(client, name, OWNER)));
+        await assertFails(getDocs(collection(client, name)));
+        await assertFails(setDoc(doc(client, name, OWNER), { revision: 1 }));
+      }
+    }
+    const owner = environment.authenticatedContext(OWNER, { mdcDeviceId: DEVICE }).firestore();
+    await assertFails(setDoc(doc(owner, itemPath()), attachmentItem(16, "audio/mp4", { voiceNote: true })));
+    await assertFails(setDoc(doc(owner, itemPath()), textItem({ transcription: { sourceItemId: ITEM_ID, state: "completed", retryable: false } })));
+  });
   it("allows v0.2 context metadata and manual titles but keeps job leases server-only", async () => {
     const owner = environment.authenticatedContext(OWNER, { mdcDeviceId: DEVICE }).firestore();
     const batch = writeBatch(owner);

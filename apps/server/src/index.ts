@@ -16,6 +16,9 @@ import { DeviceAccessStore } from "./device-access.js";
 import { ContextOriginsStore } from "./context-origins.js";
 import { FirebaseBackend } from "./firebase.js";
 import { AccountSettings } from "./settings.js";
+import { TranscriptionWorker } from "./voice-worker.js";
+import { SpeechmaticsTranscriptionAdapter } from "./speechmatics.js";
+import { VoiceStore } from "./voice-store.js";
 import { TitleWorker } from "./titles.js";
 import { RecoveryLifecycle } from "./lifecycle.js";
 import { DependencyUnavailable, type IoOperation } from "./io-watchdog.js";
@@ -36,7 +39,11 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env, lifecycl
     onFatal: (_operation: IoOperation) => lifecycle?.request("io-timeout"),
   });
   const settings = new AccountSettings(getFirestore(adminApp), env.MDC_AI_EXISTING_OWNER_UID);
+  const voice = new VoiceStore(getFirestore(adminApp), bucket);
+  const transcription = new TranscriptionWorker(voice, env.MDC_SPEECHMATICS_API_KEY && env.MDC_TRANSCRIPTION_PAUSED !== "true"
+    ? new SpeechmaticsTranscriptionAdapter(env.MDC_SPEECHMATICS_API_KEY) : undefined, backend.dependencyGuard);
   const server = buildServer({
+    voice,
     settings,
     publicConfig: config.publicConfig,
     verifier: createAuthVerifier(config.publicConfig),
@@ -57,11 +64,12 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env, lifecycl
     if (bytes.byteLength !== content.size) throw new Error("Title image size changed");
     return new Uint8Array(bytes);
   });
-  server.addHook("preClose", async () => { await titles.close(); });
+  server.addHook("preClose", async () => { await Promise.all([titles.close(), transcription.close()]); });
   try {
     await backend.startCleanup();
     if (backend.isFatal() || lifecycle?.stopping) throw new DependencyUnavailable();
     titles.start();
+    transcription.start();
     await server.listen({ host: config.host, port: config.port });
     return server;
   } catch (error) {
