@@ -97,7 +97,8 @@ class VoiceBackgroundSyncTest {
                 }
             }
             WorkManagerTestInitHelper.initializeTestWorkManager(context, Configuration.Builder().setWorkerFactory(factory).build())
-            runtime.verifySession(JSONObject().put("uid", owner.uid).put("device", device))
+            val verifiedSession = JSONObject().put("uid", owner.uid).put("device", device)
+            runtime.verifySession(verifiedSession)
             val binding = runtime.configure(owner, VoiceDestination(chatId, true))
             var itemId = ""
             try {
@@ -114,10 +115,18 @@ class VoiceBackgroundSyncTest {
                 }
 
                 val workManager = WorkManager.getInstance(context)
-                val job = workManager.getWorkInfosForUniqueWork("mdc-voice-$itemId").get(5, TimeUnit.SECONDS).single()
-                assertEquals(WorkInfo.State.ENQUEUED, job.state)
+                val workName = "mdc-voice-$itemId"
+                val originalJob = workManager.getWorkInfosForUniqueWork(workName).get(5, TimeUnit.SECONDS).single()
+                assertEquals(WorkInfo.State.ENQUEUED, originalJob.state)
+                workManager.cancelUniqueWork(workName).result.get(5, TimeUnit.SECONDS)
                 assertEquals(0, server.requestCount)
                 val localHeader = runtime.read(owner, binding, chatId, itemId, 0, 32)
+                runtime.verifySession(verifiedSession)
+                val restored = workManager.getWorkInfosForUniqueWork(workName).get(5, TimeUnit.SECONDS)
+                    .filter { it.state == WorkInfo.State.ENQUEUED }
+                assertEquals("Same-owner session verification restores missing upload work", 1, restored.size)
+                val job = restored.single()
+                assertNotEquals(originalJob.id, job.id)
                 val driver = requireNotNull(WorkManagerTestInitHelper.getTestDriver(context))
                 driver.setAllConstraintsMet(job.id)
                 await {
@@ -128,8 +137,13 @@ class VoiceBackgroundSyncTest {
                 assertEquals(1, runtime.snapshot(owner, binding).getJSONArray("pending").length())
                 assertEquals(0, runtime.snapshot(owner, binding).getJSONArray("accepted").length())
                 assertArrayEquals(localHeader, runtime.read(owner, binding, chatId, itemId, 0, 32))
+                runtime.verifySession(verifiedSession)
+                val backedOff = workManager.getWorkInfosForUniqueWork(workName).get(5, TimeUnit.SECONDS)
+                    .single { it.state == WorkInfo.State.ENQUEUED }
+                assertEquals(job.id, backedOff.id)
+                assertEquals(1, backedOff.runAttemptCount)
                 runtime.retry(owner, binding, chatId, itemId)
-                val retry = workManager.getWorkInfosForUniqueWork("mdc-voice-$itemId").get(5, TimeUnit.SECONDS)
+                val retry = workManager.getWorkInfosForUniqueWork(workName).get(5, TimeUnit.SECONDS)
                     .single { it.state == WorkInfo.State.ENQUEUED }
                 driver.setAllConstraintsMet(retry.id)
                 await { workManager.getWorkInfoById(retry.id).get(5, TimeUnit.SECONDS)?.state == WorkInfo.State.SUCCEEDED }

@@ -3,7 +3,7 @@ import { VoiceDictionarySchema } from "@mdc/contracts";
 import { FieldValue, type DocumentData, type DocumentReference, type Transaction, type UpdateData } from "firebase-admin/firestore";
 import { accessDevice } from "./device-access.js";
 import { pollDelay, ProviderFailure, type Failure, type ProviderPort } from "./speechmatics.js";
-import { dictionaryRef, emptyDictionary, noteFields, processText, voiceCollection, voiceObjectPath, voiceRefs, type VoiceJob } from "./voice-data.js";
+import { defaultVoiceTitle, dictionaryRef, emptyDictionary, noteFields, processText, voiceCollection, voiceObjectPath, voiceRefs, type VoiceJob } from "./voice-data.js";
 import { IoWatchdog, type DependencyGuard } from "./io-watchdog.js";
 import type { VoiceStore } from "./voice-store.js";
 
@@ -96,7 +96,7 @@ export class TranscriptionWorker {
       tx.update(refs.job, { state: "cancelled", ...terminal() });
       return;
     }
-    return { note, current, device: data.device };
+    return { note, current, device: data.device, context: context! };
   }
   private async claim(ref: DocumentReference) {
     return this.transaction(async tx => {
@@ -133,6 +133,12 @@ export class TranscriptionWorker {
       if (!live) return false;
       tx.update(ref, changes);
       if (fields) tx.update(live.note, fields);
+      const context = live.context.data();
+      if (fields?.transcription.state === "completed" && job.createsContext &&
+          context?.firstItemId === job.itemId && context.titleState === "fallback" && context.title === defaultVoiceTitle) {
+        const firstLine = fields.content.text.trim().split(/\r?\n/, 1)[0]!;
+        if (firstLine) tx.update(live.context.ref, { title: Array.from(firstLine).slice(0, 80).join("") });
+      }
       return true;
     });
   }

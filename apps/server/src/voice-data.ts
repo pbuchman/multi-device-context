@@ -25,6 +25,7 @@ export function voiceRefs(db: Firestore, uid: string, contextId: string, itemId:
 // ordinary attachment that another client might create concurrently at this ID.
 export const voiceObjectPath = (uid: string, contextId: string, itemId: string) =>
   attachmentPath(uid, contextId, itemId).replace(/\/original$/, "/recording");
+export const defaultVoiceTitle = "Voice note";
 export const processText = "Transcribing voice note…";
 export const noteFields = (sourceItemId: string, state: "processing" | "completed" | "failed", retryable: boolean, text: string) =>
   ({ content: { kind: "text", text }, transcription: { sourceItemId, state, retryable } });

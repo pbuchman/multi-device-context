@@ -650,13 +650,23 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
   const voiceContexts = new Map<Id, ContextRecord>();
   for (const record of [...queuedVoice, ...retainedNativeVoice]) if (!deleted.current.has(record.contextId) && !deletedItems.current.has(itemKey(record.contextId, record.itemId))) {
     const time = "queuedAt" in record ? record.capturedAt ?? record.queuedAt : record.createdAt;
-    if (!voiceContexts.has(record.contextId)) voiceContexts.set(record.contextId, { id: record.contextId, title: "title" in record ? record.title : "Voice note", createdAt: time, updatedAt: time, syncState: "pending" });
+    const context = voiceContexts.get(record.contextId);
+    if (context) context.updatedAt = Math.max(context.updatedAt, time);
+    else voiceContexts.set(record.contextId, { id: record.contextId, title: "title" in record ? record.title : "Voice note", createdAt: time, updatedAt: time, syncState: "pending" });
   }
   const byContextId = new Map<Id, ContextRecord>();
   for (const context of [...navigation.localContexts, ...contexts, ...voiceContexts.values()]) {
     if (!byContextId.has(context.id)) byContextId.set(context.id, context);
   }
-  const allContexts = [...byContextId.values()].sort(comparePinnedContexts);
+  const allContexts = [...byContextId.values()].sort((left, right) => {
+    const pinnedOrder = comparePinnedContexts(left, right);
+    if (pinnedOrder) return pinnedOrder;
+    // Keep saved local recordings discoverable while their chats are waiting to sync.
+    const leftLocal = !confirmedContextIds.has(left.id) && voiceContexts.get(left.id);
+    const rightLocal = !confirmedContextIds.has(right.id) && voiceContexts.get(right.id);
+    if (leftLocal && rightLocal) return rightLocal.updatedAt - leftLocal.updatedAt;
+    return Number(Boolean(rightLocal)) - Number(Boolean(leftLocal));
+  });
   useEffect(() => {
     if (chatMenu && (chatMenu.owner !== services || accountBlocked || panel || !allContexts.some(context => context.id === chatMenu.context.id))) setChatMenu(undefined);
   }, [chatMenu, services, accountBlocked, panel, allContexts]);
@@ -1159,11 +1169,13 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
   const messageVoice = (item: ItemRecord) => {
     if (!item.voiceNote) return undefined;
     const key = itemKey(item.contextId, item.id);
-    const uploading = nativePending.some(record => record.contextId === item.contextId && record.itemId === item.id && record.status === "uploading");
+    const native = nativePending.find(record => record.contextId === item.contextId && record.itemId === item.id);
+    const uploading = native?.status === "uploading";
     const failed = item.syncState === "failed" || item.syncState === "paused";
     const local = item.syncState === "pending" || failed;
+    const waitingForUpload = item.syncState === "pending" && native?.status === "pending" && online && !nativeState.needsLogin;
     const companion = visibleItems.find(other => other.transcription?.sourceItemId === item.id);
-    return { label: voiceLabel(item), load: () => voiceBytes(item), playbackBlocked: !!busyRecording, canRetryUpload: failed && !voiceUploadRetries.has(key),
+    return { label: voiceLabel(item), load: () => voiceBytes(item), playbackBlocked: !!busyRecording, canRetryUpload: (failed || waitingForUpload) && !voiceUploadRetries.has(key),
       ...(companion ? { showTranscription: () => goToVoiceItem(companion.id, true) } : {}),
       retryUpload: () => void retryVoiceUpload(item), ...(local ? { uploadLabel: failed ? "Saved on this device · upload needs attention" : uploading ? "Uploading recording…" : online ? "Saved on this device · waiting to sync" : "Saved on this device · syncs when online" } : {}) };
   };

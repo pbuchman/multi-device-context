@@ -10,7 +10,7 @@ import { FieldValue, type Firestore, type Transaction } from "firebase-admin/fir
 import type { Storage } from "firebase-admin/storage";
 import { BackendConflictError, BackendNotFoundError } from "./backend-errors.js";
 import { accessDevice, assertDeviceContext, assertFullDevice, DeviceUnauthorized, type DeviceIdentity } from "./device-access.js";
-import { dictionaryRef, emptyDictionary, voiceCollection, voiceFormats, voiceObjectPath, voiceRefs, type VoiceJob } from "./voice-data.js";
+import { defaultVoiceTitle, dictionaryRef, emptyDictionary, voiceCollection, voiceFormats, voiceObjectPath, voiceRefs, type VoiceJob } from "./voice-data.js";
 export { voiceFormats };
 type Bucket = ReturnType<Storage["bucket"]>;
 const unavailable = () => Object.assign(new Error(), { statusCode: 503 });
@@ -132,7 +132,7 @@ export class VoiceStore {
       if (source || existing?.lease !== job.lease || existing?.state !== "uploading") throw new BackendConflictError();
       const now = FieldValue.serverTimestamp();
       if (record) tx.update(refs.parent, { updatedAt: now });
-      else tx.create(refs.parent, { title: "Voice note", createdAt: now, updatedAt: now, deleting: false, originDeviceId: device.id, firstItemId: job.itemId, ready: true, titleState: "fallback" });
+      else tx.create(refs.parent, { title: defaultVoiceTitle, createdAt: now, updatedAt: now, deleting: false, originDeviceId: device.id, firstItemId: job.itemId, ready: true, titleState: "fallback" });
       tx.create(refs.item, { content: { kind: "attachment", name: `Voice note.${voiceFormats[job.type]}`, contentType: job.type, size: job.size }, voiceNote: true,
         ready: true, deleting: false, createdAt: now, device });
       tx.update(refs.job, { state: "queued", dueAt: Date.now(), pendingSince: Date.now(), recoverAt: FieldValue.delete(), lease: FieldValue.delete() });

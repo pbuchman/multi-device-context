@@ -16,8 +16,9 @@ whose notes include voice recording.
 2. Select **Stop** to save an audio message in that chat. Your text draft stays
    in place. The app stops and saves automatically at five minutes.
 3. Use **Play recording** to listen. A saved recording is playable on the device
-   that made it while it is waiting to upload. If the card says the upload needs
-   attention, use **Retry upload**.
+   that made it while it is waiting to upload. On Android, a pending voice chat
+   is listed below pinned chats. When online, select **Retry upload** on the
+   recording to request another upload attempt.
 
 Offline recordings stay with the account and device that made them. Reconnect
 with the workspace open to resume uploads in the browser or desktop app.
@@ -33,6 +34,10 @@ Polish transcription through Speechmatics. The audio is available once it syncs.
 When processing begins, a separate **Transcription in progress** message appears
 in the chat. That same message shows the text or the reason it failed. Other
 authorized devices see the latest saved state when they reconnect.
+
+When a recording starts a chat, its initial title is **Voice note**. Once the first
+transcript is ready, the beginning of its text becomes the chat title. A title
+you set yourself is preserved.
 
 Use **Go to transcription** or **Go to voice note** to move between the two
 messages. If **Retry transcription** is available, it reuses the saved audio

@@ -71,11 +71,23 @@ it("creates no note in a paused worker, then creates exactly one stable note and
   await job.update({ dueAt: 0 });
   await new TranscriptionWorker(store, api).runPass();
   expect((await note.get()).data()).toMatchObject({ createdAt: first.createdAt, content: { kind: "text", text: "Test transcription." }, transcription: { state: "completed" } });
+  expect((await parent.get()).data()?.title).toBe("Test transcription.");
   expect((await parent.collection("items").get()).size).toBe(2);
   await backend.deleteItem(uid, contextId, itemId, identity());
   expect((await note.get()).data()?.content.text).toBe("Test transcription.");
   expect((await job.get()).exists).toBe(false);
   await expect(put()).rejects.toThrow();
+});
+it("preserves a voice chat name edited while transcription was pending", async () => {
+  await put();
+  const { parent, job } = refs();
+  const worker = new TranscriptionWorker(store, provider());
+  await worker.runPass();
+  await parent.update({ title: "My trip", titleState: "manual" });
+  await job.update({ dueAt: 0 });
+  await worker.runPass();
+  expect((await job.get()).data()?.state).toBe("completed");
+  expect((await parent.get()).data()?.title).toBe("My trip");
 });
 it("reclaims a preflight interrupted before the paid submission", async () => {
   await put();
