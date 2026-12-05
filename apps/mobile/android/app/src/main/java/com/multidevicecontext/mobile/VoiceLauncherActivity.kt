@@ -1,10 +1,14 @@
 package com.multidevicecontext.mobile
 
 import android.Manifest
+import android.animation.ValueAnimator
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
@@ -24,6 +28,7 @@ open class VoiceLauncherActivity : AppCompatActivity() {
     protected open val pinnedAction = false
     private val runtime by lazy { VoiceRuntime.get(this) }
     private lateinit var record: Button
+    private lateinit var meter: VoiceInputMeter
     private lateinit var status: TextView
     private lateinit var handsFree: CheckBox
     private lateinit var pin: Button
@@ -34,7 +39,12 @@ open class VoiceLauncherActivity : AppCompatActivity() {
     private var permissionAction: VoiceRuntime.CapturePermit? = null
     private var updatingControls = false
     private var operationError: String? = null
+    private var resumed = false
+    private var meterItemId: String? = null
     private val update = { render() }
+    private val updateLevel = { itemId: String, level: Float ->
+        if (resumed && itemId == meterItemId) meter.update(level)
+    }
     private val microphone = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         val permit = awaitingPermission
         awaitingPermission = null
@@ -70,7 +80,18 @@ open class VoiceLauncherActivity : AppCompatActivity() {
         }
         content.addView(status)
         record = Button(this).apply { setOnClickListener { toggle(false) } }
-        content.addView(record)
+        meter = VoiceInputMeter(this, status.currentTextColor).apply {
+            id = R.id.voice_input_level
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        val density = resources.displayMetrics.density
+        content.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(record, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(meter, LinearLayout.LayoutParams((72 * density).toInt(), (28 * density).toInt()).apply {
+                marginStart = (12 * density).toInt()
+            })
+        })
         handsFree = CheckBox(this).apply {
             setText(R.string.voice_hands_free)
             setOnCheckedChangeListener { _, enabled ->
@@ -106,6 +127,19 @@ open class VoiceLauncherActivity : AppCompatActivity() {
 
     override fun onStart() { super.onStart(); runtime.observe(update); render() }
     override fun onStop() { runtime.unobserve(update); super.onStop() }
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        render()
+    }
+
+    override fun onPause() {
+        resumed = false
+        runtime.unobserveLevel(updateLevel)
+        meter.update(0f)
+        super.onPause()
+    }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -189,6 +223,12 @@ open class VoiceLauncherActivity : AppCompatActivity() {
         }
         record.isEnabled = !starting && !saving && (recording || runtime.canRecord())
         record.setText(if (recording) R.string.voice_stop else R.string.voice_record)
+        val activeMeter = snapshot.optString("itemId").takeIf { recording && !starting && !saving && it.isNotEmpty() }
+        if (activeMeter != meterItemId) meter.update(0f)
+        meterItemId = activeMeter
+        meter.visibility = if (activeMeter == null) View.GONE else View.VISIBLE
+        if (resumed && activeMeter != null) runtime.observeLevel(activeMeter, null, null, updateLevel)
+        else runtime.unobserveLevel(updateLevel)
         updatingControls = true
         handsFree.isEnabled = runtime.canRecord()
         handsFree.isChecked = runtime.handsFreeEnabled()
@@ -205,4 +245,33 @@ open class VoiceLauncherActivity : AppCompatActivity() {
 
 class VoiceShortcutActivity : VoiceLauncherActivity() {
     override val pinnedAction = true
+}
+
+private class VoiceInputMeter(context: Context, color: Int) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+    private var level = 0f
+
+    fun update(next: Float) {
+        if (level != next) {
+            level = next
+            invalidate()
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val bars = 9
+        val spacing = width.toFloat() / bars
+        val barWidth = spacing * 0.62f
+        val center = height * 0.5f
+        val reducedMotion = !ValueAnimator.areAnimatorsEnabled()
+        for (index in 0 until bars) {
+            val fill = (level * bars - index).coerceIn(0f, 1f)
+            val barHeight = if (reducedMotion) height * 0.65f else height * (0.25f + 0.65f * fill)
+            val left = index * spacing + (spacing - barWidth) * 0.5f
+            paint.alpha = (52 + 203 * fill).toInt()
+            canvas.drawRoundRect(left, center - barHeight * 0.5f, left + barWidth, center + barHeight * 0.5f,
+                barWidth * 0.5f, barWidth * 0.5f, paint)
+        }
+    }
 }

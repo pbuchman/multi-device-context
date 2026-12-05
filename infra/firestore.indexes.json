@@ -150,6 +150,11 @@
       "indexes": []
     },
     {
+      "collectionGroup": "items",
+      "fieldPath": "transcription",
+      "indexes": []
+    },
+    {
       "collectionGroup": "contexts",
       "fieldPath": "deleting",
       "indexes": [

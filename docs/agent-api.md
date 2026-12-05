@@ -145,6 +145,14 @@ conversation, request
 `GET /contexts?deviceId=UUID&order=desc&limit=1`, then its metadata and **all** item
 pages. The CLI's `latest` performs those reads and returns `{context, items}`.
 
+For a voice note, the item has `voiceNote: true` and its `content` describes
+the audio attachment. Its top-level `transcription.state` is `queued`,
+`processing`, `completed` or `failed`. Completed items include
+`transcription.text`; failed items include `transcription.error` and
+`transcription.retryable`. After processing, read a conversation's transcripts
+with `mdc get CONTEXT_ID | jq -r '.items[] | select(.voiceNote and .transcription.state == "completed") | .transcription.text'`.
+Use `download CONTEXT_ID ITEM_ID OUTPUT` with that item's ID to retrieve its audio.
+
 Pagination limits are 1–100. Cursors preserve Firestore's full timestamp precision
 plus UUID ordering; treat them as opaque. `hasMore` means another page should be
 requested. An empty page retains the supplied cursor. Keep separate cursors per

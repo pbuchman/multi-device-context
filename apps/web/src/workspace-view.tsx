@@ -7,7 +7,7 @@ import type { WorkspaceCloud } from "./App.js";
 import { AttachmentPreview } from "./media.js";
 import { AccountAvatar } from "./account-avatar.js";
 import { VoicePlayback, VoiceRecorderStatus } from "./voice-view.js";
-import type { CaptureState } from "./voice-capture.js";
+import type { CaptureState, SubscribeVoiceLevel } from "./voice-capture.js";
 
 const paths = {
   pin: "M9 3h6l-1 6 4 4v2h-5v7l-2-2v-5H6v-2l4-4-1-6Z",
@@ -108,45 +108,39 @@ type VoiceActions = {
   canRetryUpload: boolean;
   retryUpload(): void;
   uploadLabel?: string;
-  showTranscription?: () => void;
-};
-type TranscriptionActions = {
-  showSource?: () => void;
-  sourceLabel?: string;
-  retry?: () => void;
+  copyTranscription?: () => void;
+  retryTranscription?: () => void;
   retryStatus?: string;
 };
 
-export function ChatMessage({ item, cloud, onCopy, onDelete, onMore, blocked, playbackBlocked, voice, transcription }: {
+export function ChatMessage({ item, cloud, onCopy, onDelete, onMore, blocked, playbackBlocked, voice }: {
   item: ItemRecord; cloud: WorkspaceCloud; onCopy(item: ItemRecord): void; onDelete(item: ItemRecord): void; onMore(item: ItemRecord): void; blocked: boolean;
-  playbackBlocked?: boolean; voice?: VoiceActions | undefined; transcription?: TranscriptionActions | undefined;
+  playbackBlocked?: boolean; voice?: VoiceActions | undefined;
 }) {
   const attachment = item.content.kind === "attachment" ? item.content : undefined;
   const text = item.content.kind !== "attachment" ? item.content.text : "";
-  const isUrl = !item.transcription && item.content.kind === "text" && /^https?:\/\/\S+$/.test(text);
+  const isUrl = item.content.kind === "text" && /^https?:\/\/\S+$/.test(text);
   const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(item.createdAt);
 
-  const transcriptionState = item.transcription?.state;
-  const stateLabel = transcriptionState === "processing" ? "Transcription in progress" : transcriptionState === "failed" ? "Transcription failed" : "Transcription";
-  return <article className="item-card" data-item-id={item.id} tabIndex={voice || transcription ? -1 : undefined}>
+  const transcript = item.transcription;
+  const transcriptLabels = { queued: "Transcription queued", processing: "Transcription in progress", failed: "Transcription failed", completed: "Transcription" };
+  return <article className="item-card" data-item-id={item.id} tabIndex={voice ? -1 : undefined}>
     {item.content.kind === "code" ? <div className="code-card"><div className="code-label">Code</div><pre>{text}</pre></div>
       : voice ? <div className="file-card voice-card">
         <div className="file-detail"><WorkspaceIcon name="mic" /><span>Voice note<small>{attachment ? formatFileSize(attachment.size) : ""}</small></span></div>
         <VoicePlayback item={item} label={`voice note from ${voice.label}`} load={voice.load} disabled={voice.playbackBlocked || blocked} />
         {voice.uploadLabel ? <p className="voice-detail" role="status">{voice.uploadLabel}</p> : null}
-        {voice.showTranscription ? <button type="button" className="voice-action" disabled={blocked} onClick={voice.showTranscription}>Go to transcription</button> : null}
+        {transcript ? <div className="transcription-card">
+          <div className={`transcription-label${transcript.state === "failed" ? " voice-error" : ""}`} role="status">{transcriptLabels[transcript.state]}</div>
+          {transcript.state === "completed" ? <div className="transcription-text">{transcript.text}</div> : null}
+          {transcript.state === "failed" ? <div className="voice-error">{transcript.error}</div> : null}
+          {voice.copyTranscription ? <button type="button" className="voice-action" disabled={blocked} onClick={voice.copyTranscription}>Copy transcript</button> : null}
+          {voice.retryTranscription ? <button type="button" className="voice-action" disabled={blocked || voice.retryStatus === "Requesting retry…"} onClick={voice.retryTranscription}>Retry transcription</button> : null}
+          {voice.retryStatus ? <p role="status" className="voice-detail">{voice.retryStatus}</p> : null}
+        </div> : null}
         {voice.canRetryUpload ? <button type="button" className="voice-action" disabled={blocked} onClick={voice.retryUpload}>Retry upload</button> : null}
       </div>
       : attachment ? <div className="file-card"><AttachmentPreview item={item} cloud={cloud} onCopy={() => onCopy(item)} blocked={blocked} playbackBlocked={playbackBlocked} /><div className="file-detail"><WorkspaceIcon name="file" /><span title={attachment.name}>{attachment.name}<small>{formatFileSize(attachment.size)} · {item.ready ? attachment.contentType : "Uploading"}</small></span></div></div>
-      : transcription ? <div className="text-card transcription-card">
-        <div className={`transcription-label${transcriptionState === "failed" ? " voice-error" : ""}`} role="status">{stateLabel}</div>
-        {transcriptionState !== "processing" ? <div className="transcription-text">{text}</div> : null}
-        {transcription.showSource || transcription.retry ? <div className="transcription-actions">
-          {transcription.showSource ? <button type="button" className="voice-action" disabled={blocked} onClick={transcription.showSource}>Go to voice note · {transcription.sourceLabel}</button> : null}
-          {transcription.retry ? <button type="button" className="voice-action" disabled={blocked || transcription.retryStatus === "Requesting retry…"} onClick={transcription.retry}>Retry transcription</button> : null}
-        </div> : null}
-        {transcription.retryStatus ? <p className="voice-detail" role="status">{transcription.retryStatus}</p> : null}
-      </div>
       : isUrl ? <a className="text-card link-card" href={text} target="_blank" rel="noreferrer">{text}</a> : <div className="text-card">{text}</div>}
     <div className="item-actions"><span className="item-meta" title={voice?.label ?? `${item.device.name} · ${time}`}>{!voice && item.syncState === "pending" ? "Pending · " : !voice && (item.syncState === "failed" || item.syncState === "paused") ? "Not sent · " : ""}{voice?.label ?? `${item.device.name} · ${time}`}</span>
       <button type="button" className="icon-button" aria-label={attachment ? `Copy ${attachment.name}` : "Copy message"} title="Copy to this device" disabled={blocked || (!!attachment && !item.ready)} onClick={() => onCopy(item)}><WorkspaceIcon name="copy" /></button>
@@ -160,7 +154,7 @@ export function ChatComposer({ text, code, android, nativeClipboard, blocked, se
   text: string; code: boolean; android: boolean; nativeClipboard: boolean; blocked: boolean; sending: boolean; textareaRef: RefObject<HTMLTextAreaElement | null>;
   onText(value: string): void; onPaste(event: ClipboardEvent<HTMLTextAreaElement>): void; onKey(event: KeyboardEvent<HTMLTextAreaElement>): void;
   onAdd(): void; onCodeOff(): void; onFastPaste(): void; onSend(): void;
-  voice?: { state: CaptureState; disabled: boolean; toggle(): void; retry(): void; discard?: () => void; target?: { title: string; open(): void } } | undefined;
+  voice?: { state: CaptureState; disabled: boolean; subscribeLevel?: SubscribeVoiceLevel | undefined; toggle(): void; retry(): void; discard?: () => void; target?: { title: string; open(): void } } | undefined;
 }) {
   useLayoutEffect(() => {
     const element = textareaRef.current; if (!element) return;
@@ -179,7 +173,8 @@ export function ChatComposer({ text, code, android, nativeClipboard, blocked, se
       field.focus();
       field.setSelectionRange(field.value.length, field.value.length);
     }} onChange={event => onText(event.target.value)} onPaste={onPaste} onKeyDown={onKey} />
-    {voice ? <VoiceRecorderStatus state={voice.state} onRetry={voice.retry} onDiscard={voice.discard} target={voice.target} /> : null}
+    {voice ? <VoiceRecorderStatus state={voice.state} onRetry={voice.retry} onDiscard={voice.discard} target={voice.target}
+      meter={!blocked && !voice.disabled && voice.subscribeLevel ? { subscribe: voice.subscribeLevel, icon: <WorkspaceIcon name="mic" /> } : undefined} /> : null}
     <div className="composer-tools"><button type="button" className="icon-button" aria-label="Add files or code" aria-haspopup="dialog" disabled={blocked} onClick={onAdd}><WorkspaceIcon name="plus" /></button>
       {nativeClipboard ? <button type="button" className="paste-send" disabled={blocked} onClick={onFastPaste}><WorkspaceIcon name="paste" />Paste and send</button> : null}
       {voice ? <button type="button" className={`icon-button voice-mic${recording ? " voice-mic-recording" : ""}`} aria-label={recording ? "Stop recording" : "Record voice note"} title={recording ? "Stop recording" : "Record voice note (up to 5 minutes)"}

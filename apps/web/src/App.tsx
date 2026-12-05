@@ -597,6 +597,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
   useLayoutEffect(() => { if (busyRecording) pausePlayback(); }, [busyRecording, pausePlayback]);
   const voiceStatus: CaptureState = services.nativeVoice ? {
     phase: nativeState.saving ? "saving" : nativeState.starting ? "starting" : nativeState.recording ? "recording" : nativeRecorder.busy ? "starting" : "idle",
+    ...(nativeState.itemId ? { itemId: nativeState.itemId } : {}),
     ...(nativeState.createdAt ? { createdAt: nativeState.createdAt } : {}),
     ...(nativeState.error || nativeRecorder.error ? { error: (nativeState.error || nativeRecorder.error)! } : {}),
     ...(nativeState.needsLogin ? { notice: "Sign in again to sync recordings saved on this device." } : {}),
@@ -1149,18 +1150,17 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
   };
   const attachmentBytes = (item: ItemRecord, content: Extract<Content, { kind: "attachment" }>) => item.voiceNote
     ? voiceBytes(item) : services.cloud.attachmentBytes(item.contextId, item.id, content);
-  const goToVoiceItem = (id: Id, scroll = false) => {
+  const goToVoiceItem = (id: Id) => {
     const target = mainRef.current?.querySelector<HTMLElement>(`[data-item-id="${id}"]`);
-    if (scroll) target?.scrollIntoView?.({ block: "nearest" });
     target?.focus({ preventScroll: true });
   };
   const retryTranscription = async (item: ItemRecord) => {
-    if (!services.retryTranscription || !item.transcription?.retryable || !isLive() || accountBlocked) return;
+    if (!services.retryTranscription || item.transcription?.state !== "failed" || !item.transcription.retryable || !isLive() || accountBlocked) return;
     const key = itemKey(item.contextId, item.id);
     goToVoiceItem(item.id);
     setTranscriptionRetries(current => ({ ...current, [key]: "Requesting retry…" }));
     try {
-      await services.retryTranscription(item.contextId, item.transcription.sourceItemId);
+      await services.retryTranscription(item.contextId, item.id);
       if (isLive()) setTranscriptionRetries(current => ({ ...current, [key]: "Retry requested." }));
     } catch { if (isLive()) setTranscriptionRetries(current => ({ ...current, [key]: "Could not request a retry. Check your connection and try again." })); }
   };
@@ -1196,24 +1196,20 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
     const failed = item.syncState === "failed" || item.syncState === "paused";
     const local = item.syncState === "pending" || failed;
     const waitingForUpload = item.syncState === "pending" && native?.status === "pending" && online && !nativeState.needsLogin;
-    const companion = visibleItems.find(other => other.transcription?.sourceItemId === item.id);
+    const canRetryTranscription = item.transcription?.state === "failed" && item.transcription.retryable && services.retryTranscription;
+    const retryStatus = item.transcription?.state === "failed" ? transcriptionRetries[key] : undefined;
     return { label: voiceLabel(item), load: () => voiceBytes(item), playbackBlocked: !!busyRecording, canRetryUpload: (failed || waitingForUpload) && !voiceUploadRetries.has(key),
-      ...(companion ? { showTranscription: () => goToVoiceItem(companion.id, true) } : {}),
+      ...(item.transcription?.state === "completed" ? { copyTranscription: () => void copyItem(item, "transcription") } : {}),
+      ...(canRetryTranscription ? { retryTranscription: () => void retryTranscription(item) } : {}),
+      ...(retryStatus ? { retryStatus } : {}),
       retryUpload: () => void retryVoiceUpload(item), ...(local ? { uploadLabel: failed ? "Saved on this device · upload needs attention" : uploading ? "Uploading recording…" : online ? "Saved on this device · waiting to sync" : "Saved on this device · syncs when online" } : {}) };
   };
-  const messageTranscription = (item: ItemRecord) => {
-    if (!item.transcription) return undefined;
-    const { sourceItemId, state, retryable } = item.transcription;
-    const source = visibleItems.find(other => other.id === sourceItemId && other.voiceNote);
-    const retryStatus = state === "failed" ? transcriptionRetries[itemKey(item.contextId, item.id)] : undefined;
-    return { ...(source ? { showSource: () => goToVoiceItem(sourceItemId, true), sourceLabel: voiceLabel(source) } : {}),
-      ...(state === "failed" && retryable && source && services.retryTranscription ? { retry: () => void retryTranscription(item) } : {}),
-      ...(retryStatus ? { retryStatus } : {}) };
-  };
-
-  const copyItem = async (item: ItemRecord) => {
+  const copyItem = async (item: ItemRecord, part: "content" | "transcription" = "content") => {
     try {
-      if (item.content.kind === "attachment") {
+      if (part === "transcription") {
+        if (item.transcription?.state !== "completed") return;
+        await services.copyText(item.transcription.text);
+      } else if (item.content.kind === "attachment") {
         const bytes = await attachmentBytes(item, item.content);
         if (!isLive() || deleted.current.has(item.contextId) || isItemDeleted(item)) return;
         const file = await clipboardImageFile({ name: item.content.name, contentType: item.content.contentType, bytes });
@@ -1534,7 +1530,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
         {error || navigation.issue ? <div className="error-banner" role="alert"><span>{error ?? navigation.issue}</span><button type="button" disabled={accountBlocked} onClick={() => void retry()}>Retry</button>{error ? <button type="button" className="icon-button" aria-label="Dismiss error" onClick={() => setError(undefined)}><WorkspaceIcon name="close" /></button> : null}</div> : null}
         <div className="timeline-region">
           <section ref={scroll.viewport} className="timeline" aria-label="Messages to yourself"><div ref={scroll.content} className="timeline-content">
-            {visibleItems.length ? visibleItems.map((item, index) => <Fragment key={itemKey(item.contextId, item.id)}>{index === 0 || dayLabel(visibleItems[index - 1]!.createdAt) !== dayLabel(item.createdAt) ? <div className="day-label">{dayLabel(item.createdAt)}</div> : null}<ChatMessage item={item} cloud={services.cloud} blocked={accountBlocked || lifecycleSaving} playbackBlocked={!!busyRecording} voice={messageVoice(item)} transcription={messageTranscription(item)} onCopy={value => void copyItem(value)} onDelete={item => openPanel({ kind: "delete-item", item })} onMore={item => openPanel({ kind: "item", item })} /></Fragment>)
+            {visibleItems.length ? visibleItems.map((item, index) => <Fragment key={itemKey(item.contextId, item.id)}>{index === 0 || dayLabel(visibleItems[index - 1]!.createdAt) !== dayLabel(item.createdAt) ? <div className="day-label">{dayLabel(item.createdAt)}</div> : null}<ChatMessage item={item} cloud={services.cloud} blocked={accountBlocked || lifecycleSaving} playbackBlocked={!!busyRecording} voice={messageVoice(item)} onCopy={value => void copyItem(value)} onDelete={item => openPanel({ kind: "delete-item", item })} onMore={item => openPanel({ kind: "item", item })} /></Fragment>)
               : <div className="empty"><WorkspaceIcon name="stack" /><strong>A place for your thoughts.</strong><span>Message yourself. Send it to pick it up on another device.</span></div>}
           </div></section>
           {scroll.newMessages ? <button type="button" className="new-messages" onClick={() => scroll.scrollToBottom(selectedId)}>New messages <WorkspaceIcon name="save" /></button> : null}
@@ -1542,6 +1538,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
         <HostedUpdateNotice updates={updateController} />
         <ChatComposer text={text} code={codeMode} android={services.platformKind === "android"} nativeClipboard={!!services.readClipboard} blocked={accountBlocked || lifecycleSaving} sending={sendsInFlight.current.has(`${selectedId}:${navigation.revisionRef.current}`)} textareaRef={textareaRef} voice={services.webVoice || services.nativeVoice ? { state: voiceStatus,
             disabled: voiceStatus.phase === "starting" || voiceStatus.phase === "saving" || voiceStatus.phase === "failed" || (!allowedVoiceTarget && voiceStatus.phase !== "recording"),
+            subscribeLevel: services.nativeVoice ? nativeRecorder.subscribeLevel : services.webVoice?.subscribeLevel,
             toggle: toggleVoiceNote, retry: () => void services.webVoice?.retrySave(),
             ...(busyRecording && recordingTarget && recordingTarget !== selectedId ? { target: { title: displayTitle(allContexts.find(context => context.id === recordingTarget)?.title), open: () => setSelectedId(recordingTarget) } } : {}),
             ...(services.webVoice ? { discard: () => services.webVoice!.discard() } : {}) } : undefined}

@@ -464,8 +464,8 @@ the owner's private database, outside the secret and outside source control.
 Deploy changed indexes before the backend. Verify existing attachment and
 message clients, then deploy hosted assets and matching native Preview builds.
 Check one synthetic recording on a test account. Observe upload completion,
-then the initial worker note and a change to that exact note with the result.
-Check the account and source linkage on a second authorized installation.
+then queued, processing and completed transcription on the original audio item.
+Check the same item on a second authorized installation and through the agent CLI.
 While receiving a result, delete a synthetic source and check that cleanup
 cannot republish it. Verify the idle worker without a key and the pause switch
 before enabling paid processing.

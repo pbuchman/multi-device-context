@@ -18,6 +18,7 @@ export type CaptureState = {
   error?: string;
   notice?: string;
 };
+export type SubscribeVoiceLevel = (itemId: Id, receive: (level: number) => void) => (() => void) | undefined;
 type Media = { open(): Promise<MediaStream>; Recorder: typeof MediaRecorder };
 type Recording = {
   target: VoiceTarget;
@@ -26,6 +27,7 @@ type Recording = {
   stream?: MediaStream;
   recorder?: MediaRecorder;
   timer?: ReturnType<typeof setTimeout>;
+  stopMeter?: () => void;
   draft?: ShareDraft;
   atLimit?: boolean;
 };
@@ -42,8 +44,50 @@ function startError(cause: unknown) {
 }
 function release(recording: Recording) {
   clearTimeout(recording.timer);
+  recording.stopMeter?.();
+  delete recording.stopMeter;
   for (const track of recording.stream?.getTracks() ?? []) track.stop();
   delete recording.stream;
+}
+
+/** Read the recorder's existing stream without routing microphone audio to the speakers. */
+function observeStreamLevel(stream: MediaStream, receive: (level: number) => void) {
+  if (typeof AudioContext === "undefined") return;
+  let context: AudioContext;
+  try { context = new AudioContext(); } catch { return; }
+  let source: MediaStreamAudioSourceNode | undefined;
+  let analyser: AnalyserNode | undefined;
+  let interval: ReturnType<typeof setInterval> | undefined;
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    clearInterval(interval);
+    source?.disconnect();
+    analyser?.disconnect();
+    if (context.state !== "closed") void context.close().catch(() => {});
+  };
+  try {
+    source = context.createMediaStreamSource(stream);
+    const meter = context.createAnalyser();
+    analyser = meter;
+    meter.fftSize = 1024;
+    source.connect(meter);
+    const samples = new Float32Array(meter.fftSize);
+    const sample = () => {
+      if (context.state !== "running") return;
+      meter.getFloatTimeDomainData(samples);
+      let sumOfSquares = 0;
+      for (const value of samples) sumOfSquares += value * value;
+      const rms = Math.sqrt(sumOfSquares / samples.length);
+      const noiseFloor = 0.008;
+      const levelRange = 0.2;
+      receive(Math.max(0, Math.min(1, (rms - noiseFloor) / levelRange)));
+    };
+    if (context.state === "suspended") void context.resume().catch(close);
+    interval = setInterval(sample, 80);
+    return close;
+  } catch { close(); return undefined; }
 }
 
 /** A browser recording binds permanently to the outbox and target supplied at start. */
@@ -57,6 +101,15 @@ export class WebVoiceCapture {
 
   state = () => this.#state;
   subscribe = (listener: () => void) => { this.#listeners.add(listener); return () => { this.#listeners.delete(listener); }; };
+  subscribeLevel: SubscribeVoiceLevel = (itemId, receive) => {
+    const take = this.#take;
+    if (!take?.stream || take.itemId !== itemId || this.#state.phase !== "recording") return;
+    take.stopMeter?.();
+    const stop = observeStreamLevel(take.stream, receive);
+    if (!stop) return;
+    take.stopMeter = stop;
+    return () => { stop(); if (take.stopMeter === stop) delete take.stopMeter; };
+  };
   settle = () => this.#state.phase === "saving" ? this.#saving ?? Promise.resolve() : Promise.resolve();
   #set(state: CaptureState) { this.#state = state; for (const listener of this.#listeners) listener(); }
 

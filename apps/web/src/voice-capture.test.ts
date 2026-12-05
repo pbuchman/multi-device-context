@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebVoiceCapture, type VoiceTarget } from "./voice-capture.js";
 
 const target: VoiceTarget = { contextId: "00000000-0000-4000-8000-000000000001", createsContext: true, device: { id: "00000000-0000-4000-8000-000000000002", name: "Web" } };
@@ -20,6 +20,30 @@ function fixture() {
   const capture = new WebVoiceCapture(save, { open, Recorder: Recorder as unknown as typeof MediaRecorder });
   return { capture, save, open, stopTrack };
 }
+
+function audioMeterFixture() {
+  let amplitude = 0;
+  const source = { connect: vi.fn(), disconnect: vi.fn() };
+  const analyser = {
+    fftSize: 0, disconnect: vi.fn(),
+    getFloatTimeDomainData: (samples: Float32Array) => {
+      for (let index = 0; index < samples.length; index++) samples[index] = index % 2 ? amplitude : -amplitude;
+    },
+  };
+  const close = vi.fn(async () => {});
+  const createMediaStreamSource = vi.fn(() => source);
+  const createAnalyser = vi.fn(() => analyser);
+  vi.stubGlobal("AudioContext", class {
+    state = "running";
+    createMediaStreamSource = createMediaStreamSource;
+    createAnalyser = createAnalyser;
+    close = close;
+  });
+  vi.useFakeTimers();
+  return { setAmplitude: (value: number) => { amplitude = value; }, close, source, analyser, createMediaStreamSource, createAnalyser };
+}
+
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("web voice capture", () => {
   it("keeps the original chat and audio bytes through a failed durable save", async () => {
@@ -49,5 +73,52 @@ describe("web voice capture", () => {
     expect(stopTrack).toHaveBeenCalledOnce();
     expect(save).not.toHaveBeenCalled();
     expect(capture.state().phase).toBe("idle");
+  });
+
+  it("samples real microphone levels without changing capture state and releases the analyser at stop", async () => {
+    const meter = audioMeterFixture();
+    const { capture, open, save } = fixture();
+    const updateCapture = vi.fn();
+    const level = vi.fn<(value: number) => void>();
+    capture.subscribe(updateCapture);
+    await capture.start(target);
+    capture.subscribeLevel(capture.state().itemId!, level);
+    expect(meter.createMediaStreamSource).toHaveBeenCalledWith(await open.mock.results[0]!.value);
+    updateCapture.mockClear();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(level).toHaveBeenLastCalledWith(0);
+    meter.setAmplitude(0.06);
+    await vi.advanceTimersByTimeAsync(100);
+    const quiet = level.mock.lastCall![0];
+    expect(quiet).toBeGreaterThan(0);
+    meter.setAmplitude(0.2);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(level.mock.lastCall![0]).toBeGreaterThan(quiet);
+    expect(level.mock.lastCall![0]).toBeLessThanOrEqual(1);
+    expect(updateCapture).not.toHaveBeenCalled();
+    await capture.stop();
+    expect(meter.source.disconnect).toHaveBeenCalledOnce();
+    expect(meter.analyser.disconnect).toHaveBeenCalledOnce();
+    expect(meter.close).toHaveBeenCalledOnce();
+    const reads = level.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(level).toHaveBeenCalledTimes(reads);
+    expect(save).toHaveBeenCalledOnce();
+  });
+
+  it("closes a partially initialized analyser without interrupting recording", async () => {
+    const meter = audioMeterFixture();
+    const { capture, save } = fixture();
+    meter.source.connect.mockImplementationOnce(() => { throw new Error("Meter unavailable"); });
+    await capture.start(target);
+    const level = vi.fn();
+    capture.subscribeLevel(capture.state().itemId!, level);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(level).not.toHaveBeenCalled();
+    expect(meter.source.disconnect).toHaveBeenCalledOnce();
+    expect(meter.analyser.disconnect).toHaveBeenCalledOnce();
+    expect(meter.close).toHaveBeenCalledOnce();
+    await capture.stop();
+    expect(save).toHaveBeenCalledOnce();
   });
 });

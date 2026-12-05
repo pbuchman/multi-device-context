@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { VoiceDictionarySchema } from "@mdc/contracts";
+import { VoiceDictionarySchema, type VoiceTranscription } from "@mdc/contracts";
 import { FieldValue, type DocumentData, type DocumentReference, type Transaction, type UpdateData } from "firebase-admin/firestore";
 import { accessDevice } from "./device-access.js";
 import { pollDelay, ProviderFailure, type Failure, type ProviderPort } from "./speechmatics.js";
-import { defaultVoiceTitle, dictionaryRef, emptyDictionary, noteFields, processText, voiceCollection, voiceObjectPath, voiceRefs, type VoiceJob } from "./voice-data.js";
+import { defaultVoiceTitle, dictionaryRef, emptyDictionary, voiceCollection, voiceObjectPath, voiceRefs, type VoiceJob } from "./voice-data.js";
 import { IoWatchdog, type DependencyGuard } from "./io-watchdog.js";
 import type { VoiceStore } from "./voice-store.js";
 
@@ -75,28 +75,29 @@ export class TranscriptionWorker {
     }
   }
   /** Every write, including a late provider result, observes the deletion markers,
-   * live installation policy, note identity and current lease in one transaction. */
+   * live installation policy, voice item identity and current lease in one transaction. */
   private async live(tx: Transaction, job: VoiceJob) {
     const refs = voiceRefs(this.store.db, job.uid, job.contextId, job.itemId);
-    const note = refs.parent.collection("items").doc(job.noteId);
-    const [context, audio, companion, parentMarker, audioMarker, noteMarker, installation] = await tx.getAll(refs.parent, refs.item, note,
-      refs.contextMarker, refs.marker(job.itemId), refs.marker(job.noteId), this.store.db.doc(`users/${job.uid}/devices/${job.deviceId}`));
-    const data = audio!.data(), current = companion!.data();
-    const matches = current?.deleting === false && current.transcription?.sourceItemId === job.itemId;
+    const [context, item, parentMarker, itemMarker, installation] = await tx.getAll(refs.parent, refs.item,
+      refs.contextMarker, refs.marker(job.itemId), this.store.db.doc(`users/${job.uid}/devices/${job.deviceId}`));
+    const data = item!.data();
+    const state = data?.transcription?.state;
+    const pending = data?.deleting === false && data.voiceNote === true && data.ready === true &&
+      data.content?.kind === "attachment" && data.device?.id === job.deviceId && (state === "queued" || state === "processing");
+    const visible = !parentMarker!.exists && !itemMarker!.exists && context!.data()?.deleting === false;
     let permitted = false;
     try {
       const device = accessDevice(job.deviceId, installation!.data());
       permitted = device.mode === "all" || context!.data()?.originDeviceId === device.id;
     } catch { /* Removed installation. */ }
-    if (!permitted || parentMarker!.exists || audioMarker!.exists || noteMarker!.exists || context!.data()?.deleting !== false ||
-      data?.deleting !== false || data.voiceNote !== true || data.ready !== true || data.device.id !== job.deviceId ||
-      (companion!.exists ? !matches : job.noteCreated)) {
-      if (matches && current.transcription.state === "processing" && !context!.data()?.deleting && !noteMarker!.exists)
-        tx.update(note, noteFields(job.itemId, "failed", false, "Transcription stopped because access to the recording changed."));
+    if (!visible || !pending || !permitted) {
+      if (visible && pending) tx.update(refs.item, { transcription: {
+        state: "failed", retryable: false, error: "Transcription stopped because access to the recording changed.",
+      } });
       tx.update(refs.job, { state: "cancelled", ...terminal() });
       return;
     }
-    return { note, current, device: data.device, context: context! };
+    return { item: refs.item, state, context: context! };
   }
   private async claim(ref: DocumentReference) {
     return this.transaction(async tx => {
@@ -107,36 +108,32 @@ export class TranscriptionWorker {
       const stage: Stage = current.providerId ? "poll" : current.tracking ? "reconcile" : "submit";
       const parsed = VoiceDictionarySchema.safeParse(stage === "submit" ? (await tx.get(dictionaryRef(this.store.db, current.uid))).data() ?? emptyDictionary() : emptyDictionary());
       if (!parsed.success) {
-        const failed = noteFields(current.itemId, "failed", true, reasons.dictionary);
-        if (!live.current) tx.create(live.note, { ...failed, createdAt: FieldValue.serverTimestamp(), deleting: false, ready: true, device: live.device });
-        else tx.update(live.note, failed);
-        tx.update(ref, { state: "failed", noteCreated: true, reason: "dictionary", retryable: true, ...terminal() });
+        tx.update(live.item, { transcription: { state: "failed", retryable: true, error: reasons.dictionary } });
+        tx.update(ref, { state: "failed", reason: "dictionary", retryable: true, ...terminal() });
         return;
       }
       const vocabulary = parsed.data;
       const now = Date.now(), lease = randomUUID();
       const job = { ...current, startedAt: current.startedAt ?? now, lease,
-        noteCreated: true, attempts: (current.attempts ?? 0) + 1, dueAt: now + leaseMs,
+        attempts: (current.attempts ?? 0) + 1, dueAt: now + leaseMs,
         state: stage === "poll" ? "polling" as const : "submitting" as const };
       tx.set(ref, { ...job, ...(stage === "submit" && { dictionaryRevision: vocabulary.revision }) });
-      const fields = noteFields(job.itemId, "processing", false, processText);
-      if (!live.current) tx.create(live.note, { ...fields, createdAt: FieldValue.serverTimestamp(), deleting: false, ready: true, device: live.device });
-      else if (live.current.transcription.state !== "processing") tx.update(live.note, fields);
+      if (live.state !== "processing") tx.update(live.item, { transcription: { state: "processing" } });
       return { job, stage, vocabulary: vocabulary.entries };
     });
   }
-  private async update(ref: DocumentReference, job: VoiceJob, changes: UpdateData<DocumentData>, fields?: ReturnType<typeof noteFields>) {
+  private async update(ref: DocumentReference, job: VoiceJob, changes: UpdateData<DocumentData>, transcription?: VoiceTranscription) {
     return this.transaction(async tx => {
       const current = (await tx.get(ref)).data() as VoiceJob | undefined;
       if (!current || current.lease !== job.lease || !["submitting", "polling"].includes(current.state)) return false;
       const live = await this.live(tx, current);
       if (!live) return false;
       tx.update(ref, changes);
-      if (fields) tx.update(live.note, fields);
+      if (transcription) tx.update(live.item, { transcription });
       const context = live.context.data();
-      if (fields?.transcription.state === "completed" && job.createsContext &&
+      if (transcription?.state === "completed" && job.createsContext &&
           context?.firstItemId === job.itemId && context.titleState === "fallback" && context.title === defaultVoiceTitle) {
-        const firstLine = fields.content.text.trim().split(/\r?\n/, 1)[0]!;
+        const firstLine = transcription.text.trim().split(/\r?\n/, 1)[0]!;
         if (firstLine) tx.update(live.context.ref, { title: Array.from(firstLine).slice(0, 80).join("") });
       }
       return true;
@@ -173,7 +170,7 @@ export class TranscriptionWorker {
         await this.update(ref, job, soon);
       } else {
         const text = await provider.getTranscript(job.providerId!, this.stop.signal);
-        if (await this.update(ref, job, { state: "completed", ...terminal() }, noteFields(job.itemId, "completed", false, text)))
+        if (await this.update(ref, job, { state: "completed", ...terminal() }, { state: "completed", text }))
           event("completed", Date.now() - job.startedAt);
       }
       event(stage, Date.now() - started);
@@ -190,7 +187,7 @@ export class TranscriptionWorker {
       } else {
         const retryable = reason !== "no-speech" && reason !== "too-long";
         const applied = await this.update(ref, job, { ...reset, state: "failed", retryable, reason, ...terminal() },
-          noteFields(job.itemId, "failed", retryable, reasons[reason]));
+          { state: "failed", retryable, error: reasons[reason] });
         if (applied) event("failed", Date.now() - job.startedAt, reason);
       }
     }

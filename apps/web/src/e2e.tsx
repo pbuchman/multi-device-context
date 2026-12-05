@@ -172,7 +172,7 @@ const voiceRunner = voiceCloud && fixtureOutbox ? new OutboxRunner(fixtureOutbox
     emitContexts();
   }
   if (!(items.get(record.contextId) ?? []).some(entry => entry.id === record.itemId)) {
-    items.set(record.contextId, [...items.get(record.contextId) ?? [], { ...item(record.itemId, record.contextId, record.content), createdAt: Date.now(), voiceNote: true }]);
+    items.set(record.contextId, [...items.get(record.contextId) ?? [], { ...item(record.itemId, record.contextId, record.content), createdAt: Date.now(), voiceNote: true, transcription: { state: "queued" } }]);
     emitItems(record.contextId);
   }
 } }) : undefined;
@@ -182,24 +182,22 @@ const voiceCapture = voiceRunner && fixtureOutbox ? new WebVoiceCapture(async re
   void drainVoice().catch(() => {});
 }) : undefined;
 if (voiceFixture) {
-  const noteIds = new Map<string, Id>();
   window.addEventListener("online", () => { void drainVoice(); });
   Object.assign(window, { mdcVoiceTest: {
     pending: async () => (await fixtureOutbox!.list()).map(record => ({ contextId: record.contextId, itemId: record.itemId, createdAt: record.capturedAt, mime: record.content.kind === "attachment" && record.content.contentType, size: record.bytes?.length })),
     claim(contextId: Id, sourceItemId: Id) {
       const existing = items.get(contextId) ?? [];
       if (!existing.some(row => row.id === sourceItemId && row.voiceNote)) throw new Error("Synthetic source has not been accepted");
-      const noteId = noteIds.get(sourceItemId) ?? crypto.randomUUID();
-      noteIds.set(sourceItemId, noteId);
-      if (!existing.some(row => row.id === noteId)) items.set(contextId, [...existing, { ...item(noteId, contextId, { kind: "text", text: "Transcription in progress" }), createdAt: Date.now(), transcription: { sourceItemId, state: "processing", retryable: false } }]);
-      else items.set(contextId, existing.map(row => row.id === noteId ? { ...row, content: { kind: "text", text: "Transcription in progress" }, transcription: { sourceItemId, state: "processing", retryable: false } } : row));
-      emitItems(contextId); return noteId;
+      items.set(contextId, existing.map(row => row.id === sourceItemId ? { ...row, transcription: { state: "processing" } } : row));
+      emitItems(contextId); return sourceItemId;
     },
     finish(contextId: Id, sourceItemId: Id, ok: boolean) {
-      const noteId = noteIds.get(sourceItemId);
-      if (!noteId) throw new Error("Synthetic worker must claim the source first");
-      items.set(contextId, (items.get(contextId) ?? []).map(row => row.id === noteId ? { ...row, content: { kind: "text", text: ok ? "To jest przykładowa transkrypcja." : "The transcription service did not respond." }, transcription: { sourceItemId, state: ok ? "completed" : "failed", retryable: !ok } } : row));
-      emitItems(contextId); return noteId;
+      const existing = items.get(contextId) ?? [];
+      if (!existing.some(row => row.id === sourceItemId && row.transcription?.state === "processing")) throw new Error("Synthetic worker must claim the source first");
+      items.set(contextId, existing.map(row => row.id === sourceItemId ? { ...row, transcription: ok
+        ? { state: "completed", text: "To jest przykładowa transkrypcja." }
+        : { state: "failed", error: "The transcription service did not respond.", retryable: true } } : row));
+      emitItems(contextId); return sourceItemId;
     },
   } });
 }
@@ -260,7 +258,7 @@ const services: WorkspaceServices = {
   },
   outbox: fixtureOutbox ?? { namespace: "browser-test:browser-test", async enqueue() {}, async count() { return 0; }, async clear() {}, async retry() {}, async list() { return []; } },
   drain: drainVoice,
-  async copyText() {},
+  async copyText(text) { Object.assign(window, { mdcCopiedText: text }); },
   async copyFile() {},
   async saveFile() { return true; },
   async signOut() {},

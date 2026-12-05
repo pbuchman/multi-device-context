@@ -117,7 +117,8 @@ attachment storage and device access rules as other attachments.
 
 When transcription is enabled, the server sends uploaded voice notes and the
 account's dictionary hints to Speechmatics Batch in the EU for Polish
-transcription. MDC stores the result as a separate message in the chat. The
+transcription. MDC stores the result on the original audio message. The live
+input meter uses local level samples and discards them after recording. The
 workflow starts only for audio captured with **Record voice note**.
 
 The dictionary belongs to the account. Devices with access to all contexts can

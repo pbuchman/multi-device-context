@@ -84,6 +84,14 @@ export const ContentSchema = z.discriminatedUnion("kind", [
 ]);
 export type Content = z.infer<typeof ContentSchema>;
 
+export const VoiceTranscriptionSchema = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("queued") }),
+  z.strictObject({ state: z.literal("processing") }),
+  z.strictObject({ state: z.literal("completed"), text: textContentSchema.shape.text }),
+  z.strictObject({ state: z.literal("failed"), error: z.string().min(1), retryable: z.boolean() }),
+]);
+export type VoiceTranscription = z.infer<typeof VoiceTranscriptionSchema>;
+
 const nonemptyString = z.string().min(1);
 const hostname = z.string().regex(hostnamePattern);
 

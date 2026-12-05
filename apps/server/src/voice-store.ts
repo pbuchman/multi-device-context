@@ -88,7 +88,7 @@ export class VoiceStore {
           if (existing && (existing.recoverAt ?? 0) > Date.now()) return "wait" as const;
           const job: VoiceJob = {
             uid: identity.uid, deviceId: identity.deviceId, contextId, itemId, createsContext, digest, size, type,
-            state: "uploading", uploadId: existing?.uploadId ?? randomUUID(), noteId: existing?.noteId ?? randomUUID(),
+            state: "uploading", uploadId: existing?.uploadId ?? randomUUID(),
             recoverAt: Date.now() + uploadLease, lease: randomUUID(),
           };
           tx.set(refs.job, job);
@@ -134,7 +134,7 @@ export class VoiceStore {
       if (record) tx.update(refs.parent, { updatedAt: now });
       else tx.create(refs.parent, { title: defaultVoiceTitle, createdAt: now, updatedAt: now, deleting: false, originDeviceId: device.id, firstItemId: job.itemId, ready: true, titleState: "fallback" });
       tx.create(refs.item, { content: { kind: "attachment", name: `Voice note.${voiceFormats[job.type]}`, contentType: job.type, size: job.size }, voiceNote: true,
-        ready: true, deleting: false, createdAt: now, device });
+        transcription: { state: "queued" }, ready: true, deleting: false, createdAt: now, device });
       tx.update(refs.job, { state: "queued", dueAt: Date.now(), pendingSince: Date.now(), recoverAt: FieldValue.delete(), lease: FieldValue.delete() });
     });
   }
@@ -181,13 +181,14 @@ export class VoiceStore {
       const [parent, source, doc, parentMarker, marker] = await tx.getAll(refs.parent, refs.item, refs.job, refs.contextMarker, refs.marker(itemId));
       await assertDeviceContext(this.db, identity, parent!.data(), tx);
       const job = doc!.data() as VoiceJob | undefined;
-      if (!job || parentMarker!.exists || marker!.exists || parent!.data()?.deleting || source!.data()?.deleting !== false || !source!.data()?.voiceNote) throw new BackendNotFoundError();
-      const note = refs.parent.collection("items").doc(job.noteId);
-      const [companion, deleted] = await tx.getAll(note, refs.marker(job.noteId));
-      if (deleted!.exists || companion!.data()?.deleting !== false || companion!.data()?.transcription?.sourceItemId !== itemId) throw new BackendNotFoundError();
+      const item = source!.data();
+      if (!job || parentMarker!.exists || marker!.exists || parent!.data()?.deleting !== false || item?.deleting !== false ||
+          item.voiceNote !== true || item.ready !== true || item.content?.kind !== "attachment") throw new BackendNotFoundError();
       if (job.state === "queued" || job.state === "submitting" || job.state === "polling") return;
-      if (job.state !== "failed" || !job.retryable) throw new BackendConflictError();
-      tx.update(refs.job, { state: "queued", attempts: 0, dueAt: Date.now(), pendingSince: Date.now(), startedAt: FieldValue.delete(), lease: FieldValue.delete() });
+      if (job.state !== "failed" || !job.retryable || item.transcription?.state !== "failed" || !item.transcription.retryable) throw new BackendConflictError();
+      const now = Date.now();
+      tx.update(refs.item, { transcription: { state: "queued" } });
+      tx.update(refs.job, { state: "queued", attempts: 0, dueAt: now, pendingSince: now, startedAt: FieldValue.delete(), lease: FieldValue.delete() });
     });
   }
 }

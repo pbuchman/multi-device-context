@@ -345,3 +345,20 @@ test('rename still sends only the explicit title and returns context metadata', 
   assert.equal(result.requests[0].method, 'PATCH');
   assert.deepEqual(result.requests[0].body, { title: context.title });
 });
+
+test('get and latest expose the completed transcript on the downloadable audio item', async () => {
+  const context = { id: contextId };
+  const recording = {
+    id: itemId, ready: true, voiceNote: true,
+    content: { kind: 'attachment', name: 'Voice note.m4a', contentType: 'audio/mp4', size: 12 },
+    transcription: { state: 'completed', text: 'Notatka głosowa.' },
+  };
+  for (const command of ['get', 'latest']) {
+    const responses = [{ body: context }, { body: resultPage([recording]) }];
+    const args = command === 'latest' ? ['latest'] : ['get', contextId];
+    if (command === 'latest') responses.unshift({ body: resultPage([context]) });
+    const result = await run(args, responses);
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), { context, items: [recording] });
+  }
+});

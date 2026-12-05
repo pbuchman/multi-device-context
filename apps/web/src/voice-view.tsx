@@ -1,8 +1,54 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { Id } from "@mdc/contracts";
 import type { ItemRecord } from "./model.js";
-import { VOICE_LIMIT_SECONDS, type CaptureState } from "./voice-capture.js";
+import { VOICE_LIMIT_SECONDS, type CaptureState, type SubscribeVoiceLevel } from "./voice-capture.js";
 
-export function VoiceRecorderStatus({ state, onRetry, onDiscard, target }: { state: CaptureState; onRetry(): void; onDiscard?: (() => void) | undefined; target?: { title: string; open(): void } | undefined }) {
+const historyBars = Array.from({ length: 28 }, (_, index) => <span className="voice-level-bar" key={index} />);
+const levelSegments = Array.from({ length: 5 }, (_, index) => <span className="voice-level-segment" key={index} />);
+type Meter = { subscribe: SubscribeVoiceLevel; icon: ReactNode };
+
+function VoiceRecorderMeter({ itemId, subscribe, icon }: Meter & { itemId: Id }) {
+  const microphone = useRef<HTMLSpanElement>(null);
+  const waveform = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const mic = microphone.current!;
+    const wave = waveform.current!;
+    const bars = [...wave.querySelectorAll<HTMLElement>(".voice-level-bar")];
+    const segments = [...wave.querySelectorAll<HTMLElement>(".voice-level-segment")];
+    const history = bars.map(() => 0);
+    let stop: (() => void) | undefined;
+    const show = (level: number) => {
+      history.shift();
+      history.push(level);
+      bars.forEach((bar, index) => { bar.style.transform = `scaleY(${Math.max(0.09, history[index]!).toFixed(2)})`; });
+      const lit = Math.ceil(level * segments.length);
+      segments.forEach((segment, index) => { segment.classList.toggle("voice-level-segment-lit", index < lit); });
+      mic.style.setProperty("--voice-level-glow", `${level * 7}px`);
+      mic.hidden = false;
+      wave.hidden = false;
+    };
+    const syncVisibility = () => {
+      stop?.();
+      mic.hidden = true;
+      wave.hidden = true;
+      history.fill(0);
+      stop = document.visibilityState === "hidden" ? undefined : subscribe(itemId, show);
+    };
+    syncVisibility();
+    document.addEventListener("visibilitychange", syncVisibility);
+    return () => { document.removeEventListener("visibilitychange", syncVisibility); stop?.(); };
+  }, [itemId, subscribe]);
+
+  return <>
+    <span ref={microphone} className="voice-level-mic" aria-hidden="true" hidden>{icon}</span>
+    <span ref={waveform} className="voice-level-wave" aria-hidden="true" hidden>
+      <span className="voice-level-history">{historyBars}</span>
+      <span className="voice-level-segments">{levelSegments}</span>
+    </span>
+  </>;
+}
+
+export function VoiceRecorderStatus({ state, onRetry, onDiscard, target, meter }: { state: CaptureState; onRetry(): void; onDiscard?: (() => void) | undefined; target?: { title: string; open(): void } | undefined; meter?: Meter | undefined }) {
   const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
     if (state.phase !== "recording" || !state.createdAt) return;
@@ -15,8 +61,9 @@ export function VoiceRecorderStatus({ state, onRetry, onDiscard, target }: { sta
     <div className="voice-recorder-status" data-phase={state.phase} hidden={!label}>
       {state.phase === "recording" ? <span className="status-dot" aria-hidden="true" /> : null}
       <span role="status">{label}</span>
-      {target ? <button className="voice-action" type="button" onClick={target.open}>Go to {target.title}</button> : null}
+      {state.phase === "recording" && state.itemId && meter ? <VoiceRecorderMeter key={state.itemId} itemId={state.itemId} {...meter} /> : null}
       {state.phase === "recording" && state.createdAt ? <time aria-hidden="true">{Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, "0")}</time> : null}
+      {target ? <button className="voice-action" type="button" onClick={target.open}>Go to {target.title}</button> : null}
     </div>
     {state.error ? <div className="voice-recorder-error">
       <span role="alert">{state.error}</span>

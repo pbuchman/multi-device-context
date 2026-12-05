@@ -3,15 +3,23 @@ package com.multidevicecontext.mobile
 import android.Manifest
 import android.content.Context
 import android.os.SystemClock
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.click
+import androidx.test.espresso.assertion.ViewAssertions.matches
+import androidx.test.espresso.matcher.ViewMatchers.Visibility.GONE
+import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
+import androidx.test.espresso.matcher.ViewMatchers.withEffectiveVisibility
+import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
 import androidx.work.testing.WorkManagerTestInitHelper
 import java.util.UUID
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.BeforeClass
@@ -94,6 +102,68 @@ class VoiceCaptureTest {
             runtime.delete(owner, binding, chat.contextId, itemId)
             assertFalse(runtime.isRecording())
             assertEquals(0, runtime.snapshot(owner, binding).getJSONArray("pending").length())
+            runtime.signOut(emptySet())
+        }
+    }
+
+    @Test fun launcherMeterHidesInTheBackgroundAndReturnsToTheSameRecording() {
+        verify(owner)
+        val binding = runtime.configure(owner, chat)
+        ActivityScenario.launch(VoiceLauncherActivity::class.java).use { scenario ->
+            onView(withId(R.id.voice_input_level)).check(matches(withEffectiveVisibility(GONE)))
+            onView(withText(R.string.voice_record)).perform(click())
+            val capture = awaitCurrentRecording(binding)
+            onView(withId(R.id.voice_input_level)).check(matches(isDisplayed()))
+            assertTrue(runtime.levelObservers(capture).isNotEmpty())
+
+            scenario.moveToState(Lifecycle.State.CREATED)
+            assertTrue(runtime.levelObservers(capture).isEmpty())
+            assertEquals(capture, runtime.active(capture.itemId))
+
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            onView(withId(R.id.voice_input_level)).check(matches(isDisplayed()))
+            assertTrue(runtime.levelObservers(capture).isNotEmpty())
+
+            runtime.delete(owner, binding, chat.contextId, capture.itemId)
+            onView(withId(R.id.voice_input_level)).check(matches(withEffectiveVisibility(GONE)))
+            assertTrue(runtime.levelObservers(capture).isEmpty())
+        }
+        runtime.signOut(emptySet())
+    }
+
+    @Test fun recorderSamplesReachOnlyTheCurrentCaptureAndRendererBinding() {
+        verify(owner)
+        val binding = runtime.configure(owner, chat)
+        val samples = LinkedBlockingQueue<Pair<String, Float>>()
+        val current = { itemId: String, level: Float -> samples.add(itemId to level); Unit }
+        val unexpected = LinkedBlockingQueue<String>()
+        val stale = { itemId: String, _: Float -> unexpected.add(itemId); Unit }
+        val wrongItem = { itemId: String, _: Float -> unexpected.add(itemId); Unit }
+        try {
+            ActivityScenario.launch(VoiceLauncherActivity::class.java).use { scenario ->
+                onView(withText(R.string.voice_record)).perform(click())
+                val capture = awaitCurrentRecording(binding)
+                scenario.onActivity {
+                    runtime.observeLevel(capture.itemId, owner, binding, current)
+                    runtime.observeLevel(capture.itemId, owner, binding + 1, stale)
+                    runtime.observeLevel(UUID.randomUUID().toString(), owner, binding, wrongItem)
+                }
+                val sample = requireNotNull(samples.poll(3, TimeUnit.SECONDS))
+                assertEquals(capture.itemId, sample.first)
+                assertTrue(sample.second in 0f..1f)
+                assertTrue(unexpected.isEmpty())
+
+                scenario.onActivity {
+                    runtime.invalidate()
+                    samples.clear()
+                }
+                assertNull(samples.poll(250, TimeUnit.MILLISECONDS))
+                assertTrue(runtime.levelObservers(capture).isEmpty())
+            }
+        } finally {
+            runtime.unobserveLevel(current)
+            runtime.unobserveLevel(stale)
+            runtime.unobserveLevel(wrongItem)
             runtime.signOut(emptySet())
         }
     }
@@ -231,6 +301,11 @@ class VoiceCaptureTest {
             await { runtime.snapshot(owner, binding).getJSONArray("pending").length() == 1 }
             itemId
         }
+
+    private fun awaitCurrentRecording(binding: Long): VoiceCapture {
+        await { runtime.snapshot(owner, binding).let { it.optBoolean("recording") && !it.optBoolean("starting") } }
+        return requireNotNull(runtime.active(runtime.snapshot(owner, binding).getString("itemId")))
+    }
 
     private fun await(condition: () -> Boolean) {
         val deadline = SystemClock.elapsedRealtime() + 8_000

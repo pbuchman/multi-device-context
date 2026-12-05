@@ -136,8 +136,16 @@ describe("Firestore owner isolation and context validation", () => {
       }
     }
     const owner = environment.authenticatedContext(OWNER, { mdcDeviceId: DEVICE }).firestore();
-    await assertFails(setDoc(doc(owner, itemPath()), attachmentItem(16, "audio/mp4", { voiceNote: true })));
-    await assertFails(setDoc(doc(owner, itemPath()), textItem({ transcription: { sourceItemId: ITEM_ID, state: "completed", retryable: false } })));
+    const item = doc(owner, itemPath());
+    const completed = { state: "completed", text: "Voice transcript." };
+    await assertFails(setDoc(item, attachmentItem(16, "audio/mp4", { voiceNote: true })));
+    await assertFails(setDoc(item, attachmentItem(16, "audio/mp4", { transcription: { state: "queued" } })));
+    await assertFails(setDoc(item, textItem({ transcription: completed })));
+    await seed(itemPath(), attachmentItem(16, "audio/mp4", { ready: true, voiceNote: true, transcription: completed }));
+    const record = await assertSucceeds(getDoc(item));
+    expect(record.data()?.transcription).toEqual(completed);
+    await assertFails(updateDoc(item, { "transcription.text": "Forged transcript." }));
+    await assertFails(updateDoc(item, { transcription: { state: "queued" } }));
   });
   it("allows v0.2 context metadata and manual titles but keeps job leases server-only", async () => {
     const owner = environment.authenticatedContext(OWNER, { mdcDeviceId: DEVICE }).firestore();
