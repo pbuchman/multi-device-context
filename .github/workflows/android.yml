@@ -100,15 +100,17 @@ jobs:
           adb shell settings put global animator_duration_scale 0
           timeout 10 adb -s emulator-5554 shell input keyevent KEYCODE_WAKEUP
           timeout 10 adb -s emulator-5554 shell wm dismiss-keyguard
-      - name: Compile production dictation hook for instrumentation only
-        run: pnpm --filter @mdc/mobile android:dictation-fixture
-      - name: Verify Android updater and dictation on the emulator
+      - name: Verify Android updater and voice capture on the emulator
         run: |
           umask 077
           timeout 10 adb -s emulator-5554 shell dumpsys window policy > "$RUNNER_TEMP/mdc-window-before-tests.txt" 2>&1 || true
           timeout 10 adb -s emulator-5554 shell dumpsys power > "$RUNNER_TEMP/mdc-power-before-tests.txt" 2>&1 || true
           apps/mobile/android/gradlew -p apps/mobile/android connectedDebugAndroidTest \
-            -Pandroid.testInstrumentationRunnerArguments.class=com.multidevicecontext.mobile.UpdateSecurityTest,com.multidevicecontext.mobile.DictationWebViewTest
+            -Pandroid.testInstrumentationRunnerArguments.class=com.multidevicecontext.mobile.UpdateSecurityTest,com.multidevicecontext.mobile.NativeShellTest,com.multidevicecontext.mobile.VoiceCaptureTest
+      - name: Verify native voice upload after the launcher closes
+        run: |
+          apps/mobile/android/gradlew -p apps/mobile/android connectedDebugAndroidTest \
+            -Pandroid.testInstrumentationRunnerArguments.class=com.multidevicecontext.mobile.VoiceBackgroundSyncTest
       - name: Capture failed synthetic Android test diagnostics
         if: failure()
         run: |

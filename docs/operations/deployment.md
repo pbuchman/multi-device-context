@@ -37,8 +37,10 @@ MDC_HOST
 MDC_PORT
 ```
 
-`MDC_HOST` must be `127.0.0.1`. The optional private keys are
+`MDC_HOST` must be `127.0.0.1`. The optional title settings are
 `MDC_OPENROUTER_API_KEY`, `MDC_TITLE_MODEL`, and `MDC_AI_EXISTING_OWNER_UID`.
+Voice transcription accepts `MDC_SPEECHMATICS_API_KEY` and the optional
+`MDC_TRANSCRIPTION_PAUSED` switch. See [Voice transcription rollout](#voice-transcription-rollout).
 Provision `MDC_OPENROUTER_API_KEY` as a dedicated inference key rather than an
 OpenRouter management key, with `limit: 1`, `limit_reset: monthly`, and
 `include_byok_in_limit: true`. The title worker limits attempts but does not
@@ -448,3 +450,26 @@ then revoke the old key and disable obsolete secret versions according to the
 chosen rollback window. If the bootstrap credential is compromised, replace it
 as well because it can retrieve the runtime package. Never print credentials or
 place them in source, diagnostics, shell arguments, or deployment reports.
+
+## Voice transcription rollout
+
+The worker ships with the MDC server. Add the optional private field
+`MDC_SPEECHMATICS_API_KEY` to the application runtime package. Set
+`MDC_TRANSCRIPTION_PAUSED=true` to suspend new processing while retaining
+recordings and jobs. Omitting the provider key leaves the rest of MDC usable.
+Use the numeric provisioning and local preflight procedure above. Keep the
+rotated provider key in the MDC-specific secret. Keep dictionary contents in
+the owner's private database, outside the secret and outside source control.
+
+Deploy changed indexes before the backend. Verify existing attachment and
+message clients, then deploy hosted assets and matching native Preview builds.
+Check one synthetic recording on a test account. Observe upload completion,
+then the initial worker note and a change to that exact note with the result.
+Check the account and source linkage on a second authorized installation.
+While receiving a result, delete a synthetic source and check that cleanup
+cannot republish it. Verify the idle worker without a key and the pause switch
+before enabling paid processing.
+
+For rollback, pause the worker first, retain existing jobs, provider identifiers
+and audio, then restore compatible application code, web assets and a matching
+pinned private runtime package. Keep completed and deleted user data intact.

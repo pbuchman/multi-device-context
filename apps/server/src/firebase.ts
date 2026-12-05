@@ -1,4 +1,5 @@
 import { FieldValue } from "firebase-admin/firestore";
+import { cancelVoiceItem } from "./voice-data.js";
 import { diagnostic } from "./diagnostics.js";
 import { IoWatchdog, type IoOperation, type DependencyGuard } from "./io-watchdog.js";
 import { assertDeviceContext, assertDeviceDeletion, type DeviceIdentity } from "./device-access.js";
@@ -216,6 +217,7 @@ export class FirebaseBackend implements Backend {
       const originDeviceId = device
         ? await assertDeviceDeletion(this.firestore, uid, device, evidence, !snapshot.exists, transaction)
         : evidence.find(record => record !== undefined)?.originDeviceId;
+      await cancelVoiceItem(this.firestore, transaction, uid, contextId, itemId, snapshot.data());
       if (!previousMarker.exists) transaction.set(deletionMarker, { deleted: true, ...(typeof originDeviceId === "string" ? { originDeviceId } : {}) });
       if (!snapshot.exists) return false;
       const record = snapshot.data() as ItemRecord;
@@ -260,6 +262,7 @@ export class FirebaseBackend implements Backend {
         ? await assertDeviceDeletion(this.firestore, uid, device, evidence, whollyAbsent, transaction)
         : evidence.find(record => record !== undefined)?.originDeviceId;
       const marker = { deleted: true, ...(typeof originDeviceId === "string" ? { originDeviceId } : {}) };
+      await cancelVoiceItem(this.firestore, transaction, uid, contextId, itemId, target.data());
       if (!previousItemMarker.exists) transaction.set(itemMarker, marker);
       if (context.exists && context.data()?.deleting === true && previousContextMarker.exists) return "context" as const;
       const hasSibling = live.docs.some(entry => entry.id !== itemId);

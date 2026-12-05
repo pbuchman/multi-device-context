@@ -33,3 +33,27 @@ then handed to Android's permission and confirmation UI. Keep the signing key,
 and application ID unchanged, and increase `MDC_ANDROID_VERSION_CODE` for every
 release. Hosted web assets do not replace the interface bundled in an installed
 APK.
+
+### Voice notes on Android
+
+Sign in and select a chat in Multi Device Context to set the destination for
+the separate **Voice notes** launcher. The launcher can start or stop recording
+while offline for the last verified account and selected chat. The microphone
+requires permission. Recordings save automatically at five minutes. A recording in
+progress also has a Stop action in its notification when Android allows
+recording notifications.
+
+To set up a steering button, open **Voice notes** while parked, grant microphone
+access, enable hands-free recording, and pin the voice shortcut. Map a button
+that supports Android launcher shortcuts to **Start or stop a voice note**.
+Ordinary app launches open visible controls and require a tap. Keep Android's
+volume and audio route in mind when checking the start, save, and error sounds.
+The save sound follows a durable local write. WorkManager retries uploads on a
+network connection, including when the launcher is closed.
+
+An active recording or a saved voice note waiting to sync is included in
+sign-out review. Confirmed sign-out discards the reviewed local recordings.
+Audio remains private to its originating installation until the server accepts
+it or the user deletes it. A cloud deletion also needs a server tombstone when
+it races a native upload. Physical DUDU7 key mapping and audio routing need
+verification on the radio.

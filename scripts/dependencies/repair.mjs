@@ -10,7 +10,7 @@ const repairs = {
   'get-uri>basic-ftp': '6.2.4',
   '@hono/node-server@>=2.0.0 <2.1.6': '2.1.6',
   'hono@>=4.0.0 <4.13.17': '4.13.17',
-  'fast-xml-parser@>=5.0.0 <5.12.0': '5.12.0',
+  'fast-xml-parser@>=5.0.0 <5.12.1': '5.12.1',
 };
 
 export function minimum(current, target) {
@@ -31,7 +31,7 @@ export function assertNoLockedDowngrade(lockfile, manifest) {
     ['basic-ftp', 'get-uri>basic-ftp', 6],
     ['@hono/node-server', '@hono/node-server@>=2.0.0 <2.1.6', 2],
     ['hono', 'hono@>=4.0.0 <4.13.17', 4],
-    ['fast-xml-parser', 'fast-xml-parser@>=5.0.0 <5.12.0', 5],
+    ['fast-xml-parser', 'fast-xml-parser@>=5.0.0 <5.12.1', 5],
   ];
   const block = packages[1].split('\nsnapshots:\n')[0];
   for (const [name, selector, major] of reviewed) {
@@ -63,7 +63,7 @@ export function planRepairs(original, root = true) {
     }
   }
   // Preserve direct declarations if these reviewed packages become workspace dependencies.
-  const direct = { 'basic-ftp': '6.2.4', '@hono/node-server': '2.1.6', hono: '4.13.17', 'fast-xml-parser': '5.12.0' };
+  const direct = { 'basic-ftp': '6.2.4', '@hono/node-server': '2.1.6', hono: '4.13.17', 'fast-xml-parser': '5.12.1' };
   for (const section of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
     for (const [name, target] of Object.entries(direct)) {
       if (!Object.hasOwn(manifest[section] ?? {}, name)) continue;

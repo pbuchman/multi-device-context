@@ -3,6 +3,7 @@ import { pipeline } from "node:stream/promises";
 import type { Firestore } from "firebase-admin/firestore";
 import type { Storage } from "firebase-admin/storage";
 import { attachmentPath } from "@mdc/contracts";
+import { voiceObjectPath } from "./voice-data.js";
 import type { Backend } from "./server.js";
 import { BackendConflictError, BackendNotFoundError } from "./backend-errors.js";
 import { assertDeviceContext, type DeviceIdentity } from "./device-access.js";
@@ -23,7 +24,7 @@ export class AttachmentStore {
   async download(uid: string, id: string, itemId: string, identity?: DeviceIdentity): Promise<{ stream: Readable; name: string; size: number; contentType: string }> {
     const data = await this.attachment(uid, id, itemId, identity);
     if (!data.ready) throw new BackendConflictError();
-    return { stream: this.bucket.file(attachmentPath(uid, id, itemId)).createReadStream(), name: data.content.name, size: data.content.size, contentType: data.content.contentType };
+    return { stream: this.bucket.file(data.voiceNote === true ? voiceObjectPath(uid, id, itemId) : attachmentPath(uid, id, itemId)).createReadStream(), name: data.content.name, size: data.content.size, contentType: data.content.contentType };
   }
   async upload(uid: string, id: string, itemId: string, stream: Readable, identity?: DeviceIdentity): Promise<void> {
     const data = await this.attachment(uid, id, itemId, identity);

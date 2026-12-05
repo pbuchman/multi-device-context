@@ -1,6 +1,6 @@
 {
   "name": "@mdc/mobile",
-  "version": "0.7.4",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -14,8 +14,7 @@
     "android:release": "node --experimental-strip-types scripts/build.mjs --release && cap sync android && cd android && ./gradlew assembleRelease",
     "android:install": "cd android && ./gradlew installDebug",
     "android:guards": "node scripts/release-guards.mjs",
-    "android:update-acceptance": "node scripts/android-update-acceptance.mjs",
-    "android:dictation-fixture": "node scripts/build-dictation-fixture.mjs"
+    "android:update-acceptance": "node scripts/android-update-acceptance.mjs"
   },
   "dependencies": {
     "@capacitor/android": "8.5.2",

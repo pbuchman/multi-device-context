@@ -385,7 +385,7 @@ export class SessionManager {
         if (logoutGeneration === undefined) {
           try { current(); platform.assertCanSignOut?.(); } catch (error) { return Promise.reject(error); }
           this.#signOutActive = true;
-          if (platform.kind !== "desktop") invalidateSession();
+          if (!platform.native) invalidateSession();
         }
         const logoutCurrent = () => {
           if (this.#disposed || logoutGeneration !== this.#generation || this.#session) throw new Error("Your session has expired");

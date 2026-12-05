@@ -6,7 +6,7 @@ import { subscribeLocal } from "./local-db.js";
 
 const saveError = "Your draft could not be saved locally. Keep this tab open and retry.";
 
-export function useNavigation(namespace: string, initialId?: Id) {
+export function useNavigation(namespace: string, initialId?: Id, lockedContext?: { readonly current: Id | undefined }) {
   const persistence = useMemo(() => ({
     store: new DraftStore(namespace),
     failedOperations: [] as (() => Promise<unknown>)[],
@@ -123,7 +123,19 @@ export function useNavigation(namespace: string, initialId?: Id) {
       for (const id of ids) failedWrites.delete(id);
     });
   }, [failedWrites, store, queue, update]);
-  useEffect(() => { const pop = () => select(contextIdFromPath(location.pathname), true); window.addEventListener("popstate", pop); return () => window.removeEventListener("popstate", pop); }, [select]);
+  useEffect(() => {
+    const pop = () => {
+      const id = contextIdFromPath(location.pathname);
+      if (lockedContext?.current && id !== lockedContext.current) {
+        const current = latest.current;
+        history.pushState({}, "", current.drafts[current.id]?.local ? "/" : `/contexts/${current.id}`);
+        return;
+      }
+      select(id, true);
+    };
+    window.addEventListener("popstate", pop);
+    return () => window.removeEventListener("popstate", pop);
+  }, [lockedContext, select]);
   const draft = state.drafts[state.id] ?? { ...emptyDraft(), local: false };
   const localContexts: ContextRecord[] = Object.entries(state.drafts).filter(([, d]) => d.local && (d.text || d.title !== "New context")).map(([id, d]) => ({ id, title: d.title === "New context" && d.text ? "Draft · " + d.text.slice(0, 40) : d.title, createdAt: d.createdAt, updatedAt: d.createdAt, syncState: "pending" }));
   return { selectedId: state.id, selectedRef: latest, revisionRef, select, patch, patchFor, flush, remove, commit, text: draft.text, codeMode: draft.code, issue: saveFailed === store ? saveError : issue,

@@ -24,3 +24,8 @@ test('fixture config is explicitly restricted to CI',async()=>{
  process.env.MDC_MOBILE_CONFIG_FIXTURE='fixture.json';delete process.env.CI;
  try {await assert.rejects(generateConfig(),/only allowed with CI=true/);}finally{if(oldFixture===undefined)delete process.env.MDC_MOBILE_CONFIG_FIXTURE;else process.env.MDC_MOBILE_CONFIG_FIXTURE=oldFixture;if(oldCI===undefined)delete process.env.CI;else process.env.CI=oldCI;}
 });
+
+test('bundled Android audio playback permits local Blob URLs', async () => {
+ const { mobileCsp } = await import('../scripts/config.mjs');
+ assert.equal(mobileCsp(config).split('; ').find(directive => directive.startsWith('media-src')), "media-src 'self' blob:");
+});

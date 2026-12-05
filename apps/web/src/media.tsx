@@ -61,13 +61,15 @@ function ImageOverlay({ url, name, opener, onCopy, onClose, onContextMenu }: { u
   </div>, document.body);
 }
 
-export function AttachmentPreview({ item, cloud, onCopy, blocked = false }: { item: ItemRecord; cloud: Cloud; onCopy?: (() => void) | undefined; blocked?: boolean }) {
+export function AttachmentPreview({ item, cloud, onCopy, blocked = false, playbackBlocked }: { item: ItemRecord; cloud: Cloud; onCopy?: (() => void) | undefined; blocked?: boolean; playbackBlocked?: boolean | undefined }) {
   const content = item.content.kind === "attachment" ? item.content : undefined;
   const type = content?.contentType.toLowerCase(), size = content?.size, name = content?.name;
   const renderable = !!content && item.ready && type !== "image/svg+xml" && /^(image|audio|video)\//.test(type!);
   const [url, setUrl] = useState<string>();
   const [open, setOpen] = useState(false), [menu, setMenu] = useState<MenuState>();
   const thumbnail = useRef<HTMLButtonElement>(null);
+  const player = useRef<HTMLMediaElement>(null);
+  useEffect(() => { if (playbackBlocked && player.current && !player.current.paused) player.current.pause(); }, [playbackBlocked]);
   useEffect(() => {
     setUrl(undefined); if (!renderable || !content) return;
     let disposed = false, objectUrl: string | undefined;
@@ -88,8 +90,8 @@ export function AttachmentPreview({ item, cloud, onCopy, blocked = false }: { it
       {open && thumbnail.current ? <ImageOverlay url={url} name={name!} opener={thumbnail.current} onCopy={() => onCopy?.()} onClose={() => { setMenu(undefined); setOpen(false); }} onContextMenu={openMenu} /> : null}
       {menu && onCopy ? <ImageContextMenu state={menu} onCopy={onCopy} onClose={() => setMenu(undefined)} /> : null}</>;
   }
-  if (type!.startsWith("audio/")) return <audio className="attachment-preview" src={url} controls />;
-  return <video className="attachment-preview" src={url} controls />;
+  if (type!.startsWith("audio/")) return <audio ref={node => { player.current = node; }} className="attachment-preview" src={url} controls={!playbackBlocked} onPlay={event => { if (playbackBlocked) event.currentTarget.pause(); }} />;
+  return <video ref={node => { player.current = node; }} className="attachment-preview" src={url} controls={!playbackBlocked} onPlay={event => { if (playbackBlocked) event.currentTarget.pause(); }} />;
 }
 export async function fileParts(files: File[] | NativeFile[]): Promise<{ content: Content; bytes: Uint8Array }[]> {
   const browser = (file: File | NativeFile): file is File => typeof File !== "undefined" && file instanceof File;

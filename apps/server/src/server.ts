@@ -1,3 +1,4 @@
+import { registerVoiceRoutes, type VoicePort } from "./voice-routes.js";
 import type { SettingsPort } from "./settings.js";
 import { WindowLimit, Readiness } from "./limits.js";
 import { DependencyUnavailable, type DependencyGuard } from "./io-watchdog.js";
@@ -41,6 +42,7 @@ export type BuildServerOptions = {
   webDist?: string;
   agents?: AgentPort;
   settings?: SettingsPort;
+  voice?: VoicePort;
   devices?: DeviceAccessPort;
   attachments?: AttachmentPort;
   access?: AccessAdministrationPort;
@@ -190,6 +192,7 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
       401: "Unauthorized",
       403: "Forbidden",
       404: "Not Found",
+      409: "Conflict",
       413: "Payload Too Large",
       415: "Unsupported Media Type",
       429: "Too Many Requests",
@@ -429,6 +432,7 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
       return reply.code(204).send();
     });
   });
+  if (options.voice) registerVoiceRoutes(app, options.voice, authenticatedDevice);
   if (options.access) registerAccessRoutes(app, { verifier, access: options.access, origin: publicConfig.appOrigin, allowOwner });
   if (options.agents) registerAgentRoutes(app, options.agents, verifier, backend, allowOwner);
 

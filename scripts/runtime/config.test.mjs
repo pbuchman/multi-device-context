@@ -103,3 +103,12 @@ test('accepts optional inference-only settings without broadening environment ac
   p.environment.MDC_OPENROUTER_MANAGEMENT_KEY = 'must-not-run-in-server';
   assert.throws(() => parseRuntimePackage(p, bootstrap), /package/i);
 });
+
+test('accepts private transcription configuration and rejects ambiguous pause flags', () => {
+  const p = payload();
+  p.environment.MDC_SPEECHMATICS_API_KEY = 'synthetic-only';
+  p.environment.MDC_TRANSCRIPTION_PAUSED = 'true';
+  assert.equal(parseRuntimePackage(p, bootstrap).environment.MDC_TRANSCRIPTION_PAUSED, 'true');
+  p.environment.MDC_TRANSCRIPTION_PAUSED = 'sometimes';
+  assert.throws(() => parseRuntimePackage(p, bootstrap), /package/i);
+});

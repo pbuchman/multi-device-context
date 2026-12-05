@@ -44,33 +44,18 @@ class MdcNativePlugin:Plugin() {
   NativeRuntime.attach(activity);inbox=NativeRuntime.inbox;clipboardFiles=NativeRuntime.clipboard
   exports=NativeRuntime.exports;auth=NativeRuntime.auth;updates=AndroidUpdateManager.get(context)
   updates.attach(updateOwner) {value->notifyListeners("updateState",JSObject(value.toString()))}
-  DictationRuntime.attach(updateOwner) {id->notifyListeners("dictationRevoked",JSObject().put("id",id))}
   receive(activity.intent)
  }
  override fun handleOnResume() {super.handleOnResume();if(::updates.isInitialized)updates.foreground()}
  override fun handleOnDestroy() {
   pendingSave?.let { saved -> worker.execute { exports.discard(saved.id) } }
   pendingSave=null
-  DictationRuntime.cancel(DictationCancelReason.PLUGIN_DESTROYED,android.os.SystemClock.elapsedRealtime())
-  DictationRuntime.detach(updateOwner)
   if(::updates.isInitialized)updates.detach(updateOwner)
   super.handleOnDestroy()
  }
- @PluginMethod fun confirmProvisionalDictation(call:PluginCall) {
-  val allowed=DictationRuntime.confirmProvisional(requireNotNull(call.getString("id")),requireNotNull(call.getString("contextId")),requireNotNull(call.getInt("revision")),android.os.SystemClock.elapsedRealtime())
-  call.resolve(JSObject().put("allowed",allowed))
- }
- @PluginMethod fun authorizeDictation(call:PluginCall) {
-  val allowed=DictationRuntime.authorize(requireNotNull(call.getString("id")),requireNotNull(call.getString("contextId")),requireNotNull(call.getInt("revision")),requireNotNull(call.getString("itemId")),android.os.SystemClock.elapsedRealtime())
-  call.resolve(JSObject().put("allowed",allowed))
- }
- @PluginMethod fun readDictation(call:PluginCall) {call.resolve(JSObject(DictationRuntime.snapshot().toString()))}
- @PluginMethod fun reportDictation(call:PluginCall) {
-  DictationRuntime.report(requireNotNull(call.getString("id")),requireNotNull(call.getString("phase")),call.getString("contextId"),call.getInt("revision"),call.getString("itemId"),call.getString("reason"),android.os.SystemClock.elapsedRealtime());call.resolve()
- }
  private fun background(call:PluginCall,block:()->Unit) { worker.execute { try { block() } catch(_:Exception) { call.reject("Native operation failed or exceeds limits") } } }
  @PluginMethod fun exchangeInstallationSession(call:PluginCall) = background(call) {
-  val result=NativeRuntime.installation.session.exchange(requireNotNull(call.getString("accessToken")))
+  val result=NativeRuntime.installation.session.exchange(requireNotNull(call.getString("accessToken")), VoiceRuntime.get(context)::verifySession)
   call.resolve(JSObject(result.toString()))
  }
  @PluginMethod fun openAccessPanel(call:PluginCall) {
@@ -79,7 +64,6 @@ class MdcNativePlugin:Plugin() {
   } catch(_:Exception) {call.reject("Could not open access settings")}
  }
  @PluginMethod fun invalidateTransfers(call:PluginCall) {
-  DictationRuntime.cancel(DictationCancelReason.TRANSFERS_INVALIDATED,android.os.SystemClock.elapsedRealtime())
   transferGeneration++
   background(call) {exports.invalidate();call.resolve()}
  }
@@ -88,20 +72,41 @@ class MdcNativePlugin:Plugin() {
   call.resolve(JSObject().put("id",id).put("name","${Build.MANUFACTURER} ${Build.MODEL}".take(80)))
  }
  @PluginMethod fun getAccessToken(call:PluginCall) { auth.token(call) }
+ @PluginMethod fun getPendingSignOutIds(call:PluginCall) = background(call) {
+  val pending=inbox.pending()
+  val ids=JSArray((0 until pending.length()).map { pending.getJSONObject(it).getString("id") })
+  call.resolve(JSObject().put("ids",ids))
+ }
  @PluginMethod fun signOut(call:PluginCall) {
-  DictationRuntime.cancel(DictationCancelReason.SIGN_OUT,android.os.SystemClock.elapsedRealtime())
-  NativeRuntime.installation.session.invalidate()
-  background(call) {
+  worker.execute { try {
   val values=call.getArray("reviewedNativeIds") ?: JSArray()
   require(values.length()<=4096)
-  val reviewed=(0 until values.length()).map { values.getString(it).also { id -> require(UUID.fromString(id).toString()==id) } }.toSet()
+  val reviewed=mutableSetOf<String>()
+  var reviewToken:String?=null
+  for(i in 0 until values.length()) {
+   val value=values.getString(i)
+   if(value.startsWith(VOICE_SIGN_OUT_REVIEW_PREFIX)) {
+    val nonce=value.removePrefix(VOICE_SIGN_OUT_REVIEW_PREFIX)
+    require(reviewToken==null && UUID.fromString(nonce).toString()==nonce)
+    reviewToken=value
+   } else {
+    require(UUID.fromString(value).toString()==value)
+    reviewed.add(value)
+   }
+  }
   inbox.signOut(reviewed) {
    // SecureCredentialsManager.clearCredentials is synchronous. No UI path
    // takes the inbox monitor: receiving intents reads only a volatile epoch.
-   val invalidation=FutureTask<Unit> { NativeRuntime.installation.session.invalidate();transferGeneration++;auth.signOut() }
-   activity.runOnUiThread(invalidation);invalidation.get()
+   val invalidation=FutureTask<Unit> {
+    VoiceRuntime.get(context).signOut(reviewed,reviewToken)
+    NativeRuntime.installation.session.invalidate();transferGeneration++;auth.signOut()
+   }
+   activity.runOnUiThread(invalidation)
+   try { invalidation.get() } catch (error:java.util.concurrent.ExecutionException) { throw error.cause ?: error }
   }
   clipboardFiles.clear();exports.invalidate();call.resolve()
+  } catch (error:NativeSignOutReviewRequired) { call.reject(error.message, "SIGN_OUT_REVIEW_REQUIRED") }
+    catch (_:Exception) { call.reject("Native sign-out failed") }
   }
  }
  @PluginMethod fun copyText(call:PluginCall) { activity.runOnUiThread {

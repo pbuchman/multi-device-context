@@ -10,11 +10,16 @@ import org.junit.runner.RunWith
 class NativeShellTest {
  @Test fun launchesAndRetainsShareAcrossRecreation() {
   val context=ApplicationProvider.getApplicationContext<android.content.Context>()
-  val intent=Intent(context,MainActivity::class.java).setAction(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,"instrumented share")
+  val marker="instrumented share ${java.util.UUID.randomUUID()}"
+  val intent=Intent(context,MainActivity::class.java).setAction(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,marker)
   ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+   val inbox=ShareInbox(java.io.File(context.filesDir,"inbox"))
+   fun matching():Int {
+    val pending=inbox.pending()
+    return (0 until pending.length()).count { pending.getJSONObject(it).optString("text")==marker }
+   }
    Thread.sleep(1500)
-   val inbox=ShareInbox(java.io.File(context.filesDir,"inbox"));val before=inbox.pending().length()
-   assertTrue(before>0);scenario.recreate();Thread.sleep(1000);assertEquals(before,inbox.pending().length())
+   assertEquals(1,matching());scenario.recreate();Thread.sleep(1000);assertEquals(1,matching())
    scenario.onActivity { assertNotNull(it.bridge.webView) }
   }
  }

@@ -34,8 +34,9 @@ export function parseRuntimePackage(value, bootstrap) {
   const fail = () => { throw new Error('Invalid runtime package'); };
   if (!exactKeys(value, ['schemaVersion', 'environment', 'serviceAccount']) || value.schemaVersion !== 1 ||
       !object(value.environment) || !environmentKeys.every(k => text(value.environment[k])) ||
-      !Object.keys(value.environment).every(k => [...environmentKeys, 'MDC_OPENROUTER_API_KEY', 'MDC_TITLE_MODEL', 'MDC_AI_EXISTING_OWNER_UID'].includes(k) && text(value.environment[k]))) fail();
+      !Object.keys(value.environment).every(k => [...environmentKeys, 'MDC_OPENROUTER_API_KEY', 'MDC_TITLE_MODEL', 'MDC_AI_EXISTING_OWNER_UID', 'MDC_SPEECHMATICS_API_KEY', 'MDC_TRANSCRIPTION_PAUSED'].includes(k) && text(value.environment[k]))) fail();
   const e = value.environment;
+  if (e.MDC_TRANSCRIPTION_PAUSED !== undefined && !['true', 'false'].includes(e.MDC_TRANSCRIPTION_PAUSED)) fail();
   let origin;
   try { origin = new URL(e.MDC_APP_ORIGIN); } catch { fail(); }
   if (origin.protocol !== 'https:' || origin.origin !== e.MDC_APP_ORIGIN || origin.username || origin.password ||
@@ -85,13 +86,13 @@ async function checkParents(path) {
 const owned = info => !process.getuid || info.uid === process.getuid();
 const privateFile = info => info.isFile() && info.nlink === 1 && (info.mode & 0o777) === 0o600 && owned(info);
 
-export async function readPrivateJSON(path) {
+export async function readPrivateJSON(path, maximumBytes = 262144) {
   let file;
   try {
     await checkParents(path);
     file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
     const info = await file.stat();
-    if (!privateFile(info) || info.size > 262144) throw new Error('unsafe');
+    if (!privateFile(info) || info.size > maximumBytes) throw new Error('unsafe');
     return JSON.parse(await file.readFile('utf8'));
   } catch { throw new Error('Cannot read private configuration: require an owned regular file with mode 0600'); }
   finally { await file?.close(); }

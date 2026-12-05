@@ -1,3 +1,4 @@
+import { onlyAudio, trustedMicrophoneFrame, trustedMicrophoneOrigin } from "./microphone.js";
 import { DesktopCommands, applicationMenu } from "./commands.js";
 import { exchangeInstallationSession, accessPanelUrl } from "./installation.js";
 import {
@@ -11,6 +12,7 @@ import {
   Menu,
   nativeImage,
   safeStorage,
+  systemPreferences,
   session,
   shell,
   Tray,
@@ -196,10 +198,38 @@ async function start(): Promise<void> {
     if (window && !window.isDestroyed() && isTrustedAppUrl(window.webContents.getURL(), MDC_APP_ORIGIN))
       window.webContents.send("mdc:updateState", state);
   });
-  session.defaultSession.setPermissionRequestHandler(
-    (_contents, _permission, callback) => callback(false),
-  );
-  session.defaultSession.setPermissionCheckHandler(() => false);
+  let microphoneAllowed = false;
+  let microphoneRequestPending = false;
+  session.defaultSession.setPermissionRequestHandler((contents, permission, respond, details) => {
+    const owner = window;
+    const current = () => !!owner && owner === window && !owner.isDestroyed() &&
+      owner.isFocused() && contents === owner.webContents && isTrustedAppUrl(contents.getURL(), MDC_APP_ORIGIN);
+    if (!current() || !owner || permission !== "media" || !("mediaTypes" in details) ||
+        !onlyAudio(details.mediaTypes) || !trustedMicrophoneFrame(details, MDC_APP_ORIGIN)) return respond(false);
+    if (microphoneAllowed) return respond(true);
+    if (microphoneRequestPending) return respond(false);
+    microphoneRequestPending = true;
+    const consent = async () => {
+      if (process.platform === "darwin") {
+        const status = systemPreferences.getMediaAccessStatus("microphone");
+        if (status === "denied" || status === "restricted") return false;
+        if (status === "not-determined") return systemPreferences.askForMediaAccess("microphone");
+      }
+      const result = await dialog.showMessageBox(owner, {
+        type: "question", buttons: ["Allow microphone", "Cancel"], defaultId: 1, cancelId: 1,
+        message: "Allow Multi Device Context to record voice notes with your microphone?",
+      });
+      return result.response === 0;
+    };
+    void consent().then(allowed => {
+      microphoneAllowed = allowed && current();
+      respond(microphoneAllowed);
+    }, () => respond(false)).finally(() => { microphoneRequestPending = false; });
+  });
+  session.defaultSession.setPermissionCheckHandler((contents, permission, requestingOrigin, details) =>
+    microphoneAllowed && permission === "media" && details.mediaType === "audio" &&
+    trustedMicrophoneOrigin(requestingOrigin, MDC_APP_ORIGIN) && !!window && !window.isDestroyed() &&
+    contents === window.webContents && trustedMicrophoneFrame(details, MDC_APP_ORIGIN));
   session.defaultSession.on("will-download", (event) => event.preventDefault());
   window = new BrowserWindow({
     width: 1180,

@@ -186,7 +186,7 @@ it("freezes native lifecycle and external navigation after a failed auth invalid
   t.services.activity = { initialActive: true, subscribe: listener => { active = listener; return () => {}; } };
   t.services.cloud.setNetworkEnabled = vi.fn(async () => {});
   t.services.cloud.subscribeDeletedContexts = emit => { deleted = emit; return () => {}; };
-  t.services.accountSignOut = { get locked() { return locked; }, prepare: vi.fn(async () => ({ token: "reviewed", drafts: 1, webShares: 2, nativeBatches: 3, deletions: 4 })), confirm: vi.fn(async () => { locked = true; throw new Error("Auth sign-out incomplete"); }), retry: vi.fn() };
+  t.services.accountSignOut = { get locked() { return locked; }, prepare: vi.fn(async () => ({ token: "reviewed", drafts: 1, webShares: 2, nativeBatches: 3, voiceNotes: 0, activeRecordings: 0, deletions: 4 })), confirm: vi.fn(async () => { locked = true; throw new Error("Auth sign-out incomplete"); }), retry: vi.fn() };
   render(<ContextWorkspace services={t.services} />);
   await userEvent.click(screen.getByRole("button", { name: "Alpha" }));
   fireEvent.change(composer(), { target: { value: "preserve until auth succeeds" } });
@@ -273,7 +273,7 @@ it("keeps completed picker bytes through backgrounding and preserves a later cha
 it.each(["account replacement", "target deletion", "sign-out", "unmount"])("invalidates a pending picker read on %s", async kind => {
   const t = fixture("android"); let finish!: (bytes: ArrayBuffer) => void; let deleted!: (ids: string[]) => void; let locked = false;
   t.services.cloud.subscribeDeletedContexts = emit => { deleted = emit; return () => {}; };
-  t.services.accountSignOut = { get locked() { return locked; }, prepare: vi.fn(async () => ({ token: "reviewed", drafts: 0, webShares: 0, nativeBatches: 0, deletions: 0 })), confirm: vi.fn(async () => { locked = true; throw new Error("Auth incomplete"); }), retry: vi.fn() };
+  t.services.accountSignOut = { get locked() { return locked; }, prepare: vi.fn(async () => ({ token: "reviewed", drafts: 0, webShares: 0, nativeBatches: 0, voiceNotes: 0, activeRecordings: 0, deletions: 0 })), confirm: vi.fn(async () => { locked = true; throw new Error("Auth incomplete"); }), retry: vi.fn() };
   const file = new File([new Uint8Array([7])], "delayed.bin", { type: "application/octet-stream" });
   Object.defineProperty(file, "arrayBuffer", { value: () => new Promise<ArrayBuffer>(resolve => { finish = resolve; }) });
   const view = render(<ContextWorkspace services={t.services} />);

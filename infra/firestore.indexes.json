@@ -145,6 +145,11 @@
   ],
   "fieldOverrides": [
     {
+      "collectionGroup": "internalVoiceDictionaries",
+      "fieldPath": "entries",
+      "indexes": []
+    },
+    {
       "collectionGroup": "contexts",
       "fieldPath": "deleting",
       "indexes": [

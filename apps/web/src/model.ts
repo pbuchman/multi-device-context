@@ -14,6 +14,8 @@ export type ContextRecord = {
   ready?: boolean;
 };
 
+export type Transcription = { sourceItemId: Id; state: "processing" | "completed" | "failed"; retryable: boolean };
+
 export type ItemRecord = {
   id: Id;
   contextId: Id;
@@ -22,6 +24,8 @@ export type ItemRecord = {
   createdAt: number;
   ready: boolean;
   syncState: SyncState;
+  voiceNote?: true;
+  transcription?: Transcription;
 };
 
 export type ItemIdentity = { contextId: Id; itemId: Id };
@@ -40,6 +44,8 @@ export type ShareDraft = {
   manualTitle?: boolean;
   bytes?: Uint8Array;
   nativeRequestId?: Id;
+  voiceNote?: true;
+  capturedAt?: number;
 };
 
 export type Viewer = { uid: string; name: string; email?: string; avatarUrl?: string };

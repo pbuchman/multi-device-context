@@ -1,15 +1,18 @@
 import { AccessDeviceSchema } from "@mdc/contracts";
 import { AccessPanel } from "./AccessPage.js";
 import { AccessClient } from "./access-client.js";
-import { DurableOutbox } from "./outbox.js";
+import { DurableOutbox, OutboxRunner } from "./outbox.js";
+import { WebVoiceCapture } from "./voice-capture.js";
+import { initializeApp } from "firebase/app";
 import { AccountProfileStore, ProfileLoadError } from "./account-profile.js";
 import type { ContextOrigin, Content, Id } from "@mdc/contracts";
 import { createRoot } from "react-dom/client";
 
 import { ContextWorkspace, type WorkspaceServices } from "./App.js";
-import type { CloudSnapshot } from "./cloud.js";
+import { FirebaseCloud, type CloudSnapshot } from "./cloud.js";
 import type { ContextRecord, ItemRecord } from "./model.js";
 
+const voiceFixture = new URLSearchParams(window.location.search).has("voice");
 const deviceColors = new URLSearchParams(window.location.search).has("deviceColors");
 const deviceNames = new URLSearchParams(window.location.search).has("deviceNames");
 const fixtureRequest = async (path: string, init?: RequestInit) => {
@@ -157,7 +160,48 @@ Object.assign(window, {
 });
 let currentDevice = { ...dell };
 const deviceListeners = new Set<(device: typeof dell) => void>();
-const fixtureOutbox = deviceNames ? new DurableOutbox({ projectId: "device-name-fixture", uid: "browser-test" }) : undefined;
+const fixtureOutbox = deviceNames || voiceFixture ? new DurableOutbox({ projectId: voiceFixture ? "voice-fixture" : "device-name-fixture", uid: "browser-test" }) : undefined;
+const voiceCloud = voiceFixture ? new FirebaseCloud(initializeApp({ projectId: "demo-mdc-voice-fixture", apiKey: "synthetic" }), "browser-test", async () => "synthetic-voice-token", {
+  ...dell, platform: "browser", mode: "all", version: 1, createdAt: 1, updatedAt: 1,
+}) : undefined;
+const voiceRunner = voiceCloud && fixtureOutbox ? new OutboxRunner(fixtureOutbox, { async publish(record) {
+  await voiceCloud.publish(record);
+  if (!contexts.some(context => context.id === record.contextId)) {
+    contexts = [...contexts, { id: record.contextId, title: "Voice note", createdAt: Date.now(), updatedAt: Date.now(), syncState: "synced" }];
+    emitContexts();
+  }
+  if (!(items.get(record.contextId) ?? []).some(entry => entry.id === record.itemId)) {
+    items.set(record.contextId, [...items.get(record.contextId) ?? [], { ...item(record.itemId, record.contextId, record.content), createdAt: Date.now(), voiceNote: true }]);
+    emitItems(record.contextId);
+  }
+} }) : undefined;
+const drainVoice = async () => { if (navigator.onLine && voiceRunner) await voiceRunner.drain(); };
+const voiceCapture = voiceRunner && fixtureOutbox ? new WebVoiceCapture(async record => {
+  await fixtureOutbox.enqueue(record);
+  void drainVoice().catch(() => {});
+}) : undefined;
+if (voiceFixture) {
+  const noteIds = new Map<string, Id>();
+  window.addEventListener("online", () => { void drainVoice(); });
+  Object.assign(window, { mdcVoiceTest: {
+    pending: async () => (await fixtureOutbox!.list()).map(record => ({ contextId: record.contextId, itemId: record.itemId, createdAt: record.capturedAt, mime: record.content.kind === "attachment" && record.content.contentType, size: record.bytes?.length })),
+    claim(contextId: Id, sourceItemId: Id) {
+      const existing = items.get(contextId) ?? [];
+      if (!existing.some(row => row.id === sourceItemId && row.voiceNote)) throw new Error("Synthetic source has not been accepted");
+      const noteId = noteIds.get(sourceItemId) ?? crypto.randomUUID();
+      noteIds.set(sourceItemId, noteId);
+      if (!existing.some(row => row.id === noteId)) items.set(contextId, [...existing, { ...item(noteId, contextId, { kind: "text", text: "Transcription in progress" }), createdAt: Date.now(), transcription: { sourceItemId, state: "processing", retryable: false } }]);
+      else items.set(contextId, existing.map(row => row.id === noteId ? { ...row, content: { kind: "text", text: "Transcription in progress" }, transcription: { sourceItemId, state: "processing", retryable: false } } : row));
+      emitItems(contextId); return noteId;
+    },
+    finish(contextId: Id, sourceItemId: Id, ok: boolean) {
+      const noteId = noteIds.get(sourceItemId);
+      if (!noteId) throw new Error("Synthetic worker must claim the source first");
+      items.set(contextId, (items.get(contextId) ?? []).map(row => row.id === noteId ? { ...row, content: { kind: "text", text: ok ? "To jest przykładowa transkrypcja." : "The transcription service did not respond." }, transcription: { sourceItemId, state: ok ? "completed" : "failed", retryable: !ok } } : row));
+      emitItems(contextId); return noteId;
+    },
+  } });
+}
 const readFixtureDevice = async () => {
  const value = AccessDeviceSchema.parse(await (await fixtureRequest("/device")).json());
  currentDevice = { id: value.id, name: value.name };
@@ -172,6 +216,7 @@ Object.assign(window, { mdcDeviceTest: {
 } });
 const services: WorkspaceServices = {
   profile,
+  ...(voiceCloud && voiceCapture ? { webVoice: voiceCapture, voiceDictionary: voiceCloud, retryTranscription: (contextId: Id, itemId: Id) => voiceCloud.retryTranscription(contextId, itemId) } : {}),
   viewer: { uid: "browser-test", name: viewerName, email: "alex@example.com", ...(avatarUrl ? { avatarUrl } : {}) },
   get device() { return currentDevice; },
   ...(deviceNames ? {
@@ -209,10 +254,10 @@ const services: WorkspaceServices = {
     async renameContext(contextId, title) { contexts = contexts.map((context) => context.id === contextId ? { ...context, title } : context); emitContexts(); },
     async deleteContext(contextId) { await deleteGate; contexts = contexts.filter((context) => context.id !== contextId); items.delete(contextId); emitContexts(); },
     async deleteItem(contextId, itemId) { items.set(contextId, (items.get(contextId) ?? []).filter((entry) => entry.id !== itemId)); emitItems(contextId); },
-    async attachmentBytes(_contextId, _itemId, content) { return showcase && content.name === "calm-workspace-board.png" ? illustrationBytes() : png; },
+    async attachmentBytes(contextId, itemId, content) { if (voiceCloud && content.contentType.startsWith("audio/")) return voiceCloud.attachmentBytes(contextId, itemId, content); return showcase && content.name === "calm-workspace-board.png" ? illustrationBytes() : png; },
   },
   outbox: fixtureOutbox ?? { namespace: "browser-test:browser-test", async enqueue() {}, async count() { return 0; }, async clear() {}, async retry() {}, async list() { return []; } },
-  async drain() {},
+  drain: drainVoice,
   async copyText() {},
   async copyFile() {},
   async saveFile() { return true; },
