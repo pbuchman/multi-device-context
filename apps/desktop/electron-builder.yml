@@ -48,6 +48,9 @@ mac:
   minimumSystemVersion: "13.0.0"
   identity: "-"
   hardenedRuntime: true
+  entitlements: resources/entitlements.mac.plist
+  extendInfo:
+    NSMicrophoneUsageDescription: Record voice notes that you choose to add to your conversations.
   notarize: false
 dmg:
   sign: false

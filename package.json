@@ -14,7 +14,7 @@
     "typecheck": "pnpm -r --if-present typecheck",
     "test:runtime": "node --test scripts/runtime/*.test.mjs",
     "test:mobile": "pnpm --filter @mdc/mobile test",
-    "test:operations": "node --test scripts/operations/*.test.mjs",
+    "test:operations": "node --experimental-strip-types --test scripts/operations/*.test.mjs",
     "test:security": "node --test scripts/security/*.test.mjs",
     "test:dependencies": "node --test scripts/dependencies/*.test.mjs",
     "security:audit": "node scripts/dependencies/audit.mjs",

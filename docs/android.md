@@ -197,18 +197,13 @@ acceptance.
   A failed context or item refresh keeps synchronization incomplete until that
   stream receives a fresh server result.
 
-## Preparing the dictation keyboard
+## Recording a voice note
 
-Version 0.6.0 handles `com.multidevicecontext.mobile.PREPARE_DICTATION` on an
-existing activity as a keyboard request. It preserves the current draft,
-selection and chat. The request is bounded, cleared when the activity pauses,
-and not restored after activity recreation, so a late request cannot reopen
-the keyboard later. If there is no chat, normal startup presents a local empty
-draft; opening the app or preparing the keyboard does not send a message.
-
-This action does not insert a transcription or send it. APP1/Wispr automatic
-sending and Spotify pause/resume require separate adapter integration and are
-not included in 0.6.0.
+Use the microphone beside Send. Stop saves a private audio attachment on the
+device. After a successful local save, Android can upload it with WorkManager
+when connected, even after switching to navigation. Keep microphone permission,
+shortcut setup and the physical steering-wheel acceptance test for a parked
+vehicle. See [Voice notes](voice-notes.md).
 
 ## Production configuration prerequisites
 
@@ -382,11 +377,3 @@ Physical DUDU7 confirmation requires its actual WebView version and authenticate
 lookup result, then an in-place signed upgrade with draft retention and a
 separate synthetic-context synchronization check. Capability regression tests
 and emulator checks are not a substitute for that physical acceptance.
-
-## Owned local dictation integration
-
-MDC0.6.2 updates the optional [local dictation bridge](android-dictation.md) introduced
-in0.6.1. It supports correlated provisional input and retains the existing
-launch/focus/IME contract. The separate private steering adapter/code17 requires
-its own installation and user-granted Accessibility/media access. Source tests
-and API36 emulator results remain separate from Android13/API33 radio acceptance.

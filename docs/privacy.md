@@ -106,3 +106,16 @@ include `Retry-After`. These limits are not a hard total billing or storage cap:
 approved users can also write context data through Firebase, protected by account
 and installation rules. Attachment bytes use the authenticated streaming API;
 direct client access to Cloud Storage is denied.
+
+## Voice notes and personal vocabulary
+
+Starting a voice note requests microphone access. Stopping capture saves an
+audio attachment on the originating device. Once uploaded, the MDC server sends
+the recording and that account's transcription vocabulary to Speechmatics Batch
+in the EU. Speechmatics returns text that MDC stores as a message in the same
+conversation. Ordinary uploaded audio files do not trigger this workflow.
+
+The dictionary belongs to the account. Its spelling and pronunciation hints
+are private data. The provider API key belongs to the MDC backend. Browser,
+desktop and Android packages contain neither the key nor users' dictionaries.
+Transcription telemetry should contain status categories, counts and timings.

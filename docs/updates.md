@@ -143,12 +143,10 @@ the corrected updater starts from 0.6.4 and uses **Settings → Check for update
 Download and install** for 0.7.4/code 26, with existing data retained.
 Keep that pending physical result separate from phone, emulator and CI checks.
 
-MDC 0.6.2 updates the [owned local dictation contract](android-dictation.md) introduced
-in 0.6.1. Its private companion adapter/code17 is a separate installation and is not a public installer
-asset. The Binder lease and per-item server acknowledgement require both sides.
-The debug-only `DictationLeaseProbeService` and synthetic configuration must be
-absent from the final release APK. Verify its production configuration, manifest
-and exact certificate before publication; `src/debug` is excluded from release.
+Voice recording changes the native Android and Electron shells. Preview 0.8.0
+uses Android code 27 and the existing signing identity. Verify an in-place
+upgrade from the previous official package, including queued work. Keep
+download links pinned to published artifacts until the release is available.
 
 Report physical device tests separately from runner-based checks. If a real Mac,
 Windows computer, or Android device was unavailable, say that its physical

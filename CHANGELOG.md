@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### 0.8.0 — Voice notes
+
+- Save recorded audio in the conversation, including offline. After upload, a
+  separate text note shows transcription progress, then the result or error.
+- Configure spelling and pronunciations per account. Android schedules saved
+  recordings for background upload, and the desktop shell supports microphone
+  permission for the trusted application window.
+
 ### 0.7.4 — Draft, synchronization and attachment recovery
 
 - Preserve newer drafts during retries and keep queued chats accessible during realtime updates.
@@ -43,7 +51,7 @@
   including on touch devices. There are no manual color settings.
 - Desktop and Android package versions are 0.7.1; Android uses code 23 with the
   existing package and signing configuration. Account-wide pins and all prior
-  update and dictation corrections remain included. Source and CI checks are
+  update corrections remain included. Source and CI checks are
   separate from physical installation, update and radio acceptance.
 
 ### 0.7.0 — Pinned saved chats
@@ -56,7 +64,7 @@
   and `unpin`. `latest` still retrieves the newest creation and all messages;
   `watch` still observes creations in chronological order.
 - Desktop and Android package versions are 0.7.0; Android uses code 22 with the
-  existing package and signing configuration. Earlier 0.6.x dictation and updater
+  existing package and signing configuration. Earlier 0.6.x updater
   corrections remain included. Physical installation, update and radio behavior
   require separate acceptance; source and CI checks do not establish those results.
 
@@ -74,12 +82,8 @@
   affected installers need an in-place system-installer bootstrap; a real OEM
   update from the corrected version remains a separate acceptance check.
 
-### 0.6.3 — Android dictation completion and update retries
+### 0.6.3 — Android update retries
 
-- Android's Accessibility input batch can clear composition before the correlated
-  three-argument commit without cancelling an approved dictation session. Cleanup
-  alone grants no input witness; incomplete or repeated cleanup, nested batches
-  and ordinary edits still revoke automatic sending.
 - Update checks and downloads release their busy controls when they finish while
   Android is inactive, so a failed download can be retried after returning to the app.
 - A download completed in the background requires a new foreground action before
@@ -87,42 +91,7 @@
 - Android version code is 20, preserving the existing application ID, signing
   identity and local data. This change does not establish why a download failed.
 
-### 0.6.2 — Correlated Android dictation input
-
-- Android retains the API33 commit shape used by Wispr as a provisional input
-  during an approved owned completion, with current focus and hidden-IME checks.
-  It can enqueue only after the adapter's full completion confirmation and the
-  renderer's independent stable chat/draft/range checks. Ordinary input and
-  interference still revoke automatic sending.
-- Mutable local-draft titles no longer need to act as identity after a trusted
-  native input witness; window, focus, navigation and native context ownership
-  remain required by the companion adapter.
-- Chromium's commit-sentinel key/input sequence requires one bounded chain and fresh
-  native provisional proof; ordinary typing and composition still cancel. Connection
-  replacement revokes stale input authority, and durable queueing precedes MDC's
-  own editor reset so only the exact queued message can acknowledge completion.
-- Native and renderer cancellation diagnostics retain their first fixed reason.
-  Android code19 preserves the existing signer, application ID, drafts and outbox.
-  Raw commit calls are not described as authenticated Wispr-origin events; see
-  `docs/android-dictation.md` for the correlated-proof and acceptance boundaries.
-
-### 0.6.1 — Local owned dictation bridge
-
-- Android offers a local Binder integration for the approved steering adapter. Each
-  transaction checks the real caller UID, exact package and existing signing
-  certificate. External callers cannot supply message text or choose a chat.
-- An owned recording captures the current local/existing chat, draft revision and
-  caret/range. Only confirmed processing, native Accessibility insertion and a
-  settled replacement can enqueue the whole editor through the normal outbox.
-  Session-to-message mapping and enqueue are atomic and idempotent.
-- Only the exact message observed from the server can acknowledge the session;
-  cache, pending writes and overall connection status do not. Restart, cancellation,
-  edits and navigation revoke automation while retaining ordinary queued sync.
-- Android version code is 18. The private adapter and its Spotify media ownership
-  remain separate installs. Emulator/JVM checks and physical radio acceptance are
-  separate; see the local bridge contract in `docs/android-dictation.md`.
-
-## 0.6.0 — Android account lookup and dictation preparation
+## 0.6.0 — Android account lookup and composer focus
 
 - Account and interface-update requests preserve the browser's native `fetch`
   receiver, avoiding Android WebView's **Illegal invocation** failure before an
@@ -130,15 +99,8 @@
 - In the shared composer, the first primary mouse click, touch or pen contact
   on an unfocused field places the cursor at the end of the draft. Once focused,
   the field supports normal cursor movement and selection gestures.
-- `PREPARE_DICTATION` on an existing Android activity requests the keyboard
-  without changing the draft, selection or chat. Requests expire and are not
-  carried through activity recreation. Starting without a chat keeps a local
-  empty draft and sends nothing automatically.
 - Desktop and Android package versions are 0.6.0; Android uses version code 17
   with the existing application ID and release signing identity.
-- APP1/Wispr automatic sending and Spotify pause/resume remain separate
-  integration work and are not features of this release. Physical installation,
-  updater and DUDU7 acceptance must be recorded separately from CI results.
 
 ## 0.5.9 — Device names and agent lookup
 
