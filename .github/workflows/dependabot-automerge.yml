@@ -1,47 +1,45 @@
-name: Dependabot patch auto-merge
+name: Dependabot auto-merge
 
 on:
-  pull_request_target:
-    branches: [main]
-    types: [opened, reopened, synchronize, ready_for_review]
+  workflow_run:
+    workflows: [Quality, Native installers, Android checks]
+    types: [completed]
 
 permissions:
   contents: read
 
 concurrency:
-  group: dependabot-automerge-${{ github.event.pull_request.number }}
+  group: dependabot-automerge-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: false
 
 jobs:
-  enable:
+  merge:
     if: >-
-      github.event.pull_request.user.login == 'dependabot[bot]' &&
-      github.event.pull_request.user.id == 49699333 &&
-      github.event.pull_request.user.type == 'Bot' &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, 'dependabot/')
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
+      actions: read
       contents: write
-      pull-requests: write
+      pull-requests: read
     steps:
-      # Execute only trusted base code. Never check out or install the PR head.
+      # workflow_run supplies the default branch SHA. The PR is read only as Git objects via the API.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '22.12.0'
-      - uses: dependabot/fetch-metadata@21025c705c08248db411dc16f3619e6b5f9ea21a # v2
-        id: metadata
-        with:
-          github-token: ${{ github.token }}
-      - name: Enable protected patch auto-merge
+          node-version: '22.23.3'
+      - name: Install trusted policy dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Merge eligible head through branch protection
         env:
           MDC_GITHUB_REPOSITORY: ${{ github.repository }}
           MDC_GITHUB_EVENT_PATH: ${{ github.event_path }}
           MDC_GITHUB_TOKEN: ${{ github.token }}
-          MDC_UPDATE_TYPE: ${{ steps.metadata.outputs.update-type }}
-          MDC_DEPENDENCY_NAMES: ${{ steps.metadata.outputs.dependency-names }}
         run: node scripts/dependencies/automerge.mjs
