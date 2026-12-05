@@ -115,8 +115,8 @@ export class TranscriptionWorker {
       }
       const vocabulary = parsed.data;
       const now = Date.now(), lease = randomUUID();
-      const job = { ...current, startedAt: current.startedAt ?? now, submittedAt: current.submittedAt ?? now, lease,
-        tracking: current.tracking ?? randomUUID(), noteCreated: true, attempts: (current.attempts ?? 0) + 1, dueAt: now + leaseMs,
+      const job = { ...current, startedAt: current.startedAt ?? now, lease,
+        noteCreated: true, attempts: (current.attempts ?? 0) + 1, dueAt: now + leaseMs,
         state: stage === "poll" ? "polling" as const : "submitting" as const };
       tx.set(ref, { ...job, ...(stage === "submit" && { dictionaryRevision: vocabulary.revision }) });
       const fields = noteFields(job.itemId, "processing", false, processText);
@@ -152,11 +152,12 @@ export class TranscriptionWorker {
         } catch { throw new ProviderFailure("recording-unavailable"); }
         // Storage reads can take time. Fence the paid side effect against a
         // deletion, revoked installation or newer worker observed in the meantime.
-        if (this.stop.signal.aborted || !await this.update(ref, job, { dueAt: Date.now() + leaseMs })) return;
-        const id = await provider.submitJob(job.tracking, vocabulary, file.createReadStream(), job.type, job.size, this.stop.signal);
+        const tracking = randomUUID(), submittedAt = Date.now();
+        if (this.stop.signal.aborted || !await this.update(ref, job, { tracking, submittedAt, dueAt: submittedAt + leaseMs })) return;
+        const id = await provider.submitJob(tracking, vocabulary, file.createReadStream(), job.type, job.size, this.stop.signal);
         await this.update(ref, job, { ...soon, state: "polling", providerId: id, attempts: 0 });
       } else if (stage === "reconcile") {
-        const match = await provider.reconcile(job.tracking, job.submittedAt, job.cursor, this.stop.signal);
+        const match = await provider.reconcile(job.tracking!, job.submittedAt!, job.cursor, this.stop.signal);
         if (match.id) await this.update(ref, job, { ...soon, state: "polling", providerId: match.id, attempts: 0, cursor: remove() });
         else if (match.cursor && job.attempts < 60) await this.update(ref, job, { ...soon, cursor: match.cursor });
         else if (job.attempts >= 6) throw new ProviderFailure("reconciliation");

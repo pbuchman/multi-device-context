@@ -72,6 +72,26 @@ it("creates no note in a paused worker, then creates exactly one stable note and
   expect((await job.get()).exists).toBe(false);
   await expect(put()).rejects.toThrow();
 });
+it("reclaims a preflight interrupted before the paid submission", async () => {
+  await put();
+  const api = provider(), { job } = refs();
+  const interrupted: TranscriptionWorker = new TranscriptionWorker(store, api, {
+    async run(operation, call) {
+      if (operation === "voice-storage") await interrupted.close();
+      return call();
+    },
+  });
+  await interrupted.runPass();
+  const first = (await job.get()).data()!;
+  expect(first.tracking).toBeUndefined();
+  expect(first.submittedAt).toBeUndefined();
+  expect(api.submitJob).not.toHaveBeenCalled();
+  await job.update({ dueAt: 0 });
+  await new TranscriptionWorker(store, api).runPass();
+  expect(api.submitJob).toHaveBeenCalledTimes(1);
+  expect(api.reconcile).not.toHaveBeenCalled();
+  expect((await job.get()).data()).toMatchObject({ noteId: first.noteId, state: "polling" });
+});
 it("recovers an ambiguous paid POST without ever reposting, including a manual retry", async () => {
   await put(); const api = provider(), { parent, job } = refs();
   api.submitJob.mockImplementationOnce(async (_ref, _dictionary, audio) => { audio?.destroy(); throw new ProviderFailure("uncertain"); });
