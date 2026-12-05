@@ -1,7 +1,8 @@
 # Voice notes
 
 The microphone beside Send records into the selected conversation. Stop saves
-an audio message and leaves the text draft in place. Offline recordings stay
+an audio message and leaves the text draft in place. At five minutes the app
+automatically stops and saves the recording. Offline recordings stay
 with their originating account and device. An open browser or desktop window
 resumes a pending upload after reconnecting. Android schedules saved files for
 background transfer.
