@@ -3,7 +3,11 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <queries><package android:name="com.pbuchman.wisprsteering" /></queries>
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <application
         android:allowBackup="false"
         android:fullBackupContent="false"
@@ -42,7 +46,29 @@
             </intent-filter>
         </activity>
 
-        <service android:name=".DictationBridgeService" android:exported="true" />
+        <activity
+            android:name=".VoiceLauncherActivity"
+            android:theme="@style/AppTheme.NoActionBar"
+            android:label="@string/voice_title"
+            android:taskAffinity="com.multidevicecontext.mobile.voice"
+            android:launchMode="singleTop"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".VoiceShortcutActivity"
+            android:theme="@style/AppTheme.NoActionBar"
+            android:taskAffinity="com.multidevicecontext.mobile.voice"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:exported="false" />
+        <service
+            android:name=".VoiceRecorderService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

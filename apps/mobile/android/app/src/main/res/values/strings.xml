@@ -4,4 +4,26 @@
     <string name="title_activity_main">Multi Device Context</string>
     <string name="package_name">com.multidevicecontext.mobile</string>
     <string name="custom_url_scheme">com.multidevicecontext.mobile</string>
+    <string name="voice_title">Voice notes</string>
+    <string name="voice_record">Record voice note</string>
+    <string name="voice_stop">Stop recording</string>
+    <string name="voice_recording">Recording voice note</string>
+    <string name="voice_starting">Starting microphone…</string>
+    <string name="voice_saving">Saving voice note…</string>
+    <string name="voice_saved_duration">Voice note saved after five minutes.</string>
+    <string name="voice_saved_size">Voice note saved at its size limit.</string>
+    <string name="voice_ready">Ready to record in your selected chat.</string>
+    <string name="voice_open_to_choose">Open Multi Device Context to sign in and choose a chat.</string>
+    <string name="voice_open_mdc">Open Multi Device Context</string>
+    <string name="voice_hands_free">Allow hands-free recording with the pinned shortcut</string>
+    <string name="voice_pin_shortcut">Pin voice shortcut</string>
+    <string name="voice_toggle_shortcut">Start or stop a voice note</string>
+    <string name="voice_microphone_denied">Allow microphone access to record voice notes.</string>
+    <string name="voice_grant_before_shortcut">Record a voice note and allow microphone access before enabling the shortcut.</string>
+    <string name="voice_pin_unavailable">This launcher could not pin the voice shortcut.</string>
+    <string name="voice_allow_notification">Allow recording notification</string>
+    <plurals name="voice_waiting_to_sync">
+        <item quantity="one">%d voice note waiting to sync</item>
+        <item quantity="other">%d voice notes waiting to sync</item>
+    </plurals>
 </resources>

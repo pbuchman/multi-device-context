@@ -26,4 +26,29 @@ class InstallationSessionTest {
   },{it},"Phone")
   session.exchange("one");session.exchange("two");assertEquals(2,enrollments)
  }
+ @Test fun backgroundVoiceSessionRequiresStoredProofForExactOwnerAndDevice() {
+  val owner=VoiceOwner("owner",id)
+  val proof=JSONObject().put("deviceId",id).put("credential","a".repeat(43))
+  val session=InstallationSession({ proof },{_,_->fail("background upload must never enroll or write")}, {_,_,_->error("unexpected ordinary exchange") },{"account"},"Phone")
+  val result=session.exchangeForVoice("token",owner) { stored ->
+   assertSame(proof,stored)
+   JSONObject().put("uid",owner.uid).put("customToken","synthetic").put("device",JSONObject().put("id",owner.deviceId))
+  }
+  assertEquals(owner.uid,result.getString("uid"))
+  assertThrows(VoiceLoginRequired::class.java) {
+   session.exchangeForVoice("token",owner.copy(deviceId=java.util.UUID.randomUUID().toString())) { error("unexpected session request") }
+  }
+  assertThrows(VoiceLoginRequired::class.java) {
+   session.exchangeForVoice("token",owner) {
+    JSONObject().put("uid","different").put("customToken","synthetic").put("device",JSONObject().put("id",owner.deviceId))
+   }
+  }
+  assertThrows(VoiceUploadCancelled::class.java) {
+   session.exchangeForVoice("token",owner) {
+    session.invalidate()
+    result
+   }
+  }
+ }
+
 }

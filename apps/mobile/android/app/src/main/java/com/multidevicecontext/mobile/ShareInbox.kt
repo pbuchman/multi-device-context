@@ -93,7 +93,7 @@ class ShareInbox(private val root:File) {
  }
  @Synchronized fun signOut(reviewedIds:Set<String>,invalidateCredentials:()->Unit) {
   val requests=pending()
-  check((0 until requests.length()).all { reviewedIds.contains(requests.getJSONObject(it).getString("id")) }) { "Incoming shares changed; review and confirm sign-out again" }
+  if ((0 until requests.length()).any { !reviewedIds.contains(requests.getJSONObject(it).getString("id")) }) throw NativeSignOutReviewRequired()
   generation++ // odd: intents received while invalidating cannot enter the next account
   try {
    invalidateCredentials()

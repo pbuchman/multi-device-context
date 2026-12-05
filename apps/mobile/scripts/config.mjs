@@ -30,5 +30,5 @@ export async function generateConfig({release=false}={}) {
 }
 if(process.argv[1]===fileURLToPath(import.meta.url)) await generateConfig({release:process.argv.includes('--release')});
 export function mobileCsp(config) {
- return `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' ${config.appOrigin} https://${config.auth0.domain} https://firestore.googleapis.com https://firebasestorage.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'`;
+ return `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; media-src 'self' blob:; connect-src 'self' ${config.appOrigin} https://${config.auth0.domain} https://firestore.googleapis.com https://firebasestorage.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'`;
 }
