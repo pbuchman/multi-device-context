@@ -21,21 +21,37 @@ GitHub's separate security-update mechanism can open them before the weekly
 version-update check. Repository Dependabot alerts/security updates must be
 enabled for that mechanism.
 
-The auto-merge workflow runs policy code from the trusted PR base SHA using
-`pull_request_target`. It never installs or executes the PR checkout. It accepts
-only open, ready, same-repository PRs against `main` from the authentic
-`dependabot[bot]` account (Bot ID 49699333), with patch metadata. Every changed
-file is fetched with pagination and checked against the reported count. Only
-modified root/workspace `package.json` files and `pnpm-lock.yaml` qualify.
-Manifest edits may only increase existing dependency patch versions while
-retaining the prefix, major and minor. New dependencies, overrides, scripts,
-workflows, minor/major updates and GitHub Actions PRs require manual review.
+The Dependabot merge workflow runs from the default branch after Quality,
+Native installers, or Android checks completes. It finds the current open,
+ready PR against `main` for the tested commit and checks that the PR and its
+single signed commit come from the authentic `dependabot[bot]` account
+(Bot ID 49699333). GitHub supplies the file comparison and regular-file blobs
+for immutable commit SHAs. The workflow loads policy dependencies from the
+trusted checkout with lifecycle scripts disabled and never executes the PR.
 
-Before enabling auto-merge, the policy checks that `main` is protected with `ci`
-required from GitHub Actions (App ID 15368), enforced for everyone. It rechecks
-the PR head and base SHA, then uses squash auto-merge bound to that head SHA.
-It never approves PRs, bypasses protections or merges with administrator powers.
-GitHub waits for the required check before merging.
+Every declared dependency needs a matching change. npm changes may touch
+existing dependency declarations in root or workspace manifests and their
+pnpm lockfile resolutions. Lockfile configuration and unrelated workspace
+resolutions require review. GitHub Actions updates may replace existing
+full-SHA `uses` pins with the same action's published release commit. Stable
+patches qualify. Each minor must fix a reviewed GitHub advisory affecting
+its exact old version, with the new version outside that advisory's affected
+range. An ordinary minor, major or unknown update in a group requires manual
+review of the whole PR.
+
+The tested head must have passed the required Quality `ci` job. Native
+installers and Android checks must also pass when their trusted PR path filters
+match the changed files. The policy rechecks the live PR and verifies that
+`main` requires `ci` from GitHub Actions (App ID 15368) for everyone. It sends a
+squash merge request for the exact tested head. GitHub enforces branch
+protection and any additional requirements at merge time.
+
+The workflow uses the built-in `GITHUB_TOKEN`. When GitHub requires separate
+workflow-file permission to merge an eligible action pin update, the workflow
+logs a warning and leaves the PR open for manual merge. GitHub suppresses push
+workflow triggers for merges performed by this token. The release gate still
+requires its successful main workflows for the exact release commit, and those
+workflows support manual dispatch when a release uses a bot-merged commit.
 
 Run locally from the workspace root:
 
