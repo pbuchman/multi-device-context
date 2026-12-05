@@ -22,6 +22,10 @@ import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import kotlin.math.sqrt
+
+internal fun normalizeVoiceLevel(peak: Int): Float =
+    sqrt(peak.coerceIn(0, Short.MAX_VALUE.toInt()) / Short.MAX_VALUE.toFloat())
 
 internal class VoiceRecorderService : Service() {
     companion object {
@@ -31,6 +35,7 @@ internal class VoiceRecorderService : Service() {
         private const val CHANNEL = "voice-recording"
         private const val NOTIFICATION_ID = 4081
         private const val MAX_DURATION_MS = 5 * 60 * 1000
+        private const val LEVEL_INTERVAL_MS = 83L
         @Volatile private var running: VoiceRecorderService? = null
 
         fun startIntent(context: Context, itemId: String) =
@@ -38,6 +43,10 @@ internal class VoiceRecorderService : Service() {
 
         fun stop(itemId: String) {
             running?.let { service -> service.operations.post { service.finish(itemId, true) } }
+        }
+
+        fun refreshLevelSampling() {
+            running?.let { service -> service.operations.post { service.refreshLevelSamplingOnWorker() } }
         }
 
         fun abort(context: Context, itemId: String) {
@@ -63,9 +72,32 @@ internal class VoiceRecorderService : Service() {
     private val worker = HandlerThread("MdcVoiceRecorder")
     private lateinit var operations: Handler
     private var recorder: MediaRecorder? = null
-    private var recording: VoiceCapture? = null
+    @Volatile private var recording: VoiceCapture? = null
     private var stagedAudio: String? = null
     private var activeStartId = 0
+    private val sampleLevel = object : Runnable {
+        override fun run() {
+            val current = recording ?: return
+            val media = recorder ?: return
+            val observers = runtime.levelObservers(current)
+            if (observers.isEmpty()) return
+            val peak = runCatching { media.maxAmplitude }.getOrNull() ?: return
+            val level = normalizeVoiceLevel(peak)
+            main.post {
+                if (running === this@VoiceRecorderService && recording === current) runtime.deliverLevel(current, observers, level)
+            }
+            operations.postDelayed(this, LEVEL_INTERVAL_MS)
+        }
+    }
+
+    private fun refreshLevelSamplingOnWorker() {
+        operations.removeCallbacks(sampleLevel)
+        val current = recording ?: return
+        val media = recorder ?: return
+        if (runtime.levelObservers(current).isEmpty()) return
+        // The first read clears peaks accumulated while no meter was visible.
+        if (runCatching { media.maxAmplitude }.isSuccess) operations.postDelayed(sampleLevel, LEVEL_INTERVAL_MS)
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -156,6 +188,7 @@ internal class VoiceRecorderService : Service() {
             return
         }
         recording = null
+        operations.removeCallbacks(sampleLevel)
         val media = recorder
         recorder = null
         val path = stagedAudio

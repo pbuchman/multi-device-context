@@ -13,6 +13,8 @@ whose notes include voice recording.
 1. Open a chat you can access and select **Record voice note**, the microphone
    beside **Send**. On the first use, choose **Continue to microphone** and allow
    microphone access when asked.
+   While recording, the microphone glow and bars follow your input. During silence
+   the bars settle to dots while the recording timer continues.
 2. Select the red square (**Stop recording**) to save an audio message in that
    chat. Your text draft stays in place. The app stops and saves automatically at
    five minutes.
@@ -32,17 +34,18 @@ it open and retry the local save before closing it.
 
 On a deployment with transcription enabled, uploaded voice notes queue for
 Polish transcription through Speechmatics. The audio is available once it syncs.
-When processing begins, a separate **Transcription in progress** message appears
-in the chat. That same message shows the text or the reason it failed. Other
+The recording shows **Transcription queued** below the player. When processing
+begins, its status changes to **Transcription in progress**. That same recording
+then shows the text or the reason transcription failed. Other
 authorized devices see the latest saved state when they reconnect.
 
 When a recording starts a chat, its initial title is **Voice note**. Once the first
 transcript is ready, the beginning of its text becomes the chat title. A title
 you set yourself is preserved.
 
-Use **Go to transcription** or **Go to voice note** to move between the two
-messages. If **Retry transcription** is available, it reuses the saved audio
-and updates the same transcript message. The recording remains playable if
+If **Retry transcription** is available, it reuses the saved audio and updates
+the same recording. The CLI exposes the completed text in
+`items[].transcription.text` in the output of `get` and `latest`. The recording remains playable if
 transcription fails. See [how audio and dictionary hints are handled](privacy.md#voice-notes-and-personal-vocabulary).
 
 ## Dictionary

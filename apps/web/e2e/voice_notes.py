@@ -194,20 +194,16 @@ with sync_playwright() as playwright:
     expect(note.get_by_text("Transcription in progress", exact=True)).to_be_visible()
     assert page.evaluate("([chat, source]) => window.mdcVoiceTest.finish(chat, source, true)", key) == note_id
     expect(note.get_by_text("To jest przykładowa transkrypcja.", exact=True)).to_be_visible()
-    note.get_by_role("button", name="Go to voice note").press("Enter")
-    expect(source_row).to_be_focused()
-    source_row.get_by_role("button", name="Go to transcription").press("Enter")
-    expect(note).to_be_focused()
+    note.get_by_role("button", name="Copy transcript").press("Enter")
+    assert page.evaluate("window.mdcCopiedText") == "To jest przykładowa transkrypcja."
+    assert note_id == key[1]
     second_note_id = page.evaluate("([chat, source]) => window.mdcVoiceTest.claim(chat, source)", second_key)
-    second_note = page.locator(f'[data-item-id="{second_note_id}"]')
-    expect(second_note.get_by_text("Transcription in progress", exact=True)).to_be_visible()
-    second_source.get_by_role("button", name="Go to transcription").press("Enter")
-    expect(second_note).to_be_focused()
-    second_note.get_by_role("button", name="Go to voice note").press("Enter")
-    expect(second_source).to_be_focused()
+    assert second_note_id == second_key[1]
+    expect(second_source.get_by_text("Transcription in progress", exact=True)).to_be_visible()
+    expect(page.locator("article.item-card")).to_have_count(2)
     expect(textbox).to_have_value("Keep my separate draft")
     assert not errors, errors
     check_compact_voice_layout(browser)
     browser.close()
 
-print("Voice notes: keyboard, frozen chat, two Chromium recordings, offline playback/seek, raw upload, delayed claim, retry, linked notes and compact phone/car layouts passed")
+print("Voice notes: keyboard, frozen chat, two Chromium recordings, offline playback/seek, raw upload, delayed claim, retry, inline transcription and compact phone/car layouts passed")

@@ -45,6 +45,10 @@ internal class VoiceRuntime private constructor(private val context: Context) {
     )
     internal data class ReviewPermit(val owner: VoiceOwner, val generation: Long, val token: String)
 
+    internal data class LevelObserver(
+        val itemId: String, val owner: VoiceOwner?, val binding: Long?, val listener: (String, Float) -> Unit,
+    )
+
     private data class Receipt(val capture: VoiceCapture, val expiresAt: Long)
     internal class Upload(
         val entry: VoiceEntry, val generation: Long, val deviceVersion: Int, val mode: VoiceAccess, val credentialRevision: Long,
@@ -55,6 +59,7 @@ internal class VoiceRuntime private constructor(private val context: Context) {
     private val prefs = context.getSharedPreferences("mdc-voice", Context.MODE_PRIVATE)
     private val main = Handler(Looper.getMainLooper())
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
+    private val levelSubscriptions = mutableMapOf<(String, Float) -> Unit, LevelObserver>()
     private val outbox = VoiceOutbox(File(context.noBackupFilesDir, "voice"), ::syncDirectory)
     private var scope = loadScope()
     private var verified: Pair<VoiceOwner, Int>? = null
@@ -77,6 +82,42 @@ internal class VoiceRuntime private constructor(private val context: Context) {
     fun observe(listener: () -> Unit) { listeners.add(listener) }
     fun unobserve(listener: () -> Unit) { listeners.remove(listener) }
     private fun changed() { main.post { listeners.forEach { it() } } }
+
+    @Synchronized fun observeLevel(itemId: String, owner: VoiceOwner?, binding: Long?, listener: (String, Float) -> Unit) {
+        val observer = LevelObserver(itemId, owner, binding, listener)
+        val current = capture
+        if (current == null || !canMeter(current) || !canReceiveLevel(current, observer)) {
+            unobserveLevel(listener)
+        } else if (levelSubscriptions[listener] != observer) {
+            levelSubscriptions[listener] = observer
+            VoiceRecorderService.refreshLevelSampling()
+        }
+    }
+
+    @Synchronized fun unobserveLevel(listener: (String, Float) -> Unit) {
+        if (levelSubscriptions.remove(listener) != null) VoiceRecorderService.refreshLevelSampling()
+    }
+
+    @Synchronized fun levelObservers(current: VoiceCapture): List<LevelObserver> {
+        if (!canMeter(current)) return emptyList()
+        return levelSubscriptions.values.filter { canReceiveLevel(current, it) }
+    }
+
+    @Synchronized fun deliverLevel(current: VoiceCapture, observers: List<LevelObserver>, level: Float) {
+        if (!canMeter(current)) return
+        for (observer in observers) {
+            // A paused or reloaded surface may have subscribed again since the sample was taken.
+            if (levelSubscriptions[observer.listener] === observer && canReceiveLevel(current, observer)) {
+                observer.listener(current.itemId, level)
+            }
+        }
+    }
+
+    private fun canMeter(current: VoiceCapture) = capture === current && phase == Phase.RECORDING &&
+        scope?.let { !it.paused && it.owner == current.owner && it.permits(current.destination) } == true
+
+    private fun canReceiveLevel(current: VoiceCapture, observer: LevelObserver) = observer.itemId == current.itemId &&
+        (observer.owner == null || (observer.owner == current.owner && visible(observer.owner, observer.binding)))
 
     private fun syncDirectory(file: File) {
         val fd = Os.open(file.absolutePath, OsConstants.O_RDONLY, 0)

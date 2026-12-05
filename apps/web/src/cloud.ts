@@ -1,6 +1,6 @@
 import { apiUrl } from "./api.js";
 import { liveDocumentQuery } from "./queries.js";
-import { ContextOriginsRequestSchema, ContextOriginsResponseSchema, type ContextOrigin, ContentSchema, DeviceSchema, AccessDeviceSchema, type AccessDevice, type Content, type Device, type Id, type AgentKeyInfo, IdSchema, VoiceDictionarySchema, type VoiceDictionary } from "@mdc/contracts";
+import { ContextOriginsRequestSchema, ContextOriginsResponseSchema, type ContextOrigin, ContentSchema, DeviceSchema, AccessDeviceSchema, type AccessDevice, type Content, type Device, type Id, type AgentKeyInfo, IdSchema, VoiceTranscriptionSchema, VoiceDictionarySchema, type VoiceDictionary } from "@mdc/contracts";
 import type { FirebaseApp } from "firebase/app";
 import {
   collection,
@@ -23,7 +23,7 @@ import {
   type Unsubscribe,
 } from "firebase/firestore";
 
-import type { ContextRecord, ItemRecord, Transcription } from "./model.js";
+import type { ContextRecord, ItemRecord } from "./model.js";
 import { PublishFailure, type QueuedShare } from "./outbox.js";
 
 type ExistingItem = { content: Content; device: Device; ready: boolean };
@@ -143,16 +143,13 @@ function itemFromDocument(contextId: Id, document: QueryDocumentSnapshot<Documen
   const content = ContentSchema.safeParse(data.content);
   const device = DeviceSchema.safeParse(data.device);
   if (!content.success || !device.success || typeof data.ready !== "boolean") return undefined;
-  const state = data.transcription?.state;
-  const source = IdSchema.safeParse(data.transcription?.sourceItemId);
-  const transcription: Transcription | undefined = content.data.kind === "text" && source.success &&
-    (state === "processing" || state === "completed" || state === "failed") && typeof data.transcription.retryable === "boolean"
-    ? { sourceItemId: source.data, state, retryable: data.transcription.retryable } : undefined;
+  const voiceNote = data.voiceNote === true && content.data.kind === "attachment" && content.data.contentType.startsWith("audio/");
+  const transcription = voiceNote ? VoiceTranscriptionSchema.safeParse(data.transcription) : undefined;
   return {
     id: document.id as Id,
     contextId,
-    ...(data.voiceNote === true && content.data.kind === "attachment" && content.data.contentType.startsWith("audio/") ? { voiceNote: true } : {}),
-    ...(transcription ? { transcription } : {}),
+    ...(voiceNote ? { voiceNote: true } : {}),
+    ...(transcription?.success ? { transcription: transcription.data } : {}),
     content: content.data.kind === "attachment" ? { ...content.data, contentType: content.data.contentType.toLowerCase() } : content.data,
     device: device.data,
     createdAt: timestampMillis(data.createdAt),

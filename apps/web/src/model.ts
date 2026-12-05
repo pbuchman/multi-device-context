@@ -1,4 +1,4 @@
-import type { Content, Device, Id, NativeFile } from "@mdc/contracts";
+import type { Content, Device, Id, NativeFile, VoiceTranscription } from "@mdc/contracts";
 
 export type SyncState = "cached" | "pending" | "synced" | "failed" | "paused";
 
@@ -14,8 +14,6 @@ export type ContextRecord = {
   ready?: boolean;
 };
 
-export type Transcription = { sourceItemId: Id; state: "processing" | "completed" | "failed"; retryable: boolean };
-
 export type ItemRecord = {
   id: Id;
   contextId: Id;
@@ -25,7 +23,7 @@ export type ItemRecord = {
   ready: boolean;
   syncState: SyncState;
   voiceNote?: true;
-  transcription?: Transcription;
+  transcription?: VoiceTranscription;
 };
 
 export type ItemIdentity = { contextId: Id; itemId: Id };

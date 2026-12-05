@@ -36,7 +36,9 @@ export type NativeVoiceBridge = {
   invalidate(): Promise<unknown>;
   reviewSignOut?(options: { uid: string; deviceId: Id }): Promise<NativeVoiceReview>;
   openShortcutSettings?(): Promise<unknown>;
+  setMeterVisible?(options: { itemId: Id; visible: boolean }): Promise<unknown>;
   addListener(event: "voiceChanged", callback: () => void): Promise<{ remove(): Promise<void> }>;
+  addListener(event: "voiceLevel", callback: (event: { itemId: Id; level: number }) => void): Promise<{ remove(): Promise<void> }>;
 };
 
 export type NativeVoiceReview = { pending: readonly Id[]; active: readonly Id[]; reviewToken?: string };

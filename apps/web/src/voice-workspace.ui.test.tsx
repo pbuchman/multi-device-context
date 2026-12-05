@@ -25,6 +25,8 @@ function renderAndroidRecorder(contexts: ContextRecord[] = []) {
   operations.runner.stop();
   let destination: Parameters<NativeVoiceBridge["configure"]>[0];
   let emit: (() => void) | undefined;
+  let emitLevel: ((event: { itemId: string; level: number }) => void) | undefined;
+  const setMeterVisible = vi.fn(async (_options: { itemId: string; visible: boolean }) => {});
   const audio = { createdAt: Date.now(), contentType: "audio/mp4", size: 2, name: "Voice note.m4a", status: "pending" as const };
   const foreign = { ...audio, contextId: foreignContextId, itemId: foreignItemId, originDeviceId: foreignDeviceId, createsContext: false };
   let state: NativeVoiceState = { recording: false, pending: [foreign] };
@@ -45,7 +47,15 @@ function renderAndroidRecorder(contexts: ContextRecord[] = []) {
         ? { ...record, status: "uploading" } : record) };
       emit?.();
     }, invalidate: async () => {},
-    addListener: async (_event, listener) => { emit = listener; return { async remove() { emit = undefined; } }; },
+    setMeterVisible,
+    addListener: async (event: "voiceChanged" | "voiceLevel", listener: (() => void) | ((event: { itemId: string; level: number }) => void)) => {
+      if (event === "voiceLevel") {
+        emitLevel = listener;
+        return { async remove() { emitLevel = undefined; } };
+      }
+      emit = listener as () => void;
+      return { async remove() { emit = undefined; } };
+    },
   };
   localStorage.setItem(`mdc-voice-intro:${outbox.namespace}:${device.id}`, "1");
   const rename = vi.fn(async () => {});
@@ -57,9 +67,14 @@ function renderAndroidRecorder(contexts: ContextRecord[] = []) {
     async drain() {}, async copyText() {}, async copyFile() {}, async saveFile() { return true; }, async signOut() {},
   };
   const { container } = render(<ContextWorkspace services={services} />);
-  const capture = async () => {
+  const start = async () => {
     fireEvent.click(await screen.findByRole("button", { name: "Record voice note" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Stop recording" }));
+    const stop = await screen.findByRole("button", { name: "Stop recording" });
+    return { itemId: state.itemId!, stop };
+  };
+  const capture = async () => {
+    const { stop } = await start();
+    fireEvent.click(stop);
     await screen.findByRole("button", { name: "Delete Voice note.m4a" });
     return state.pending.find(record => record.itemId !== foreignItemId)!;
   };
@@ -69,8 +84,36 @@ function renderAndroidRecorder(contexts: ContextRecord[] = []) {
     emit?.();
     publishContexts([...contexts, { id: contextId, title, createdAt: 1, updatedAt: 2, syncState: "synced", originDeviceId: device.id }]);
   });
-  return { capture, container, outbox, read, remove, setOnline, syncVoice, rename };
+  return { start, capture, container, outbox, read, remove, setOnline, syncVoice, rename, setMeterVisible,
+    sendLevel: (itemId: string, level: number) => act(() => emitLevel?.({ itemId, level })) };
 }
+
+it("updates the inline waveform only for the active Android recording", async () => {
+  const { start, container, outbox, sendLevel, setMeterVisible } = renderAndroidRecorder();
+  try {
+    const { itemId, stop } = await start();
+    await waitFor(() => expect(setMeterVisible).toHaveBeenLastCalledWith({ itemId, visible: true }));
+    const wave = container.querySelector<HTMLElement>(".voice-level-wave")!;
+    expect(wave.hidden).toBe(true);
+    sendLevel(foreignItemId, 0.9);
+    expect(wave.hidden).toBe(true);
+    sendLevel(itemId, 0);
+    expect(wave.hidden).toBe(false);
+    expect(wave.getAttribute("aria-hidden")).toBe("true");
+    const bars = [...wave.querySelectorAll<HTMLElement>(".voice-level-bar")];
+    expect(bars.length).toBeGreaterThanOrEqual(24);
+    const baseline = bars.at(-1)!.style.transform;
+    sendLevel(itemId, 0.6);
+    const crest = bars.at(-1)!.style.transform;
+    expect(crest).not.toBe(baseline);
+    sendLevel(itemId, 0);
+    expect(bars.at(-1)!.style.transform).toBe(baseline);
+    expect(bars.at(-2)!.style.transform).toBe(crest);
+    fireEvent.click(stop);
+    await waitFor(() => expect(setMeterVisible).toHaveBeenLastCalledWith({ itemId, visible: false }));
+    expect(container.querySelector(".voice-level-wave")).toBeNull();
+  } finally { outbox.close(); }
+});
 
 it("keeps a local Android recording below pinned chats and above unpinned history", async () => {
   const now = Date.now();

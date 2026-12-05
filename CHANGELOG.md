@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### 0.9.0 — Live microphone level and inline transcripts
+
+- See the microphone input level while recording in the browser, desktop apps,
+  Android chat and Android recorder controls.
+- Read the transcript below its recording. The agent CLI returns completed text
+  in `items[].transcription.text`; the same item ID downloads the original audio.
+
 ### 0.8.1 — Voice note recovery
 
 - Resume queued Android voice uploads when the app returns to the foreground or

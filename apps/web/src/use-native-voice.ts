@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { SubscribeVoiceLevel } from "./voice-capture.js";
 import { emptyNativeVoiceState, type NativeVoiceBridge, type NativeVoiceState } from "./voice-native.js";
 
 type Binding = Parameters<NativeVoiceBridge["configure"]>[0];
@@ -39,6 +40,27 @@ export function useNativeVoice(bridge: NativeVoiceBridge | undefined, binding: B
     return () => { mounted = false; reads.current++; unlink?.(); };
   }, [bridge, enabled, refresh]);
 
+  const subscribeLevel = useCallback<SubscribeVoiceLevel>((itemId, receive) => {
+    if (!bridge?.setMeterVisible || !enabled || !current(bridge, binding.uid)) return;
+    let listening = true;
+    let listener: { remove(): Promise<void> } | undefined;
+    void bridge.addListener("voiceLevel", event => {
+      if (listening && current(bridge, binding.uid) && event?.itemId === itemId && Number.isFinite(event.level)) {
+        receive(Math.min(1, Math.max(0, event.level)));
+      }
+    }).then(async handle => {
+      if (!listening || !current(bridge, binding.uid)) { await handle.remove(); return; }
+      listener = handle;
+      await bridge.setMeterVisible!({ itemId, visible: true });
+    }).catch(() => { /* An older Android shell may not support live levels. */ });
+    return () => {
+      listening = false;
+      if (!listener) return;
+      void bridge.setMeterVisible!({ itemId, visible: false }).catch(() => {});
+      void listener.remove().catch(() => {});
+    };
+  }, [bridge, binding.uid, enabled]);
+
   const configure = useCallback(async (owner: NativeVoiceBridge, target: Binding) => {
     const operation = configuring.current.then(async () => {
       if (!current(owner, target.uid)) return false;
@@ -73,5 +95,5 @@ export function useNativeVoice(bridge: NativeVoiceBridge | undefined, binding: B
     }
   };
   const state = snapshot && snapshot.bridge === bridge && snapshot.uid === binding.uid ? snapshot.value : emptyNativeVoiceState;
-  return { state, error, busy, toggle, refresh };
+  return { state, error, busy, toggle, refresh, subscribeLevel };
 }

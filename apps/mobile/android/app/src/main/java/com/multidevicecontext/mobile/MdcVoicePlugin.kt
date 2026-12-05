@@ -4,12 +4,15 @@ import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.util.Base64
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebView
 import androidx.lifecycle.Lifecycle
 import com.getcapacitor.JSObject
 import com.getcapacitor.PermissionState
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
+import com.getcapacitor.WebViewListener
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
@@ -21,18 +24,65 @@ class MdcVoicePlugin : Plugin() {
     private var binding: Long? = null
     private var review: VoiceRuntime.ReviewPermit? = null
     private var awaitingPermission: VoiceRuntime.CapturePermit? = null
+    private var meterItemId: String? = null
+    private var resumed = false
     private val listener = {
-        if (trustedShell()) notifyListeners("voiceChanged", snapshot())
+        if (trustedShell()) {
+            refreshLevelMeter()
+            notifyListeners("voiceChanged", snapshot())
+        }
+    }
+    private val levelListener = { itemId: String, level: Float ->
+        if (!resumed || activity.isDestroyed || !trustedShell()) clearLevelMeter()
+        else notifyListeners("voiceLevel", JSObject().put("itemId", itemId).put("level", level.toDouble()))
+    }
+    private val pageListener = object : WebViewListener() {
+        override fun onPageStarted(webView: WebView) { clearLevelMeter() }
+
+        override fun onRenderProcessGone(webView: WebView, detail: RenderProcessGoneDetail): Boolean {
+            clearLevelMeter()
+            return false
+        }
     }
 
     override fun load() {
         runtime = VoiceRuntime.get(context)
         runtime.observe(listener)
+        bridge.addWebViewListener(pageListener)
+    }
+
+    override fun handleOnResume() {
+        super.handleOnResume()
+        resumed = true
+        refreshLevelMeter()
+    }
+
+    override fun handleOnPause() {
+        resumed = false
+        runtime.unobserveLevel(levelListener)
+        super.handleOnPause()
     }
 
     override fun handleOnDestroy() {
-        if (::runtime.isInitialized) runtime.unobserve(listener)
+        if (::runtime.isInitialized) {
+            clearLevelMeter()
+            runtime.unobserve(listener)
+            bridge.removeWebViewListener(pageListener)
+        }
         super.handleOnDestroy()
+    }
+
+    private fun clearLevelMeter() {
+        meterItemId = null
+        runtime.unobserveLevel(levelListener)
+    }
+
+    private fun refreshLevelMeter() {
+        val itemId = meterItemId
+        val user = owner
+        if (resumed && itemId != null && user != null && trustedShell()) {
+            runtime.observeLevel(itemId, user, binding, levelListener)
+        } else runtime.unobserveLevel(levelListener)
     }
 
     private fun trustedShell(): Boolean {
@@ -57,9 +107,11 @@ class MdcVoicePlugin : Plugin() {
 
     @PluginMethod fun configure(call: PluginCall) = action(call) {
         val user = VoiceOwner(requireNotNull(call.getString("uid")), requireNotNull(call.getString("deviceId")))
-        binding = runtime.configure(user, VoiceDestination(
+        val configured = runtime.configure(user, VoiceDestination(
             requireNotNull(call.getString("contextId")), requireNotNull(call.getBoolean("createsContext")), call.getString("originDeviceId"),
         ))
+        if (owner != user || binding != configured) clearLevelMeter()
+        binding = configured
         owner = user
         review = null
         call.resolve(snapshot())
@@ -67,8 +119,21 @@ class MdcVoicePlugin : Plugin() {
 
     @PluginMethod fun state(call: PluginCall) = action(call) { call.resolve(snapshot()) }
 
+    @PluginMethod fun setMeterVisible(call: PluginCall) = action(call) {
+        val itemId = requireNotNull(call.getString("itemId")).also { require(isVoiceId(it)) }
+        if (requireNotNull(call.getBoolean("visible"))) {
+            val user = owner ?: throw VoiceUnavailable("Sign in to record voice notes.")
+            if (runtime.active(itemId)?.owner == user) {
+                meterItemId = itemId
+                refreshLevelMeter()
+            }
+        } else if (meterItemId == itemId) clearLevelMeter()
+        call.resolve()
+    }
+
     @PluginMethod fun invalidate(call: PluginCall) = action(call) {
         review = runtime.invalidateRenderer(owner, binding) ?: review
+        clearLevelMeter()
         owner = null
         binding = null
         awaitingPermission = null

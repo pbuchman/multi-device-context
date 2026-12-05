@@ -28,7 +28,7 @@ release. Match the checksum to the installer's full filename.
 | Android | `Multi-Device-Context-VERSION-android-vCODE-release.apk` | Android 8/API 26+. Privately signed APK. |
 
 `VERSION` is the release version. On Android, `CODE` is the numeric version
-code (28 for 0.8.1). See the [desktop installation guide](docs/installation.md)
+code (29 for 0.9.0). See the [desktop installation guide](docs/installation.md)
 or the [Android installation guide](docs/android.md#install-the-preview-apk).
 
 Publishing the source and installers does not grant access to the maintainer's
@@ -63,18 +63,18 @@ the service is available.
 ## Voice notes on the main branch
 
 In a chat, select the microphone beside **Send**. Select the red square to save the
-audio in that chat. Your typed draft stays in the composer. If you record
+audio in that chat. The microphone glow and level meter follow the sound from your input. Your typed draft stays in the composer. If you record
 offline, the web and desktop apps can upload when you reconnect with the app
 open. Android schedules saved recordings for background upload.
 
 After upload, a deployment with transcription enabled sends the recording
-to Speechmatics for Polish transcription. The transcript appears as a separate message linked to the
-recording, so you can read the text or play the original audio.
+to Speechmatics for Polish transcription. The transcript appears below the audio player in the same message. The CLI returns it
+in `items[].transcription.text` through `get` and `latest`.
 See the [voice notes guide](docs/voice-notes.md) for recording, retries and
 dictionary settings, and the [privacy guide](docs/privacy.md#voice-notes-and-personal-vocabulary)
 for what the transcription service receives.
 
-![The fictional Weekend trip chat shows an audio player and a Polish transcript with a button back to the recording](docs/showcase/voice-notes.png)
+![A recorded voice note with a Polish transcript below its audio player](docs/showcase/voice-notes.png)
 
 The v0.7.4 installers predate voice notes. See the
 [release history on GitHub](https://github.com/pbuchman/multi-device-context/releases)
