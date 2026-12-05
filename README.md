@@ -48,8 +48,8 @@ the service is available.
 - Send text, code blocks, HTTPS links, screenshots, and files up to 100 MiB.
 - Copy or save incoming items only when you choose; receiving content never
   replaces the clipboard automatically.
-- Pin saved chats to the top across your account, or filter the list to pinned
-  chats. A local Draft becomes pinnable after it is saved online.
+- Pin a saved chat to keep it at the top of the list across your account.
+  You can pin a local draft once it has been saved online.
 - Search chats, resize the desktop sidebar, use light or dark themes, and enlarge
   browser-renderable images inside the app.
 - Keep working through temporary disconnects with local drafts and an outbox;
@@ -57,10 +57,31 @@ the service is available.
 - Permanently delete messages or whole contexts after confirmation. There is no
   application trash or restore.
 
+## Voice notes on the main branch
+
+In a chat, select the microphone beside **Send**. Stop recording to save the
+audio in that chat. Your typed draft stays in the composer. If you record
+offline, the web and desktop apps can upload when you reconnect with the app
+open. Android schedules saved recordings for background upload.
+
+After upload, a deployment with transcription enabled sends the recording
+to Speechmatics for Polish transcription. The transcript appears as a separate message linked to the
+recording, so you can read the text or play the original audio.
+See the [voice notes guide](docs/voice-notes.md) for recording, retries and
+dictionary settings, and the [privacy guide](docs/privacy.md#voice-notes-and-personal-vocabulary)
+for what the transcription service receives.
+
+![The fictional Weekend trip chat shows an audio player and a Polish transcript with a button back to the recording](docs/showcase/voice-notes.png)
+
+The v0.7.4 installers above predate voice notes. See the
+[release history on GitHub](https://github.com/pbuchman/multi-device-context/releases)
+for published builds and their features.
+
 ## Agent handoff
 
-An owner can create a named agent key in Settings, share a context with a local
-agent workflow, and let the agent return text, code, or files to that context.
+Open **Settings → Manage device access…**, then **Agent access**, to create a
+named key. You can share a context with a local agent and have it return text,
+code, or files to that conversation.
 The portable CLI can list and watch contexts, append results, upload or download
 attachments, rename contexts, pin or unpin saved contexts, and delete data.
 Use `list --pinned` for pinned chats, optionally scoped to an origin device;
@@ -142,7 +163,10 @@ open `http://127.0.0.1:4173/e2e.html`. The [self-hosting guide](docs/self-hostin
 covers production configuration and deployment. Repository automation is visible
 on the [GitHub Actions page](https://github.com/pbuchman/multi-device-context/actions):
 the checked-in workflows run source, type, web/server, rules, security, desktop,
-and Android checks without production secrets.
+and Android checks without production secrets. Dependabot patches and minor
+updates that fix a verified security advisory qualify for automatic merging
+after the required checks pass. The [dependency policy](scripts/dependencies/README.md)
+describes which changes still need review.
 
 See the [security policy](SECURITY.md), [release history](CHANGELOG.md), and
 [MIT license](LICENSE).

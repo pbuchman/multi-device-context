@@ -26,14 +26,22 @@ session's busy controls.
 | Browser and hosted desktop interface | **Reload to update** saves local drafts and waits for pending local work before reloading the interface. Its build identifier is separate from the native application version. |
 
 Android contains its interface inside the APK. Updating the hosted website does
-not update that interface. Older desktop bridges continue to work with the new
-hosted interface; install a current desktop application to gain native updates.
+not update that interface. Desktop uses the hosted interface and a separately
+installed native shell. A feature that needs new native permissions also needs
+a compatible desktop installer. The v0.7.4 installers predate the main-branch
+[voice recording support](voice-notes.md).
 No update requires deleting application data, clearing the keychain, removing
 quarantine attributes, or disabling operating-system protections.
 
 On macOS, replacing an ad-hoc signed build may also require approving the app's
 Keychain access again. Follow the [macOS installation instructions](installation.md#macos)
 to reopen the existing encrypted local data.
+
+Preview v0.7.4 preserves newer drafts when retrying, keeps pending chats visible,
+and removes an empty chat when its last message is deleted. Android code 26
+cleans up temporary file exports and continues past unreadable incoming files.
+On desktop, a clipboard share received during sign-out confirmation prompts a
+fresh review. See the [v0.7.4 release notes](https://github.com/pbuchman/multi-device-context/releases/tag/v0.7.4).
 
 Version 0.7.3 fixes desktop sign-in recovery when the service rejects an expired
 refresh credential with HTTP 400 or 403 and `invalid_grant`. Interactive sign-in
@@ -143,10 +151,9 @@ the corrected updater starts from 0.6.4 and uses **Settings → Check for update
 Download and install** for 0.7.4/code 26, with existing data retained.
 Keep that pending physical result separate from phone, emulator and CI checks.
 
-Voice recording changes the native Android and Electron shells. Preview 0.8.0
-uses Android code 27 and the existing signing identity. Verify an in-place
-upgrade from the previous official package, including queued work. Keep
-download links pinned to published artifacts until the release is available.
+Voice recording changes the native Android and Electron shells. For a build
+with recording support, verify an in-place upgrade from the previous official
+package, including queued work. Keep download links pointed to published assets.
 
 Report physical device tests separately from runner-based checks. If a real Mac,
 Windows computer, or Android device was unavailable, say that its physical

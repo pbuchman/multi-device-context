@@ -1,24 +1,53 @@
 # Voice notes
 
-The microphone beside Send records into the selected conversation. Stop saves
-an audio message and leaves the text draft in place. At five minutes the app
-automatically stops and saves the recording. Offline recordings stay
-with their originating account and device. An open browser or desktop window
-resumes a pending upload after reconnecting. Android schedules saved files for
-background transfer.
+Voice notes are in the main branch. The published v0.7.4 installers predate
+recording support. Browser recording requires the updated web interface.
+Desktop recording also needs a shell with microphone permission support.
+Android needs an APK with the recorder bundled. Uploading and transcription
+require the updated server. See the
+[v0.7.4 Preview release](https://github.com/pbuchman/multi-device-context/releases/tag/v0.7.4).
 
-The audio card and the transcription are separate messages. A successful upload
-can be waiting for a worker. When the worker starts, its text note appears.
-The same note then displays the transcript or an error. Reconnecting clients
-receive the latest state. Use the source link to find the original audio.
-For a recoverable error, Retry resumes work on the same note.
+## Record and sync
+
+1. Open a chat you can access and select **Record voice note**, the microphone
+   beside **Send**. On the first use, choose **Continue to microphone** and allow
+   microphone access when asked.
+2. Select **Stop** to save an audio message in that chat. Your text draft stays
+   in place. The app stops and saves automatically at five minutes.
+3. Use **Play recording** to listen. A saved recording is playable on the device
+   that made it while it is waiting to upload. If the card says the upload needs
+   attention, use **Retry upload**.
+
+Offline recordings stay with the account and device that made them. Reconnect
+with the workspace open to resume uploads in the browser or desktop app.
+Android can upload saved recordings in the background when it reconnects.
+See the [Android recording setup](android.md#recording-a-voice-note) for its
+launcher shortcut. If the browser or desktop app offers **Retry saving**, keep
+it open and retry the local save before closing it.
+
+## Follow the transcription
+
+On a deployment with transcription enabled, uploaded voice notes queue for
+Polish transcription through Speechmatics. The audio is available once it syncs.
+When processing begins, a separate **Transcription in progress** message appears
+in the chat. That same message shows the text or the reason it failed. Other
+authorized devices see the latest saved state when they reconnect.
+
+Use **Go to transcription** or **Go to voice note** to move between the two
+messages. If **Retry transcription** is available, it reuses the saved audio
+and updates the same transcript message. The recording remains playable if
+transcription fails. See [how audio and dictionary hints are handled](privacy.md#voice-notes-and-personal-vocabulary).
 
 ## Dictionary
 
-In Settings, open the transcription dictionary on a device with full account
-access. Add the preferred spelling and, when needed, pronunciation hints.
-The worker uses the owner's vocabulary for the recording. Dictionary entries
-are never included in an installer.
+While online on a device with access to all contexts, open **Settings → My voice
+dictionary**. Choose **Add entry**, enter how a word or phrase should be spelled,
+and add optional pronunciation hints one per line. You can edit, search, or
+remove entries here. The dictionary applies to future transcription submissions
+from every installation on your account, including devices limited to their own
+contexts.
+
+## Operator-assisted dictionary import
 
 For an operator-assisted initial import, supply the absolute path of an
 owner-only JSON handoff in a private directory outside Git. Dry-run first:

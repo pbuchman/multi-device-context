@@ -90,12 +90,12 @@ clipboard or remove files saved to a user-selected destination.
 ## Agent access and diagnostics
 
 An agent key grants full access to its owner's data, including permanent deletion.
-Only its hash is stored server-side. Google sign-in and a separate passkey
-confirmation are required to create or revoke keys. A restricted installation
-cannot create a broad agent key. Changing account-wide AI preferences requires
-full device access. Keep keys in private configuration; revocation is effective on
-subsequent API authentication. `watch` observes newly created contexts, not edits
-to existing contexts, and runs only when explicitly started.
+Only its hash is stored server-side. The browser's **Device access** page
+requires Google sign-in and a passkey confirmation to create or revoke keys.
+Changing account-wide AI title preferences requires an installation with access
+to all contexts. Keep keys in private configuration. Revocation is effective on
+subsequent API authentication. `watch` observes newly created contexts and runs
+only when explicitly started.
 
 Diagnostics contain enumerated operation/reason codes and timestamps, without
 message text, filenames, prompts, credentials or raw provider errors. API limits
@@ -109,13 +109,18 @@ direct client access to Cloud Storage is denied.
 
 ## Voice notes and personal vocabulary
 
-Starting a voice note requests microphone access. Stopping capture saves an
-audio attachment on the originating device. Once uploaded, the MDC server sends
-the recording and that account's transcription vocabulary to Speechmatics Batch
-in the EU. Speechmatics returns text that MDC stores as a message in the same
-conversation. Ordinary uploaded audio files do not trigger this workflow.
+In [builds with voice recording](voice-notes.md), the app requests microphone
+access when you start recording. Stopping saves the audio on the originating
+device. Browser and desktop use the local outbox. Android uses app-private files
+for its recording queue. Once synchronized, recordings use the same private
+attachment storage and device access rules as other attachments.
 
-The dictionary belongs to the account. Its spelling and pronunciation hints
-are private data. The provider API key belongs to the MDC backend. Browser,
-desktop and Android packages contain neither the key nor users' dictionaries.
-Transcription telemetry should contain status categories, counts and timings.
+When transcription is enabled, the server sends uploaded voice notes and the
+account's dictionary hints to Speechmatics Batch in the EU for Polish
+transcription. MDC stores the result as a separate message in the chat. The
+workflow starts only for audio captured with **Record voice note**.
+
+The dictionary belongs to the account. Devices with access to all contexts can
+view and edit its spelling and pronunciation hints. The provider credential
+stays on the server. Transcription worker logs record stages, reason categories,
+queue counts, and timings.
