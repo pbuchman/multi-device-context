@@ -5,11 +5,15 @@
 ### 0.8.1 — Voice note recovery
 
 - Resume queued Android voice uploads when the app returns to the foreground or
-  reconnects. An interrupted upload can retry, and pending voice chats stay
-  visible below pinned chats.
-- When a recording starts a chat, give it the initial title **Voice note** and
-  use the beginning of the first transcript as its title once processing
+  reconnects. Validate the account and device from the Firebase ID token after
+  custom-token sign-in so background uploads proceed. An interrupted upload can
+  retry, and pending voice chats stay visible below pinned chats.
+- Keep text and voice sent from a new chat together when they reach the server
+  at different times. When a recording starts a chat, give it the initial title
+  **Voice note** and use the beginning of the first transcript once processing
   finishes. Preserve titles set by the user.
+- Add padding to the audio card and show a red square in the microphone button
+  while recording. Its accessible name is **Stop recording**.
 
 ### 0.8.0 — Voice notes
 
