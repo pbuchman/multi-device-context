@@ -67,6 +67,7 @@ it("keeps a late tray share and the old session until reconfirmation, then fence
     BrowserWindow: TestWindow, Tray: TestTray, autoUpdater: new EventEmitter(), ClipboardItem: class {},
     clipboard: { read: readClipboard },
     dialog: { showMessageBox: notice, showErrorBox: notice },
+    systemPreferences: { getMediaAccessStatus: () => "denied" },
     ipcMain: { handle: (name: string, handler: (event: unknown, ...args: unknown[]) => Promise<Reply<unknown>>) => methods.set(name, handler) },
     Menu: { setApplicationMenu() {}, buildFromTemplate: (menu: unknown) => menu },
     nativeImage: { createFromPath: () => ({ setTemplateImage() {} }) },
