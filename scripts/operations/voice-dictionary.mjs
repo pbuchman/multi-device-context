@@ -92,6 +92,8 @@ async function applyImport(projectId, uid, entries) {
     const db = getFirestore(app);
     const ref = db.collection('internalVoiceDictionaries').doc(uid);
     return await db.runTransaction(async tx => {
+      const devices = await tx.get(db.collection('users').doc(uid).collection('devices').limit(1));
+      if (devices.empty) throw error('Unknown MDC owner');
       const current = await tx.get(ref);
       const next = mergeDictionary(current.exists ? current.data() : { revision: 0, entries: [] }, entries);
       if (next.added) tx.set(ref, next.value);
