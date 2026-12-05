@@ -9,33 +9,12 @@ function dependency(root, chain) {
   for (const name of chain.slice(0, -1)) require = createRequire(require.resolve(name));
   return require(chain.at(-1));
 }
-const braces = dependency('../../package.json', ['pm2', 'chokidar', 'braces']);
+const expandWatchBraces = dependency('../../package.json', ['pm2/modules/chokidar/lib/brace-expand']);
 const CachePolicy = dependency('../../apps/desktop/package.json', ['electron-builder', 'app-builder-lib', '@electron/get', 'got', 'cacheable-request', 'http-cache-semantics']);
 
-for (const method of ['parse', 'compile', 'expand', 'stringify']) {
-  test(`braces ${method} rejects excessive brace and parenthesis nesting predictably`, () => {
-    for (const [open, close] of [['{', '}'], ['(', ')']]) {
-      const pattern = open.repeat(4500) + 'a' + close.repeat(4500);
-      assert.throws(() => braces[method](pattern), error => error instanceof SyntaxError && /nesting/.test(error.message));
-    }
-  });
-}
-for (const method of ['compile', 'expand', 'stringify']) {
-  test(`braces ${method} cannot bypass depth validation with a supplied AST`, () => {
-    let ast = { type: 'text', value: 'a', nodes: [] };
-    for (let i = 0; i < 4500; i++) ast = { type: 'root', nodes: [ast] };
-    assert.throws(() => braces[method](ast), error => error instanceof SyntaxError && /nesting/.test(error.message));
-    const cycle = { type: 'root', nodes: [] }; cycle.nodes.push(cycle);
-    assert.throws(() => braces[method](cycle), /nesting/);
-  });
-}
-test('braces retains ordinary expansion, regex compilation, quoting and nesting', () => {
-  assert.deepEqual(braces.expand('file-{a,b}-{1..3}'), ['file-a-1', 'file-a-2', 'file-a-3', 'file-b-1', 'file-b-2', 'file-b-3']);
-  assert.equal(braces.compile('a/{b,c}/d'), 'a/(b|c)/d');
-  assert.equal(braces.stringify(braces.parse('a/{b,{c,d}}')), 'a/{b,{c,d}}');
-  assert.deepEqual(braces.expand('\\{a,b\\}'), ['{a,b}']);
-  const boundary = '{'.repeat(126) + 'a' + '}'.repeat(126);
-  assert.doesNotThrow(() => braces.compile(boundary));
+test('PM2 expands ordinary watch patterns and bounds the number of directories', () => {
+  assert.deepEqual(expandWatchBraces('src/{main,test}/{1..2}'), ['src/main/1', 'src/main/2', 'src/test/1', 'src/test/2']);
+  assert.equal(expandWatchBraces('src/{1..257}'), null);
 });
 
 const request = { url: 'https://example.test/account', method: 'GET', headers: { host: 'example.test' } };
@@ -65,12 +44,11 @@ test('normal fresh caching and permitted stale responses still work', () => {
   }
 });
 
-const pm2Anymatch = dependency('../../package.json', ['pm2', 'chokidar', 'anymatch']);
+const pm2Anymatch = dependency('../../package.json', ['pm2', 'anymatch']);
 const tinyglobby = dependency('../../package.json', ['vitest', 'tinyglobby']);
 
 for (const [consumer, chain] of [
-  ['PM2', ['pm2', 'chokidar', 'anymatch']],
-  ['Firebase CLI', ['firebase-tools', 'chokidar', 'anymatch']],
+  ['PM2', ['pm2', 'anymatch']],
   ['Vitest', ['vitest']],
   ['tinyglobby', ['vitest', 'tinyglobby']],
 ]) {
@@ -106,7 +84,6 @@ test('PM2 file watching and Vitest glob discovery use the installed matchers', (
 test('every audit exception has exact reviewed versions and patched lockfile references', () => {
   const cwd = fileURLToPath(new URL('../../', import.meta.url));
   assert.deepEqual(verifyPatchedAdvisories(cwd), new Map([
-    ['GHSA-vfj7-8cjw-p6xm', new Set(['3.0.3'])],
     ['GHSA-ch52-4w7c-c8xp', new Set(['4.2.0'])],
     ['GHSA-fc5q-39xc-vjpf', new Set(['2.3.2', '4.0.7'])],
   ]));
