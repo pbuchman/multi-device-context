@@ -14,19 +14,22 @@ agent and receive the result in the same conversation.
 > synthetic fixture. Every account, message, file, device, and illustration is
 > fictional demo data.
 
-## Download v0.7.4
+## Download a Preview build
 
-| Platform | Direct download | Requirements and signing |
+Open the [Preview releases](https://github.com/pbuchman/multi-device-context/releases)
+and choose the newest published Preview with installers. Under **Assets**,
+download the file for your platform and the `SHA256SUMS` file from that same
+release. Match the checksum to the installer's full filename.
+
+| Platform | Installer filename | Requirements and signing |
 | --- | --- | --- |
-| macOS | [Download DMG](https://github.com/pbuchman/multi-device-context/releases/download/v0.7.4/Multi-Device-Context-0.7.4-mac-arm64.dmg) | Apple Silicon, macOS 13+. Ad-hoc signed; not notarized. |
-| Windows | [Download EXE](https://github.com/pbuchman/multi-device-context/releases/download/v0.7.4/Multi-Device-Context-0.7.4-win-x64.exe) | Windows x64. Unsigned. |
-| Android | [Download APK](https://github.com/pbuchman/multi-device-context/releases/download/v0.7.4/Multi-Device-Context-0.7.4-android-v26-release.apk) | Android 8/API 26+. External APK, privately signed with the existing release key. |
+| macOS | `Multi-Device-Context-VERSION-mac-arm64.dmg` | Apple Silicon, macOS 13+. Ad-hoc signed; not notarized. |
+| Windows | `Multi-Device-Context-VERSION-win-x64.exe` | Windows x64. Unsigned. |
+| Android | `Multi-Device-Context-VERSION-android-vCODE-release.apk` | Android 8/API 26+. Privately signed APK. |
 
-Review the [installation guide](docs/installation.md) before opening an unsigned
-or non-notarized desktop build. Android setup and device support are covered in
-the [Android guide](docs/android.md). Published checksums are available in
-[SHA256SUMS](https://github.com/pbuchman/multi-device-context/releases/download/v0.7.4/SHA256SUMS),
-and every asset is listed on the [v0.7.4 release page](https://github.com/pbuchman/multi-device-context/releases/tag/v0.7.4).
+`VERSION` is the release version. On Android, `CODE` is the numeric version
+code (27 for 0.8.0). See the [desktop installation guide](docs/installation.md)
+or the [Android installation guide](docs/android.md#install-the-preview-apk).
 
 Publishing the source and installers does not grant access to the maintainer's
 hosted deployment. Hosted access remains subject to its authentication and
@@ -73,7 +76,7 @@ for what the transcription service receives.
 
 ![The fictional Weekend trip chat shows an audio player and a Polish transcript with a button back to the recording](docs/showcase/voice-notes.png)
 
-The v0.7.4 installers above predate voice notes. See the
+The v0.7.4 installers predate voice notes. See the
 [release history on GitHub](https://github.com/pbuchman/multi-device-context/releases)
 for published builds and their features.
 
