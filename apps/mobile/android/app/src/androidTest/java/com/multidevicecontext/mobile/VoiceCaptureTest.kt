@@ -1,8 +1,13 @@
 package com.multidevicecontext.mobile
 
 import android.Manifest
+import android.app.Activity
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ShortcutManager
 import android.os.SystemClock
+import android.widget.Chronometer
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -46,6 +51,94 @@ class VoiceCaptureTest {
     private fun verify(owner: VoiceOwner, version: Int = 1, mode: String = "all") {
         runtime.verifySession(JSONObject().put("uid", owner.uid)
             .put("device", JSONObject().put("id", owner.deviceId).put("version", version).put("platform", "android").put("mode", mode)))
+    }
+
+    @Test fun mainIconShortcutStartsOneFreshChatAndSavesLocallyWhenReopened() {
+        val intent = recordShortcutIntent()
+        verify(owner, mode = "own")
+        val foreign = VoiceDestination(UUID.randomUUID().toString(), false, UUID.randomUUID().toString())
+        val binding = runtime.configure(owner, foreign)
+        try {
+            assertFalse(runtime.canRecord())
+            assertFalse(runtime.handsFreeEnabled())
+            val capture = ActivityScenario.launch<Activity>(intent).use { scenario ->
+                val active = awaitCurrentRecording(binding)
+                assertNotEquals(foreign.contextId, active.destination.contextId)
+                assertTrue(active.destination.createsContext)
+                assertEquals(owner.deviceId, active.destination.originDeviceId)
+                onView(withId(R.id.voice_input_level)).check(matches(isDisplayed()))
+                scenario.recreate()
+                assertEquals(active, awaitCurrentRecording(binding))
+                active
+            }
+            ActivityScenario.launch<Activity>(intent).use { scenario ->
+                onView(withId(R.id.voice_input_level)).check(matches(isDisplayed()))
+                onView(withId(R.id.record_duration)).check(matches(isDisplayed()))
+                assertEquals(capture, awaitCurrentRecording(binding))
+                SystemClock.sleep(1200)
+                scenario.onActivity { assertNotEquals("00:00", it.findViewById<Chronometer>(R.id.record_duration).text.toString()) }
+                onView(withText(R.string.voice_record_note_stop)).perform(click())
+                await {
+                    val state = runtime.snapshot(owner, binding)
+                    !state.optBoolean("recording") && state.getJSONArray("pending").length() == 1
+                }
+                val note = runtime.snapshot(owner, binding).getJSONArray("pending").getJSONObject(0)
+                assertEquals(capture.itemId, note.getString("itemId"))
+                assertEquals(capture.destination.contextId, note.getString("contextId"))
+                assertTrue(note.getBoolean("createsContext"))
+                assertFalse(runtime.canRecord())
+            }
+            ActivityScenario.launch<Activity>(intent).use {
+                val next = awaitCurrentRecording(binding)
+                assertNotEquals(capture.destination.contextId, next.destination.contextId)
+            }
+        } finally {
+            val review = runtime.reviewSignOut(owner, owner, binding, null)
+            val reviewed = listOf("pending", "active").flatMap { name ->
+                val ids = review.getJSONArray(name)
+                (0 until ids.length()).map(ids::getString)
+            }
+            runtime.signOut(reviewed.toSet())
+        }
+    }
+
+    @Test fun mainIconShortcutOpensAnExistingLegacyCapture() {
+        val intent = recordShortcutIntent()
+        verify(owner)
+        val binding = runtime.configure(owner, chat)
+        try {
+            val capture = ActivityScenario.launch(VoiceLauncherActivity::class.java).use {
+                onView(withText(R.string.voice_record)).perform(click())
+                awaitCurrentRecording(binding)
+            }
+            ActivityScenario.launch<Activity>(intent).use {
+                onView(withId(R.id.voice_input_level)).check(matches(isDisplayed()))
+                assertEquals(capture, awaitCurrentRecording(binding))
+                assertEquals(chat.contextId, capture.destination.contextId)
+            }
+        } finally {
+            runtime.signOut(runtime.snapshot(owner, binding).optString("itemId").let(::setOf))
+        }
+    }
+
+    @Test fun mainIconShortcutRequiresAnAuthorizedInstallation() {
+        val intent = recordShortcutIntent()
+        verify(owner)
+        runtime.signOut(emptySet())
+        ActivityScenario.launch<Activity>(intent).use {
+            onView(withText(R.string.voice_open_mdc)).check(matches(isDisplayed()))
+            assertFalse(runtime.isRecording())
+        }
+    }
+
+    private fun recordShortcutIntent(): Intent {
+        val shortcut = context.getSystemService(ShortcutManager::class.java).manifestShortcuts
+            .singleOrNull { it.id == "mdc-record-note" }
+        assertNotNull("Record note is published as a static launcher shortcut", shortcut)
+        requireNotNull(shortcut)
+        assertEquals(ComponentName(context, MainActivity::class.java), shortcut.activity)
+        assertTrue(shortcut.isEnabled)
+        return requireNotNull(shortcut.intent)
     }
 
     @Test fun launcherRecordsDurableAacAndSignOutRequiresCurrentInventory() {
@@ -217,6 +310,7 @@ class VoiceCaptureTest {
         verify(owner)
         val binding = runtime.configure(owner, chat)
         val itemId = recordToQueue(binding)
+        val shortcutPermit = runtime.newChatPermit()
         val upload = requireNotNull(runtime.acquireUpload(itemId))
         runtime.needsLogin(upload)
         assertThrows(VoiceUnavailable::class.java) { runtime.configure(owner, chat) }
@@ -234,6 +328,12 @@ class VoiceCaptureTest {
         assertNull(runtime.acquireUpload(itemId))
         verify(owner)
         val freshBinding = runtime.configure(owner, chat)
+        ActivityScenario.launch(VoiceLauncherActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                val denied = assertThrows(VoiceUnavailable::class.java) { runtime.startNewChat(activity, shortcutPermit) }
+                assertEquals("The recording session changed. Tap Record again.", denied.message)
+            }
+        }
         assertEquals(1, runtime.snapshot(owner, freshBinding).getJSONArray("pending").length())
         runtime.signOut(setOf(itemId))
     }

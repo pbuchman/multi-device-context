@@ -27,6 +27,8 @@
             android:launchMode="singleTask"
             android:exported="true">
 
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
+
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -63,6 +65,14 @@
             android:theme="@style/AppTheme.NoActionBar"
             android:taskAffinity="com.multidevicecontext.mobile.voice"
             android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:exported="false" />
+        <!-- Static launcher shortcuts clear their target task. Isolate the recorder from both app entry points. -->
+        <activity
+            android:name=".VoiceRecordActivity"
+            android:theme="@style/AppTheme.NoActionBar"
+            android:label="@string/voice_record_note_title"
+            android:taskAffinity="com.multidevicecontext.mobile.record"
             android:launchMode="singleTop"
             android:exported="false" />
         <service

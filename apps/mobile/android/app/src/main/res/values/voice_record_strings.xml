@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="voice_record_note_shortcut">Record note</string>
+    <string name="voice_record_note_title">New note</string>
+    <string name="voice_record_note_starting">Starting microphone…</string>
+    <string name="voice_record_note_recording">Recording</string>
+    <string name="voice_record_note_saving">Saving…</string>
+    <string name="voice_record_note_stop">Stop and save</string>
+    <string name="voice_record_note_saved">Voice note saved.</string>
+    <string name="voice_record_note_done">Done</string>
+    <string name="voice_record_note_failed">Could not record or save the note. Try again.</string>
+    <string name="voice_record_note_sign_in">Open Multi Device Context to sign in and enable recording on this device.</string>
+    <string name="voice_record_note_microphone">Allow microphone access to record this note.</string>
+    <string name="voice_record_note_settings">Open settings</string>
+</resources>
