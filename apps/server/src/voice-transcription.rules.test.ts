@@ -244,24 +244,44 @@ it("keeps the voice fallback when AI title generation exhausts its retries", asy
   expect(fetcher).toHaveBeenCalledTimes(3);
 });
 
-it.each(["rename", "delete item", "delete chat"])("discards an in-flight voice title after %s", async action => {
+it("keeps a completed transcript and its fallback available when title settings are temporarily unavailable", async () => {
+  await settings.set(uid, { aiTitlesEnabled: true });
+  await put();
+  const api = provider(), { parent, item } = refs();
+  await completeVoice(new TranscriptionWorker(store, api, undefined, true));
+  const fetcher = vi.fn(async () => modelResponse()); vi.stubGlobal("fetch", fetcher);
+  const readSettings = vi.spyOn(settings, "get").mockRejectedValueOnce(new Error("Settings unavailable"));
+  const titles = new TitleWorker(db, "test-only", undefined, settings);
+  try {
+    await expect(titles.process(parent)).rejects.toThrow("Settings unavailable");
+    expect(fetcher).not.toHaveBeenCalled();
+    expect((await item.get()).data()?.transcription).toEqual({ state: "completed", text: "Test transcription." });
+    expect((await parent.get()).data()).toMatchObject({ title: "Test transcription.", titleState: "pending" });
+    await titles.process(parent);
+    expect((await parent.get()).data()).toMatchObject({ title: "Weekend trip plans", titleState: "generated" });
+    expect(api.submitJob).toHaveBeenCalledTimes(1);
+  } finally { readSettings.mockRestore(); }
+});
+
+it.each(["rename", "mark item for deletion", "delete item", "delete chat"])("discards an in-flight voice title after %s", async action => {
   await settings.set(uid, { aiTitlesEnabled: true });
   await put();
   await completeVoice(new TranscriptionWorker(store, provider(), undefined, true));
-  const { parent } = refs();
+  const { parent, item } = refs();
   let respond!: (result: Response) => void;
   const fetcher = vi.fn(() => new Promise<Response>(resolve => { respond = resolve; })); vi.stubGlobal("fetch", fetcher);
   const work = new TitleWorker(db, "test-only", undefined, settings).process(parent);
   try {
     await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
     if (action === "rename") await new AgentStore(db, bucket, backend).rename(uid, contextId, "My chosen title");
+    else if (action === "mark item for deletion") await item.update({ deleting: true });
     else if (action === "delete item") await backend.deleteItem(uid, contextId, itemId, identity());
     else await backend.deleteContext(uid, contextId, identity());
   } finally { respond?.(modelResponse()); await work; }
   const context = await parent.get();
   if (action === "rename") expect(context.data()).toMatchObject({ title: "My chosen title", titleState: "manual" });
-  else if (action === "delete item") expect(context.data()).toMatchObject({ title: "Test transcription.", titleState: "fallback" });
-  else expect(context.exists).toBe(false);
+  else if (action === "delete chat") expect(context.exists).toBe(false);
+  else expect(context.data()).toMatchObject({ title: "Test transcription.", titleState: "fallback" });
 });
 
 it.each([false, true])("keeps an appended voice note from retitling its chat after first-item deletion (create intent %s)", async createsContext => {
