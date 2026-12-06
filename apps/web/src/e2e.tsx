@@ -185,6 +185,10 @@ if (voiceFixture) {
   window.addEventListener("online", () => { void drainVoice(); });
   Object.assign(window, { mdcVoiceTest: {
     pending: async () => (await fixtureOutbox!.list()).map(record => ({ contextId: record.contextId, itemId: record.itemId, createdAt: record.capturedAt, mime: record.content.kind === "attachment" && record.content.contentType, size: record.bytes?.length })),
+    deliverContextTitle(contextId: Id, title: string) {
+      contexts = contexts.map(context => context.id === contextId ? { ...context, title } : context);
+      emitContexts();
+    },
     claim(contextId: Id, sourceItemId: Id) {
       const existing = items.get(contextId) ?? [];
       if (!existing.some(row => row.id === sourceItemId && row.voiceNote)) throw new Error("Synthetic source has not been accepted");

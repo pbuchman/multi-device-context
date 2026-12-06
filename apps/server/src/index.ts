@@ -40,8 +40,9 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env, lifecycl
   });
   const settings = new AccountSettings(getFirestore(adminApp), env.MDC_AI_EXISTING_OWNER_UID);
   const voice = new VoiceStore(getFirestore(adminApp), bucket);
+  const titleKey = env.MDC_OPENROUTER_API_KEY;
   const transcription = new TranscriptionWorker(voice, env.MDC_SPEECHMATICS_API_KEY && env.MDC_TRANSCRIPTION_PAUSED !== "true"
-    ? new SpeechmaticsTranscriptionAdapter(env.MDC_SPEECHMATICS_API_KEY) : undefined, backend.dependencyGuard);
+    ? new SpeechmaticsTranscriptionAdapter(env.MDC_SPEECHMATICS_API_KEY) : undefined, backend.dependencyGuard, Boolean(titleKey));
   const server = buildServer({
     voice,
     settings,
@@ -59,7 +60,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env, lifecycl
     close: () => server.close(),
     forceClose: () => { server.server.closeAllConnections(); server.server.closeIdleConnections(); },
   });
-  const titles = new TitleWorker(getFirestore(adminApp), env.MDC_OPENROUTER_API_KEY, env.MDC_TITLE_MODEL, settings, async ({ uid, contextId, itemId, content }) => {
+  const titles = new TitleWorker(getFirestore(adminApp), titleKey, env.MDC_TITLE_MODEL, settings, async ({ uid, contextId, itemId, content }) => {
     const [bytes] = await bucket.file(attachmentPath(uid, contextId, itemId)).download();
     if (bytes.byteLength !== content.size) throw new Error("Title image size changed");
     return new Uint8Array(bytes);

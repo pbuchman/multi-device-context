@@ -164,8 +164,9 @@ Sign-in preserves the target and your installation still needs access to the cha
 
 Every context starts with a fallback name. AI-generated names require the
 account-level **Settings → AI context titles** setting and are not requested when
-that setting is disabled. When enabled, bounded first text or a supported first
-image up to 5 MiB is sent to the title model; other files send only name and type.
+that setting is disabled. When enabled, the model can receive up to 8,000
+characters of the first text or the completed transcript of an opening voice
+note. It can also receive a supported first image up to 5 MiB. Other files send only their name and type.
 Rename a context from its menu to choose your own title. Use **Chat options → Delete chat** to delete it
 permanently after confirmation; there is no trash or restore. **Deleting…** means
 the operation is waiting for confirmation. A failed attempt shows **Deletion

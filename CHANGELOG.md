@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 0.9.2 — AI titles for voice conversations
+
+- Chats started with a voice note can use its completed transcript for a short AI title. Manual names take precedence. When AI titles are off or generation fails, the opening line of the transcript remains visible.
+
 ### 0.9.1 — Voice note playback and copying
 
 - Play, pause, replay, and seek within the voice note card.

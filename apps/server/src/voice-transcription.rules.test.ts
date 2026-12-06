@@ -22,16 +22,19 @@ import { AttachmentStore } from "./attachments.js";
 import { AgentStore } from "./agent-store.js";
 import { TranscriptionWorker } from "./voice-worker.js";
 import { ProviderFailure } from "./speechmatics.js";
+import { AccountSettings } from "./settings.js";
+import { TitleWorker } from "./titles.js";
 
 if (!process.env.FIRESTORE_EMULATOR_HOST || !process.env.FIREBASE_STORAGE_EMULATOR_HOST) throw new Error("Emulators required");
 const admin = initializeApp({ projectId: "demo-mdc", storageBucket: "demo-mdc.appspot.com" }, "voice-integration");
 const db = getFirestore(admin), bucket = getStorage(admin).bucket(), store = new VoiceStore(db, bucket);
 const backend = new FirebaseBackend({ firestore: db, bucket, auth: getAuth(admin) });
+const settings = new AccountSettings(db);
 let uid: string, deviceId: string, contextId: string, itemId: string;
 const identity = () => ({ uid, deviceId });
 const refs = () => voiceRefs(db, uid, contextId, itemId);
 const put = (text = "fixture bytes", fresh = true) => store.put(identity(), contextId, itemId, fresh, "audio/webm", Readable.from([text]));
-const policy = { mode: "all", name: "Test desk", platform: "desktop", createdAt: 1, updatedAt: 1, version: 1 };
+const policy = { mode: "all", name: "Test desk", platform: "desktop", createdAt: 1, updatedAt: 1, version: 1 } as const;
 const provider = () => ({
   submitJob: vi.fn(async (_reference?: string, _dictionary?: unknown, audio?: Readable) => { if (audio) for await (const _chunk of audio) { /* consume fixture */ } return "fixture-job"; }),
   pollJob: vi.fn(async () => "done" as const), reconcile: vi.fn(async (_reference?: string) => ({} as { id?: string })),
@@ -42,6 +45,7 @@ beforeEach(async () => {
   await db.doc(`users/${uid}/devices/${deviceId}`).set(policy);
 });
 afterEach(async () => {
+  vi.unstubAllGlobals();
   for (const job of (await db.collection(voiceCollection).where("uid", "==", uid).get()).docs) await job.ref.delete();
   await db.collection("internalVoiceDictionaries").doc(uid).delete();
   await db.recursiveDelete(db.doc(`users/${uid}`));
@@ -133,16 +137,143 @@ it.each(["voice", "text"] as const)("keeps both messages and the first chat titl
       : { title: "A text-derived title", titleState: "generated" });
   } finally { vi.restoreAllMocks(); await deleteClient(client); }
 });
+
+it.each(["pending", "generated"])("keeps a delayed voice draft name when the automated title is %s", async state => {
+  await settings.set(uid, { aiTitlesEnabled: true });
+  await put();
+  const { parent } = refs();
+  const titles = new TitleWorker(db, "test-only", undefined, settings);
+  await completeVoice(new TranscriptionWorker(store, provider(), undefined, true));
+  if (state === "generated") {
+    vi.stubGlobal("fetch", vi.fn(async () => modelResponse()));
+    await titles.process(parent);
+    vi.unstubAllGlobals();
+  }
+  expect((await parent.get()).get("titleState")).toBe(state);
+  const client = initializeClient({ projectId: "demo-mdc", apiKey: "synthetic" }, uid);
+  const cloud = new FirebaseCloud(client, uid, async () => { throw new Error("Unexpected HTTP request"); }, { ...policy, id: deviceId });
+  const { host, port } = emulatorAddress(process.env.FIRESTORE_EMULATOR_HOST);
+  connectFirestoreEmulator(clientFirestore(client), host, port, { mockUserToken: { sub: uid, mdcDeviceId: deviceId } });
+  try {
+    await cloud.renameContext(contextId, "Name chosen before sync", "voice-draft");
+    await cloud.renameContext(contextId, "Stale draft name", "voice-draft");
+    const fetcher = vi.fn(); vi.stubGlobal("fetch", fetcher);
+    await titles.process(parent);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect((await parent.get()).data()).toMatchObject({ title: "Name chosen before sync", titleState: "manual" });
+  } finally { await deleteClient(client); }
+});
+
 it("preserves a voice chat name edited while transcription was pending", async () => {
+  await settings.set(uid, { aiTitlesEnabled: true });
   await put();
   const { parent, job } = refs();
-  const worker = new TranscriptionWorker(store, provider());
+  const worker = new TranscriptionWorker(store, provider(), undefined, true);
   await worker.runPass();
   await parent.update({ title: "My trip", titleState: "manual" });
   await job.update({ dueAt: 0 });
   await worker.runPass();
   expect((await job.get()).data()?.state).toBe("completed");
-  expect((await parent.get()).data()?.title).toBe("My trip");
+  expect((await parent.get()).data()).toMatchObject({ title: "My trip", titleState: "manual" });
+});
+
+const modelResponse = () => Response.json({ choices: [{ message: { content: "Weekend trip plans" } }] });
+async function completeVoice(worker: TranscriptionWorker) {
+  await worker.runPass();
+  await refs().job.update({ dueAt: 0 });
+  await worker.runPass();
+}
+
+it("keeps the first-line fallback while a completed voice transcript waits for its AI title", async () => {
+  await settings.set(uid, { aiTitlesEnabled: true });
+  await put();
+  const { parent, item } = refs();
+  const firstLine = `Weekend trip ${"x".repeat(100)}`;
+  const transcript = `${firstLine}\nOther details for the trip. ${"y".repeat(8000)} End marker`;
+  const api = provider(); api.getTranscript.mockResolvedValue(transcript);
+  const imageReader = vi.fn(async () => new Uint8Array());
+  const fetcher = vi.fn(async (_url: string, _request: RequestInit) => modelResponse());
+  vi.stubGlobal("fetch", fetcher);
+  const titles = new TitleWorker(db, "test-only", undefined, settings, imageReader);
+  await titles.process(parent);
+  expect(fetcher).not.toHaveBeenCalled();
+  await completeVoice(new TranscriptionWorker(store, api, undefined, true));
+  expect((await parent.get()).data()).toMatchObject({ title: `Weekend trip ${"x".repeat(67)}`, titleState: "pending" });
+  await Promise.all([titles.process(parent), new TitleWorker(db, "test-only", undefined, settings).process(parent)]);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(fetcher.mock.calls[0]![1].body as string).messages[1].content).toBe(transcript.slice(0, 8000));
+  expect(imageReader).not.toHaveBeenCalled();
+  expect((await parent.get()).data()).toMatchObject({ title: "Weekend trip plans", titleState: "generated" });
+  expect((await item.get()).data()?.transcription).toEqual({ state: "completed", text: transcript });
+});
+
+it.each(["disabled", "unconfigured", "opted out after completion", "blank transcript"])("keeps the voice fallback without a model request when %s", async scenario => {
+  const { parent } = refs();
+  await settings.set(uid, { aiTitlesEnabled: scenario !== "disabled" });
+  await put();
+  const api = provider();
+  if (scenario === "blank transcript") api.getTranscript.mockResolvedValue(" \n  ");
+  const fetcher = vi.fn(); vi.stubGlobal("fetch", fetcher);
+  await completeVoice(new TranscriptionWorker(store, api, undefined, scenario !== "unconfigured"));
+  if (scenario === "opted out after completion") {
+    expect((await parent.get()).get("titleState")).toBe("pending");
+    await settings.set(uid, { aiTitlesEnabled: false });
+  }
+  const title = scenario === "blank transcript" ? "Voice note" : "Test transcription.";
+  const worker = new TitleWorker(db, scenario === "unconfigured" ? undefined : "test-only", undefined, settings);
+  await worker.process(parent);
+  expect((await parent.get()).data()).toMatchObject({ title, titleState: "fallback" });
+  await settings.set(uid, { aiTitlesEnabled: true });
+  await new TitleWorker(db, "test-only", undefined, settings).process(parent);
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("keeps the voice fallback when AI title generation exhausts its retries", async () => {
+  await settings.set(uid, { aiTitlesEnabled: true });
+  await put();
+  await completeVoice(new TranscriptionWorker(store, provider(), undefined, true));
+  const { parent } = refs();
+  const fetcher = vi.fn(async () => new Response(null, { status: 503 })); vi.stubGlobal("fetch", fetcher);
+  const titles = new TitleWorker(db, "test-only", undefined, settings);
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    await titles.process(parent);
+    expect((await parent.get()).data()).toMatchObject({ title: "Test transcription.", titleState: attempt < 3 ? "pending" : "fallback", titleAttempts: attempt });
+    if (attempt < 3) await parent.update({ titleLeaseUntil: 0 });
+  }
+  await titles.process(parent);
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+it.each(["rename", "delete item", "delete chat"])("discards an in-flight voice title after %s", async action => {
+  await settings.set(uid, { aiTitlesEnabled: true });
+  await put();
+  await completeVoice(new TranscriptionWorker(store, provider(), undefined, true));
+  const { parent } = refs();
+  let respond!: (result: Response) => void;
+  const fetcher = vi.fn(() => new Promise<Response>(resolve => { respond = resolve; })); vi.stubGlobal("fetch", fetcher);
+  const work = new TitleWorker(db, "test-only", undefined, settings).process(parent);
+  try {
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
+    if (action === "rename") await new AgentStore(db, bucket, backend).rename(uid, contextId, "My chosen title");
+    else if (action === "delete item") await backend.deleteItem(uid, contextId, itemId, identity());
+    else await backend.deleteContext(uid, contextId, identity());
+  } finally { respond?.(modelResponse()); await work; }
+  const context = await parent.get();
+  if (action === "rename") expect(context.data()).toMatchObject({ title: "My chosen title", titleState: "manual" });
+  else if (action === "delete item") expect(context.data()).toMatchObject({ title: "Test transcription.", titleState: "fallback" });
+  else expect(context.exists).toBe(false);
+});
+
+it.each([false, true])("keeps an appended voice note from retitling its chat after first-item deletion (create intent %s)", async createsContext => {
+  await put();
+  const firstItemId = itemId;
+  itemId = randomUUID();
+  await put("appended recording", createsContext);
+  await settings.set(uid, { aiTitlesEnabled: true });
+  const { parent } = refs();
+  await backend.deleteItem(uid, contextId, firstItemId, identity());
+  await completeVoice(new TranscriptionWorker(store, provider(), undefined, true));
+  expect((await parent.get()).data()).toMatchObject({ title: "Voice note", titleState: "fallback" });
 });
 it("reclaims a preflight interrupted before the paid submission", async () => {
   await put();

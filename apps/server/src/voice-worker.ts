@@ -35,7 +35,8 @@ export class TranscriptionWorker {
   private active?: Promise<void>;
   private stop = new AbortController();
   private lastMaintenance = -Infinity;
-  constructor(private store: VoiceStore, private provider?: ProviderPort, private io: DependencyGuard = new IoWatchdog()) {}
+  constructor(private store: VoiceStore, private provider?: ProviderPort, private io: DependencyGuard = new IoWatchdog(),
+    private queueVoiceTitles = false) {}
   private transaction<T>(callback: (tx: Transaction) => Promise<T>) {
     return this.io.run("voice-firestore", () => this.store.db.runTransaction(callback));
   }
@@ -97,7 +98,7 @@ export class TranscriptionWorker {
       tx.update(refs.job, { state: "cancelled", ...terminal() });
       return;
     }
-    return { item: refs.item, state, context: context! };
+    return { item: refs.item, itemCreatedAt: item!.createTime, state, context: context! };
   }
   private async claim(ref: DocumentReference) {
     return this.transaction(async tx => {
@@ -131,10 +132,16 @@ export class TranscriptionWorker {
       tx.update(ref, changes);
       if (transcription) tx.update(live.item, { transcription });
       const context = live.context.data();
-      if (transcription?.state === "completed" && job.createsContext &&
+      // The upload creates the first item and its chat in one commit. A later
+      // item can carry create intent and become first after a deletion.
+      if (transcription?.state === "completed" && current.createsContext && live.itemCreatedAt &&
+          live.context.createTime?.isEqual(live.itemCreatedAt) &&
           context?.firstItemId === job.itemId && context.titleState === "fallback" && context.title === defaultVoiceTitle) {
         const firstLine = transcription.text.trim().split(/\r?\n/, 1)[0]!;
-        if (firstLine) tx.update(live.context.ref, { title: Array.from(firstLine).slice(0, 80).join("") });
+        if (firstLine) tx.update(live.context.ref, {
+          title: Array.from(firstLine).slice(0, 80).join(""),
+          titleState: this.queueVoiceTitles ? "pending" : "fallback",
+        });
       }
       return true;
     });

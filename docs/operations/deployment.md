@@ -60,7 +60,8 @@ at most 80 output tokens, and times out after 8 seconds. Transient failures rece
 at most three total attempts; exhausted attempts or rejected output retain the
 fallback title.
 
-AI titles use at most the first 8,000 text characters. Supported PNG, JPEG, WebP,
+AI titles use up to 8,000 characters of the opening text or the completed
+transcript of a voice note that starts a chat. Supported PNG, JPEG, WebP,
 and GIF attachments up to 5 MiB also send their private image bytes after upload
 completion; other attachments use only their name and content-type metadata.
 The prompt uses the content's language, or English when unclear, and requires a

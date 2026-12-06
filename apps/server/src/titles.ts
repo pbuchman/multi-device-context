@@ -1,8 +1,8 @@
 import type { SettingsPort } from "./settings.js";
 import { diagnostic } from "./diagnostics.js";
 import { randomUUID } from "node:crypto";
-import { FieldPath, FieldValue, type Firestore, type DocumentReference } from "firebase-admin/firestore";
-import { ContentSchema, type Content } from "@mdc/contracts";
+import { FieldPath, FieldValue, type Firestore, type DocumentData, type DocumentReference } from "firebase-admin/firestore";
+import { ContentSchema, VoiceTranscriptionSchema, type Content } from "@mdc/contracts";
 
 export const MAX_TITLE_IMAGE_BYTES = 5 * 1024 * 1024;
 const TITLE_BATCH_SIZE = 25;
@@ -28,6 +28,21 @@ export function titleSource(content: Content, imageBytes?: Uint8Array): TitleSou
     source.imageDataUrl = `data:${content.contentType};base64,${Buffer.from(imageBytes).toString("base64")}`;
   }
   return source;
+}
+function itemTitleContent(item: DocumentData | undefined): Content | undefined {
+  if (item?.voiceNote === true) {
+    const transcript = VoiceTranscriptionSchema.safeParse(item.transcription);
+    if (!transcript.success || transcript.data.state !== "completed") return;
+    const text = transcript.data.text.trim();
+    return text ? { kind: "text", text } : undefined;
+  }
+  const content = ContentSchema.safeParse(item?.content);
+  return content.success ? content.data : undefined;
+}
+function matchesTitleItem(item: DocumentData | undefined, previous: Content, voiceNote: boolean): boolean {
+  if (item?.deleting !== false || item.ready !== true || (item.voiceNote === true) !== voiceNote) return false;
+  const content = itemTitleContent(item);
+  return content !== undefined && titleInput(content) === titleInput(previous);
 }
 export function validGeneratedTitle(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -104,11 +119,11 @@ export class TitleWorker {
       if ((data.titleAttempts ?? 0) >= 3 || !this.key) { tx.update(ref, { titleState: "fallback", titleLease: FieldValue.delete(), titleLeaseUntil: FieldValue.delete() }); return; }
       const item = typeof data.firstItemId === "string" ? await tx.get(ref.collection("items").doc(data.firstItemId)) : undefined;
       const itemData = item?.data();
-      const content = ContentSchema.safeParse(itemData?.content);
-      if (!content.success || itemData?.deleting) { tx.update(ref, { titleState: "fallback" }); return; }
+      const content = itemTitleContent(itemData);
+      if (!content || itemData?.deleting) { tx.update(ref, { titleState: "fallback" }); return; }
       if (itemData?.ready !== true) return;
       tx.update(ref, { titleLease: lease, titleLeaseUntil: Date.now() + 30_000, titleAttempts: (data.titleAttempts ?? 0) + 1 });
-      return { content: content.data, contextId: ref.id, itemId: item!.id, original: data.title as string };
+      return { content, voiceNote: itemData.voiceNote === true, contextId: ref.id, itemId: item!.id, original: data.title as string };
     });
     if (!job) return;
     let title: string | undefined; let retry = false;
@@ -126,9 +141,8 @@ export class TitleWorker {
       const current = await this.db.runTransaction(async tx => {
         const context = await tx.get(ref); const contextData = context.data();
         if (!context.exists || contextData?.deleting !== false || contextData.titleState !== "pending" || contextData.titleLease !== lease || contextData.firstItemId !== job.itemId) return false;
-        const item = await tx.get(ref.collection("items").doc(job.itemId)); const itemData = item.data();
-        const content = ContentSchema.safeParse(itemData?.content);
-        return item.exists && itemData?.deleting === false && itemData.ready === true && content.success && titleInput(content.data) === titleInput(job.content);
+        const item = await tx.get(ref.collection("items").doc(job.itemId));
+        return matchesTitleItem(item.data(), job.content, job.voiceNote);
       });
       if (!current) return;
       title = await generateTitle(this.key!, this.model, input);
@@ -137,8 +151,13 @@ export class TitleWorker {
     await this.db.runTransaction(async tx => {
       const doc = await tx.get(ref); const data = doc.data();
       if (!data || data.deleting || data.titleState !== "pending" || data.titleLease !== lease) return;
-      const state = data.title !== job.original ? "manual" : title ? "generated" : retry && data.titleAttempts < 3 ? "pending" : "fallback";
-      tx.update(ref, { titleState: state, ...(title && state === "generated" ? { title } : {}), titleLease: FieldValue.delete(), titleLeaseUntil: state === "pending" ? Date.now() + 10_000 : FieldValue.delete() });
+      let generated = title;
+      if (generated && job.voiceNote) {
+        const item = await tx.get(ref.collection("items").doc(job.itemId));
+        if (data.firstItemId !== job.itemId || !matchesTitleItem(item.data(), job.content, true)) generated = undefined;
+      }
+      const state = data.title !== job.original ? "manual" : generated ? "generated" : retry && data.titleAttempts < 3 ? "pending" : "fallback";
+      tx.update(ref, { titleState: state, ...(generated && state === "generated" ? { title: generated } : {}), titleLease: FieldValue.delete(), titleLeaseUntil: state === "pending" ? Date.now() + 10_000 : FieldValue.delete() });
     });
   }
 }
