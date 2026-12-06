@@ -1,0 +1,93 @@
+.voice-item {
+  container-type: inline-size;
+}
+
+.voice-item .voice-item-actions {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.voice-item-actions .item-meta {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+.voice-item-tools {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 3px;
+}
+
+.voice-item-tools .icon-button {
+  min-width: 44px;
+  width: 44px;
+  min-height: 44px;
+  height: 44px;
+  border-radius: 9px;
+}
+
+.voice-copy-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  gap: 7px;
+  padding: 0 10px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.voice-copy-button:not(:disabled):hover,
+.voice-copy-button[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.voice-copy-button .voice-copy-chevron .workspace-icon {
+  width: 14px;
+  height: 14px;
+}
+
+@container (max-width: 325px) {
+  .voice-item .voice-item-actions { gap: 0; }
+  .voice-item-actions .item-meta { flex: 1 0 100%; margin: 4px 0 0; }
+}
+
+.voice-copy-menu {
+  position: fixed;
+  z-index: 61;
+  width: 205px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 8px 24px var(--shadow);
+}
+
+.voice-copy-menu button {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 11px;
+  border-radius: 7px;
+  text-align: left;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.voice-copy-menu button:not([aria-disabled="true"]):hover,
+.voice-copy-menu button:focus-visible { background: var(--hover); }
+.voice-copy-menu button:focus-visible { outline-offset: -2px; }
+.voice-copy-menu button[aria-disabled="true"] { color: var(--muted); cursor: default; }
+.voice-copy-menu small { display: block; margin-top: 2px; font-size: 11px; }
+.voice-copy-menu .workspace-icon { width: 17px; height: 17px; }

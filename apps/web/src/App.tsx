@@ -1188,6 +1188,10 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
     const ordinal = sameSecond.length > 1 ? ` · Recording ${sameSecond.findIndex(other => other.id === item.id) + 1}` : "";
     return `${item.device.name} · ${time}${ordinal}`;
   };
+  const canCopyVoiceAudio = services.platformKind === "desktop" || services.platformKind === "android"
+    || (services.platformKind == null && services.isDesktop === true);
+  const itemAvailable = (item: ItemRecord) => isLive() && !deleted.current.has(item.contextId) && !isItemDeleted(item);
+  const voiceTransferAvailable = (item: ItemRecord) => !accountBlocked && !lifecycleSaving && itemAvailable(item);
   const messageVoice = (item: ItemRecord) => {
     if (!item.voiceNote) return undefined;
     const key = itemKey(item.contextId, item.id);
@@ -1198,34 +1202,38 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
     const waitingForUpload = item.syncState === "pending" && native?.status === "pending" && online && !nativeState.needsLogin;
     const canRetryTranscription = item.transcription?.state === "failed" && item.transcription.retryable && services.retryTranscription;
     const retryStatus = item.transcription?.state === "failed" ? transcriptionRetries[key] : undefined;
+    const hasTranscript = item.transcription?.state === "completed" && !!item.transcription.text.trim();
     return { label: voiceLabel(item), load: () => voiceBytes(item), playbackBlocked: !!busyRecording, canRetryUpload: (failed || waitingForUpload) && !voiceUploadRetries.has(key),
-      ...(item.transcription?.state === "completed" ? { copyTranscription: () => void copyItem(item, "transcription") } : {}),
+      ...(hasTranscript ? { copyTranscription: () => void copyItem(item, "transcription") } : {}),
+      ...(canCopyVoiceAudio ? { copyAudio: () => void copyItem(item) } : {}), saveAudio: () => void saveItem(item),
       ...(canRetryTranscription ? { retryTranscription: () => void retryTranscription(item) } : {}),
       ...(retryStatus ? { retryStatus } : {}),
       retryUpload: () => void retryVoiceUpload(item), ...(local ? { uploadLabel: failed ? "Saved on this device · upload needs attention" : uploading ? "Uploading recording…" : online ? "Saved on this device · waiting to sync" : "Saved on this device · syncs when online" } : {}) };
   };
   const copyItem = async (item: ItemRecord, part: "content" | "transcription" = "content") => {
+    if (item.voiceNote && (!voiceTransferAvailable(item) || (part === "content" && (!item.ready || !canCopyVoiceAudio)))) return;
     try {
       if (part === "transcription") {
-        if (item.transcription?.state !== "completed") return;
+        if (item.transcription?.state !== "completed" || !item.transcription.text.trim()) return;
         await services.copyText(item.transcription.text);
       } else if (item.content.kind === "attachment") {
         const bytes = await attachmentBytes(item, item.content);
-        if (!isLive() || deleted.current.has(item.contextId) || isItemDeleted(item)) return;
+        if (!itemAvailable(item)) return;
         const file = await clipboardImageFile({ name: item.content.name, contentType: item.content.contentType, bytes });
-        if (!isLive() || deleted.current.has(item.contextId) || isItemDeleted(item)) return;
+        if (!itemAvailable(item)) return;
         await services.copyFile(file);
       } else await services.copyText(item.content.text);
-      showToast("Copied to this device");
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Copy failed"); }
+      if (!item.voiceNote || itemAvailable(item)) showToast(part === "transcription" ? "Transcript copied" : item.voiceNote ? "Voice note copied" : "Copied to this device");
+    } catch (cause) { if (!item.voiceNote || itemAvailable(item)) setError(cause instanceof Error ? cause.message : "Copy failed"); }
   };
   const saveItem = async (item: ItemRecord) => {
-    if (item.content.kind !== "attachment") return;
+    if (item.content.kind !== "attachment" || (item.voiceNote && (!item.ready || !voiceTransferAvailable(item)))) return;
     try {
       const bytes = await attachmentBytes(item, item.content);
-      if (!isLive() || deleted.current.has(item.contextId) || isItemDeleted(item)) return;
-      if (await services.saveFile({ name: item.content.name, contentType: item.content.contentType, bytes })) showToast("File saved");
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Save failed"); }
+      if (!itemAvailable(item)) return;
+      const saved = await services.saveFile({ name: item.content.name, contentType: item.content.contentType, bytes });
+      if (saved && (!item.voiceNote || itemAvailable(item))) showToast(item.voiceNote ? "Audio file saved" : "File saved");
+    } catch (cause) { if (!item.voiceNote || itemAvailable(item)) setError(cause instanceof Error ? cause.message : "Save failed"); }
   };
   const shareItem = async (item: ItemRecord) => {
     if (item.content.kind !== "attachment" || !services.shareFile) return;
@@ -1563,7 +1571,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
       {panel.kind === "rename" ? <form className="rename-form" onSubmit={event => { event.preventDefault(); void submitRename(); }}><label htmlFor="chat-name">Chat name</label><input id="chat-name" className="rename-input" aria-label="Chat name" maxLength={160} value={renameText} onChange={event => setRenameText(event.target.value)} disabled={dialogBusy} /><div className="dialog-buttons"><button type="button" disabled={dialogBusy} onClick={() => closePanel()}>Cancel</button><button type="submit" className="primary" disabled={dialogBusy || !renameText.trim()}>Save</button></div></form> : null}
       {panel.kind === "item" ? <>
         <p className="dialog-description">{panel.item.content.kind === "attachment" ? panel.item.content.name : `${panel.item.device.name} · ${formatTime(panel.item.createdAt)}`}</p>
-        {option("copy", panel.item.content.kind === "attachment" ? "Copy file" : "Copy message", () => { void copyItem(panel.item); closePanel(); }, panel.item.content.kind === "attachment" && !panel.item.ready)}
+        {!panel.item.voiceNote ? option("copy", panel.item.content.kind === "attachment" ? "Copy file" : "Copy message", () => { void copyItem(panel.item); closePanel(); }, panel.item.content.kind === "attachment" && !panel.item.ready) : null}
         {panel.item.content.kind === "attachment" ? <>{option("save", "Save to this device…", () => { void saveItem(panel.item); closePanel(); }, !panel.item.ready)}{services.shareFile ? option("share", "Share through Android…", () => { void shareItem(panel.item); closePanel(); }, !panel.item.ready) : null}</> : null}
         <div className="dialog-divider" />{option("trash", "Delete message…", () => setPanel({ kind: "delete-item", item: panel.item }))}
       </> : null}

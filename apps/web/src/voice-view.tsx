@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Id } from "@mdc/contracts";
-import type { ItemRecord } from "./model.js";
+import { itemKey, type ItemRecord } from "./model.js";
 import { VOICE_LIMIT_SECONDS, type CaptureState, type SubscribeVoiceLevel } from "./voice-capture.js";
+import "./voice-player.css";
 
 const historyBars = Array.from({ length: 28 }, (_, index) => <span className="voice-level-bar" key={index} />);
 const levelSegments = Array.from({ length: 5 }, (_, index) => <span className="voice-level-segment" key={index} />);
@@ -72,39 +73,157 @@ export function VoiceRecorderStatus({ state, onRetry, onDiscard, target, meter }
   </>;
 }
 
-export function VoicePlayback({ item, label, load, disabled }: { item: ItemRecord; label: string; load(): Promise<Uint8Array>; disabled: boolean }) {
-  const [url, setUrl] = useState<string>();
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(false);
+type PlaybackProps = { label: string; sizeLabel?: string | undefined; load(): Promise<Uint8Array>; disabled: boolean };
+type PlaybackPhase = "idle" | "loading" | "playing" | "ended" | "error";
+type PlaybackSource = { disabled: boolean; url?: string; failed: boolean; attempt?: { interrupted: boolean } };
+
+const playbackIcons = {
+  idle: <path fill="currentColor" stroke="none" d="M7 3.8q0-1.3 1.1-.6l13 8q1 .7 0 1.4l-13 8q-1.1.7-1.1-.6z" />,
+  loading: <><circle cx="12" cy="12" r="8" /><path d="M12 7v5l3 2" /></>,
+  playing: <path d="M8 5v14m8-14v14" strokeWidth="4" />,
+  ended: <path d="M4 10a8 8 0 1 1 1 7M4 4v6h6" />,
+};
+const emptyPosition = { elapsed: 0, duration: 0 };
+
+function finiteDuration(player: HTMLAudioElement) {
+  return Number.isFinite(player.duration) && player.duration > 0 ? player.duration : 0;
+}
+
+function playbackTime(seconds: number) {
+  const whole = Math.floor(seconds);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
+
+export function VoicePlayback({ item, ...props }: PlaybackProps & { item: ItemRecord }) {
+  if (item.content.kind !== "attachment") return null;
+  return <VoicePlayer key={`${itemKey(item.contextId, item.id)}:${item.content.contentType}`} type={item.content.contentType} {...props} />;
+}
+
+function VoicePlayer({ label, sizeLabel, load, disabled, type }: PlaybackProps & { type: string }) {
+  const [phase, setPhase] = useState<PlaybackPhase>("idle");
+  const [{ elapsed, duration }, setPosition] = useState(emptyPosition);
   const audio = useRef<HTMLAudioElement>(null);
-  const scoped = useRef({ live: false, disabled, url: undefined as string | undefined });
-  scoped.current.disabled = disabled;
-  useEffect(() => {
-    const scope = scoped.current; scope.live = true;
-    return () => { scope.live = false; if (scope.url) URL.revokeObjectURL(scope.url); };
+  const currentSource = useRef<PlaybackSource | null>(null);
+  useLayoutEffect(() => {
+    const player = audio.current!;
+    const source: PlaybackSource = { disabled: true, failed: false };
+    currentSource.current = source;
+    return () => {
+      currentSource.current = null;
+      if (!source.url) return;
+      if (!player.paused) player.pause();
+      player.removeAttribute("src");
+      player.load();
+      URL.revokeObjectURL(source.url);
+    };
   }, []);
-  useEffect(() => { if (disabled && audio.current && !audio.current.paused) audio.current.pause(); }, [disabled]);
-  const play = async () => {
-    if (loading || disabled || item.content.kind !== "attachment") return;
-    const type = item.content.contentType;
-    setLoading(true); setError(false);
-    try {
-      const bytes = await load();
-      if (!scoped.current.live) return;
-      const next = URL.createObjectURL(new Blob([bytes.slice().buffer as ArrayBuffer], { type }));
-      if (scoped.current.url) URL.revokeObjectURL(scoped.current.url);
-      scoped.current.url = next; setUrl(next);
-      const player = audio.current;
-      if (player && !scoped.current.disabled) {
-        player.src = next;
-        await player.play().catch(() => { /* The system player stays available if autoplay is denied. */ });
-      }
-    } catch { if (scoped.current.live) setError(true); }
-    finally { if (scoped.current.live) setLoading(false); }
+  useLayoutEffect(() => {
+    const source = currentSource.current!;
+    const player = audio.current!;
+    source.disabled = disabled;
+    if (!disabled) return;
+    // A download can finish after the recording has already ended.
+    if (source.attempt) source.attempt.interrupted = true;
+    if (!player.paused) player.pause();
+  }, [disabled]);
+
+  const syncPosition = (player: HTMLAudioElement) => {
+    const source = currentSource.current;
+    if (!source?.url || source.failed) return;
+    const duration = finiteDuration(player);
+    const elapsed = Number.isFinite(player.currentTime) ? Math.max(0, Math.min(player.currentTime, duration)) : 0;
+    setPosition(previous => previous.elapsed === elapsed && previous.duration === duration ? previous : { elapsed, duration });
   };
+
+  const togglePlayback = async () => {
+    const source = currentSource.current;
+    const player = audio.current!;
+    if (!source || source.disabled || source.attempt) return;
+    if (!player.paused && !player.ended) { player.pause(); return; }
+    const attempt = { interrupted: false };
+    source.attempt = attempt;
+    setPhase("loading");
+    try {
+      if (!source.url || source.failed || player.error) {
+        const bytes = await load();
+        if (currentSource.current !== source) return;
+        const next = URL.createObjectURL(new Blob([Uint8Array.from(bytes)], { type }));
+        const previous = source.url;
+        source.url = next;
+        source.failed = false;
+        player.src = next;
+        if (previous) URL.revokeObjectURL(previous);
+      }
+      if (attempt.interrupted) return;
+      if (player.ended) player.currentTime = 0;
+      await player.play();
+    } catch {
+      if (currentSource.current === source && !attempt.interrupted) setPhase("error");
+    } finally {
+      if (currentSource.current === source) {
+        delete source.attempt;
+        if (attempt.interrupted) setPhase(current => current === "loading" ? "idle" : current);
+      }
+    }
+  };
+
+  const seek = (player: HTMLAudioElement, elapsed: number) => {
+    const duration = finiteDuration(player);
+    if (!duration || !Number.isFinite(elapsed)) return;
+    player.currentTime = Math.max(0, Math.min(elapsed, duration));
+    if (player.currentTime < duration) setPhase(current => current === "ended" ? "idle" : current);
+    syncPosition(player);
+  };
+
+  const loading = phase === "loading";
+  const failed = phase === "error";
+  const controlLabel = loading ? "Loading audio" : failed ? "Retry playback" : `${phase === "playing" ? "Pause" : phase === "ended" ? "Replay" : "Play"} ${label}`;
+  const timeLabel = duration ? `${playbackTime(elapsed)} / ${playbackTime(duration)}` : "—:—";
+  const progressStyle = { "--voice-progress": `${duration && !failed ? elapsed / duration * 100 : 0}%` } as CSSProperties;
+
   return <div className="voice-playback" inert={disabled}>
-    <audio ref={audio} className="attachment-preview" hidden={!url} controls aria-label={label} onPlay={event => { if (scoped.current.disabled) event.currentTarget.pause(); }} onError={() => setError(true)} />
-    {!url || error ? <button type="button" className="voice-action" aria-label={`${error ? "Retry playing" : "Play"} ${label}`} disabled={disabled || loading} onClick={() => void play()}>{loading ? "Loading audio…" : error ? "Retry playback" : "Play recording"}</button> : null}
-    {error ? <p className="voice-error" role="alert">This audio could not be played. Try again when it is available.</p> : null}
+    <audio ref={audio} preload="none" hidden
+      onLoadedMetadata={event => syncPosition(event.currentTarget)}
+      onDurationChange={event => syncPosition(event.currentTarget)}
+      onTimeUpdate={event => syncPosition(event.currentTarget)}
+      onSeeked={event => syncPosition(event.currentTarget)}
+      onPlaying={event => {
+        const source = currentSource.current;
+        if (!source || source.disabled || source.attempt?.interrupted) { event.currentTarget.pause(); return; }
+        if (event.currentTarget.paused || source.failed) return;
+        syncPosition(event.currentTarget);
+        setPhase("playing");
+      }}
+      onPause={event => {
+        if (!event.currentTarget.paused || event.currentTarget.ended) return;
+        syncPosition(event.currentTarget);
+        setPhase(current => current === "playing" ? "idle" : current);
+      }}
+      onEnded={event => { syncPosition(event.currentTarget); setPhase("ended"); }}
+      onError={event => {
+        const source = currentSource.current;
+        if (!source?.url) return;
+        source.failed = true;
+        if (!event.currentTarget.paused) event.currentTarget.pause();
+        setPosition(emptyPosition);
+        setPhase("error");
+      }} />
+    <button className="voice-player-toggle" type="button" aria-label={controlLabel} aria-disabled={loading || undefined} disabled={disabled}
+      onClick={() => { if (!loading) void togglePlayback(); }}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        {playbackIcons[failed ? "ended" : phase]}
+      </svg>
+    </button>
+    <div className="voice-player-details">
+      <div className="voice-player-heading"><strong>Voice note</strong>{sizeLabel ? <span>{sizeLabel}</span> : null}</div>
+      <div className="voice-player-rail">
+        <input type="range" min={0} max={duration || 1} step="any" value={elapsed} style={progressStyle}
+          aria-label="Playback position" aria-valuetext={duration && !failed ? timeLabel : "Duration unavailable"}
+          disabled={disabled || loading || failed || !duration}
+          onChange={event => { if (audio.current) seek(audio.current, event.currentTarget.valueAsNumber); }} />
+        <span className={failed ? "voice-player-failed" : undefined} aria-hidden="true">{loading ? "Loading…" : failed ? "Playback failed" : timeLabel}</span>
+      </div>
+      <span className="voice-sr-only" role="status">{loading ? "Loading audio." : failed ? "Audio could not be played." : ""}</span>
+    </div>
   </div>;
 }

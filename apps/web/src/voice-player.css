@@ -1,0 +1,126 @@
+.voice-playback {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+}
+
+.voice-player-toggle {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--green) 65%, var(--accent));
+  color: var(--on-accent);
+}
+
+.voice-player-toggle:hover:not(:disabled, [aria-disabled="true"]) {
+  background: var(--green);
+}
+
+.voice-player-toggle[aria-disabled="true"] {
+  cursor: wait;
+}
+
+.voice-player-toggle svg {
+  width: 20px;
+  height: 20px;
+}
+
+.voice-player-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.voice-player-heading strong {
+  font-size: 16px;
+  letter-spacing: -.025em;
+}
+
+.voice-player-heading span,
+.voice-player-rail span {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.voice-player-rail {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.voice-player-rail .voice-player-failed {
+  color: var(--danger);
+}
+
+.voice-player-rail input {
+  --voice-track: color-mix(in srgb, var(--green) 22%, var(--line));
+  --voice-track-fill: linear-gradient(to right, var(--green) var(--voice-progress, 0%), var(--voice-track) var(--voice-progress, 0%));
+  appearance: none;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.voice-player-rail input:disabled {
+  cursor: default;
+}
+
+.voice-player-rail input::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 4px;
+  background: var(--voice-track-fill);
+}
+
+.voice-player-rail input::-moz-range-track {
+  height: 4px;
+  border-radius: 4px;
+  background: var(--voice-track-fill);
+}
+
+.voice-player-rail input::-webkit-slider-thumb {
+  appearance: none;
+  width: 10px;
+  height: 10px;
+  margin-top: -3px;
+  border-radius: 50%;
+  background: var(--green);
+}
+
+.voice-player-rail input::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--green);
+}
+
+.voice-player-rail input:disabled::-webkit-slider-thumb {
+  visibility: hidden;
+}
+
+.voice-player-rail input:disabled::-moz-range-thumb {
+  visibility: hidden;
+}
+
+@media (max-width: 600px) {
+  .voice-player-rail { gap: 7px; }
+}
+
+@media (forced-colors: active) {
+  .voice-player-toggle { border: 1px solid ButtonText; }
+  .voice-player-rail input { appearance: auto; }
+}
