@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### 0.9.5 — Recording duration and a clearer voice recorder
+
+- The Android recorder shows a recording heading, a live level meter and a rounded Stop and save button.
+- Opening the saved chat briefly highlights the recording. New voice notes show their duration before playback and retain it after sync. Older recordings without a saved duration can read it during playback.
+- On compact screens the message menu contains Delete. Chat timestamps omit seconds, and voice file size is available in message details.
+
 ### 0.9.4 — Open the saved recording and show feedback in the chat
 
 - After saving a recording from the Android launcher, the recorder shows a three-second countdown and opens the chat containing that recording. Open the chat immediately or press Back to stay out of the chat.

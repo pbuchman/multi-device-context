@@ -92,12 +92,12 @@ update a privately signed installation.
 
 Set an explicit positive `MDC_ANDROID_VERSION_CODE` for every device build and
 increase it for each update. It is not automatically incremented. Keep the
-application ID and signing key unchanged. Version 0.9.4 uses code 33, above 0.9.3/code 32, 0.9.2/code 31, 0.9.1/code 30, 0.9.0/code 29, 0.8.1/code 28,
+application ID and signing key unchanged. Version 0.9.5 uses code 34, above 0.9.4/code 33, 0.9.3/code 32, 0.9.2/code 31, 0.9.1/code 30, 0.9.0/code 29, 0.8.1/code 28,
 0.8.0/code 27 and 0.7.4/code 26. Earlier compatible signed codes 15–23 also remain eligible
 for an in-place upgrade with the same key; do not reuse a published code.
 
 ```sh
-export MDC_ANDROID_VERSION_CODE=33
+export MDC_ANDROID_VERSION_CODE=34
 pnpm --filter @mdc/mobile android:release
 ```
 
@@ -214,7 +214,8 @@ after switching to navigation. Keep the account that made the recording signed i
 3. Tap **Stop and save**. Once the audio is saved on the device, a three-second
    countdown starts. The app then opens the chat containing the recording.
    Tap **Open chat now** to skip the countdown, or use Android Back to dismiss
-   the recorder and keep the saved note. Audio can sync later.
+   the recorder and keep the saved note. The chat briefly highlights the recording
+   and shows its duration before playback. Tap **Play** to listen. Audio can sync later.
 
 ### Use a steering-wheel button
 
