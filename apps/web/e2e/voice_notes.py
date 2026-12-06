@@ -81,7 +81,7 @@ def check_compact_voice_layout(browser):
                 assert inset >= 8, (name, label, inset)
             play.tap()
             player = card.locator("audio")
-            expect(player).to_be_in_viewport(ratio=1)
+            expect(card.get_by_role("slider")).to_be_in_viewport(ratio=1)
             page.wait_for_function("element => element.readyState >= 2", arg=player.element_handle())
             if screenshots:
                 page.screenshot(path=Path(screenshots) / f"{name}-playback.png")
@@ -93,6 +93,7 @@ with sync_playwright() as playwright:
     context = browser.new_context(viewport={"width": 1200, "height": 760}, permissions=["microphone"])
     page = context.new_page()
     uploads = {}
+    fail_next_download = set()
     retries = []
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -118,7 +119,11 @@ with sync_playwright() as playwright:
             retries.append(key)
             route.fulfill(json={"contextId": context_id, "itemId": source_id})
         elif request.method == "GET" and resource == "items" and action == ["content"]:
-            route.fulfill(body=uploads[key], content_type="audio/webm")
+            if key in fail_next_download:
+                fail_next_download.remove(key)
+                route.fulfill(status=503, body="Audio temporarily unavailable")
+            else:
+                route.fulfill(body=uploads[key], content_type="audio/webm")
         else:
             raise AssertionError(f"Unexpected synthetic request {request.method} {url.path}")
 
@@ -152,11 +157,20 @@ with sync_playwright() as playwright:
     expect(page.get_by_text("Transcription in progress", exact=True)).to_have_count(0)
     source_row.get_by_role("button", name=re.compile("Play voice note")).press("Enter")
     player = source_row.locator("audio")
-    expect(player).to_be_visible()
-    page.wait_for_function("element => element.currentTime > 0 && !element.paused", arg=player.element_handle())
-    page.wait_for_function("element => Number.isFinite(element.duration) && element.seekable.length > 0", arg=player.element_handle())
-    seek_time, duration = player.evaluate("el => { el.pause(); el.currentTime = el.duration / 2; return [el.currentTime, el.duration]; }")
-    assert 0.2 < seek_time and abs(seek_time - duration / 2) < 0.1, (seek_time, duration)
+    slider = source_row.get_by_role("slider")
+    expect(slider).to_be_visible()
+    page.wait_for_function("el => el.currentTime > 0 && !el.paused", arg=player.element_handle())
+    source_row.get_by_role("button", name=re.compile("Pause voice note")).click()
+    assert player.evaluate("el => el.paused")
+    source_row.get_by_role("button", name=re.compile("Play voice note")).click()
+    page.wait_for_function("el => el.ended", arg=player.element_handle())
+    expect(slider).to_be_enabled()
+    source_row.get_by_role("button", name=re.compile("Replay voice note")).click()
+    page.wait_for_function("el => el.currentTime > 0 && !el.paused", arg=player.element_handle())
+    source_row.get_by_role("button", name=re.compile("Pause voice note")).click()
+    slider.press("Home")
+    slider.press("ArrowRight")
+    page.wait_for_function("el => el.currentTime > 0 && !el.seeking && el.paused", arg=player.element_handle())
     with page.expect_response(lambda response: response.status == 201 and "/voice-notes/" in response.url):
         context.set_offline(False)
     expect(source_row.locator(".voice-detail")).to_have_count(0)
@@ -189,21 +203,66 @@ with sync_playwright() as playwright:
     note.get_by_role("button", name="Retry transcription").press("Enter")
     expect(note).to_be_focused()
     expect(note.get_by_text("Retry requested.", exact=True)).to_be_visible()
+    expect(note.get_by_role("button", name="Save audio file")).to_be_visible()
     assert retries == [key]
     assert page.evaluate("([chat, source]) => window.mdcVoiceTest.claim(chat, source)", key) == note_id
     expect(note.get_by_text("Transcription in progress", exact=True)).to_be_visible()
     assert page.evaluate("([chat, source]) => window.mdcVoiceTest.finish(chat, source, true)", key) == note_id
     expect(note.get_by_text("To jest przykładowa transkrypcja.", exact=True)).to_be_visible()
-    note.get_by_role("button", name="Copy transcript").press("Enter")
+    opener = note.get_by_role("button", name="Copy", exact=True)
+    expect(opener).to_have_attribute("aria-expanded", "false")
+    expect(page.get_by_role("menu")).to_have_count(0)
+    opener.press("Enter")
+    transcript = page.get_by_role("menuitem", name="Copy transcript")
+    expect(transcript).to_be_focused()
+    transcript.press("Enter")
+    expect(opener).to_be_focused()
     assert page.evaluate("window.mdcCopiedText") == "To jest przykładowa transkrypcja."
     assert note_id == key[1]
     second_note_id = page.evaluate("([chat, source]) => window.mdcVoiceTest.claim(chat, source)", second_key)
     assert second_note_id == second_key[1]
     expect(second_source.get_by_text("Transcription in progress", exact=True)).to_be_visible()
+    fail_next_download.add(second_key)
+    second_source.get_by_role("button", name=re.compile("Play voice note")).click()
+    retry_playback = second_source.get_by_role("button", name=re.compile("Retry", re.I))
+    expect(retry_playback).to_be_visible()
+    retry_playback.click()
+    page.wait_for_function("el => el.currentTime > 0", arg=second_source.locator("audio").element_handle())
     expect(page.locator("article.item-card")).to_have_count(2)
     expect(textbox).to_have_value("Keep my separate draft")
+    screenshots = os.environ.get("MDC_VOICE_LAYOUT_SCREENSHOTS")
+    if screenshots:
+        Path(screenshots).mkdir(parents=True, exist_ok=True)
+        expect(page.locator(".toast")).to_be_hidden()
+    for width in (320, 390, 1200):
+        page.set_viewport_size({"width": width, "height": 720})
+        note.scroll_into_view_if_needed()
+        opener.click()
+        menu = page.get_by_role("menu")
+        expect(menu).to_be_in_viewport(ratio=1)
+        buttons = [opener, note.get_by_role("button", name=re.compile("^Delete")), note.get_by_role("button", name=re.compile("^Options"))]
+        bounds = [b.bounding_box() for b in buttons]
+        assert max(box["y"] for box in bounds) - min(box["y"] for box in bounds) <= 2, (width, bounds)
+        if screenshots:
+            page.screenshot(path=Path(screenshots) / f"voice-copy-{width}.png")
+        transcript.press("ArrowDown")
+        audio_option = menu.get_by_role("menuitem", name=re.compile("Copy voice note"))
+        expect(audio_option).to_be_focused()
+        expect(audio_option).to_have_attribute("aria-disabled", "true")
+        audio_option.press("Enter")
+        expect(menu).to_be_visible()
+        audio_option.press("ArrowDown")
+        save = menu.get_by_role("menuitem", name="Save audio file")
+        expect(save).to_be_focused()
+        save.press("Escape")
+        expect(menu).to_have_count(0)
+        expect(opener).to_be_focused()
+    opener.click()
+    page.get_by_role("menuitem", name="Save audio file").click()
+    page.wait_for_function("window.mdcSavedAudio?.size > 0")
+    assert page.evaluate("window.mdcSavedAudio.size") == len(uploads[key])
     assert not errors, errors
     check_compact_voice_layout(browser)
     browser.close()
 
-print("Voice notes: keyboard, frozen chat, two Chromium recordings, offline playback/seek, raw upload, delayed claim, retry, inline transcription and compact phone/car layouts passed")
+print("Voice notes: Chromium capture, offline playback, pause/resume, seek, replay, download retry, transcription, copy menu, audio export and responsive layouts passed")

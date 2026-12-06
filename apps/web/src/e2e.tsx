@@ -260,7 +260,10 @@ const services: WorkspaceServices = {
   drain: drainVoice,
   async copyText(text) { Object.assign(window, { mdcCopiedText: text }); },
   async copyFile() {},
-  async saveFile() { return true; },
+  async saveFile(file) {
+    if (voiceFixture) Object.assign(window, { mdcSavedAudio: { size: file.bytes.length } });
+    return true;
+  },
   async signOut() {},
 };
 
