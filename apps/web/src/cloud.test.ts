@@ -142,6 +142,8 @@ describe("voice upload", () => {
       const row = { ...textRecord, voiceNote: true as const, bytes: Uint8Array.of(42), content: { kind: "attachment" as const, name: "Voice note.ogg", contentType: "audio/ogg", size: 1 } };
       await cloud.publish(row);
       expect(fetcher).toHaveBeenCalledWith(`/api/contexts/${contextId}/voice-notes/${itemId}?new=1`, expect.objectContaining({ method: "PUT", headers: { authorization: "Bearer synthetic-token", "content-type": "audio/ogg" }, body: row.bytes.buffer }));
+      await cloud.publish({ ...row, durationMs: 9023 });
+      expect(fetcher).toHaveBeenLastCalledWith(`/api/contexts/${contextId}/voice-notes/${itemId}?new=1&durationMs=9023`, expect.objectContaining({ method: "PUT" }));
       fetcher.mockResolvedValueOnce(new Response(JSON.stringify({ contextId, itemId: contextId }), { status: 201 }));
       await expect(cloud.publish(row)).rejects.toThrow("Voice upload was not confirmed");
     } finally { vi.unstubAllGlobals(); await deleteApp(app); }

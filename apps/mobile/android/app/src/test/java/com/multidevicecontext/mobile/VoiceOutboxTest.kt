@@ -1,6 +1,7 @@
 package com.multidevicecontext.mobile
 
 import java.util.UUID
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -27,6 +28,7 @@ class VoiceOutboxTest {
         val saved = outbox.commit(capture)
         val restored = VoiceOutbox(root) {}
         assertEquals(listOf(saved), restored.entries(owner))
+        assertNull(restored.entries(owner).single().durationMs)
         assertTrue(restored.entries(owner.copy(uid = "someone-else")).isEmpty())
         assertTrue(restored.entries(owner.copy(deviceId = UUID.randomUUID().toString())).isEmpty())
         assertNull(restored.find(owner, UUID.randomUUID().toString(), capture.itemId))
@@ -39,10 +41,30 @@ class VoiceOutboxTest {
         val root = folder.newFolder()
         val outbox = VoiceOutbox(root) {}
         outbox.prepare(capture).writeBytes(byteArrayOf(1))
-        outbox.updateFailure(outbox.commit(capture), true)
+        outbox.updateFailure(outbox.commit(capture, durationMs = 1_234), true)
         val restored = VoiceOutbox(root) {}
         assertTrue(restored.entries(owner).single().failed)
         restored.updateFailure(restored.entries(owner).single(), false)
-        assertFalse(VoiceOutbox(root) {}.entries(owner).single().failed)
+        val retried = VoiceOutbox(root) {}.entries(owner).single()
+        assertFalse(retried.failed)
+        assertEquals(1_234, retried.durationMs)
+    }
+
+    @Test fun invalidOptionalDurationDoesNotDiscardQueuedAudio() {
+        val root = folder.newFolder()
+        val outbox = VoiceOutbox(root) {}
+        val audio = byteArrayOf(1)
+        outbox.prepare(capture).writeBytes(audio)
+        val saved = outbox.commit(capture)
+        val manifest = outbox.audio(saved).resolveSibling("voice.json")
+        val legacy = JSONObject(manifest.readText())
+        assertFalse(legacy.has("durationMs"))
+        for (invalid in listOf(0, -100, 1.5, "1234")) {
+            manifest.writeText(legacy.put("durationMs", invalid).toString())
+            val restored = VoiceOutbox(root) {}
+            val entry = restored.entries(owner).single()
+            assertNull(entry.durationMs)
+            assertArrayEquals(audio, restored.read(entry, 0, 1))
+        }
     }
 }

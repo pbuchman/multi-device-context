@@ -44,8 +44,13 @@ internal data class VoiceCapture(val owner: VoiceOwner, val destination: VoiceDe
         require(UUID.fromString(itemId).toString() == itemId && createdAt > 0)
     }
 }
-internal data class VoiceEntry(val capture: VoiceCapture, val size: Long, val failed: Boolean = false) {
-    init { require(size in 1..NativePolicy.MAX_FILE) }
+internal data class VoiceEntry(
+    val capture: VoiceCapture, val size: Long, val failed: Boolean = false, val durationMs: Int? = null,
+) {
+    init {
+        require(size in 1..NativePolicy.MAX_FILE)
+        require(durationMs == null || durationMs > 0)
+    }
 }
 
 /** Stage audio and metadata together, and expose an entry only after the parent directory is synced. */
@@ -78,10 +83,10 @@ internal class VoiceOutbox(private val root: File, private val syncDirectory: (F
         staged(capture.itemId).deleteRecursively()
     }
 
-    @Synchronized fun commit(capture: VoiceCapture): VoiceEntry {
+    @Synchronized fun commit(capture: VoiceCapture, durationMs: Int? = null): VoiceEntry {
         val staging = staged(capture.itemId)
         val file = audio(staging)
-        val entry = VoiceEntry(capture, file.length())
+        val entry = VoiceEntry(capture, file.length(), durationMs = durationMs)
         RandomAccessFile(file, "rw").use { it.fd.sync() }
         writeMetadata(staging, entry)
         val destination = committed(capture.itemId)
@@ -131,7 +136,7 @@ internal class VoiceOutbox(private val root: File, private val syncDirectory: (F
             .put("contextId", capture.destination.contextId).put("createsContext", capture.destination.createsContext)
             .put("originDeviceId", capture.destination.originDeviceId)
             .put("itemId", capture.itemId).put("createdAt", capture.createdAt)
-            .put("size", entry.size).put("failed", entry.failed)
+            .put("size", entry.size).put("failed", entry.failed).put("durationMs", entry.durationMs)
         val temporary = File(directory, "voice.json.tmp")
         FileOutputStream(temporary).use { it.write(metadata.toString().toByteArray()); it.fd.sync() }
         check(temporary.renameTo(File(directory, "voice.json")))
@@ -150,6 +155,7 @@ internal class VoiceOutbox(private val root: File, private val syncDirectory: (F
         )
         val size = value.getLong("size")
         require(capture.itemId == directory.name && audio(directory).isFile && audio(directory).length() == size)
-        return VoiceEntry(capture, size, value.optBoolean("failed"))
+        val durationMs = (value.opt("durationMs") as? Int)?.takeIf { it > 0 }
+        return VoiceEntry(capture, size, value.optBoolean("failed"), durationMs)
     }
 }

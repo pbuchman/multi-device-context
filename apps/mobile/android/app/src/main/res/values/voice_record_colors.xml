@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="voice_record_button">#B4232D</color>
+    <color name="voice_record_background">#FEFEFD</color>
+    <color name="voice_record_text">#202822</color>
+    <color name="voice_record_status">#58665B</color>
+    <color name="voice_record_level">#28764C</color>
+    <color name="voice_record_button">#273D2D</color>
+    <color name="voice_record_on_button">#FFFFFF</color>
     <color name="voice_record_indicator">#B4232D</color>
     <color name="voice_saved_background">#FAFAFA</color>
     <color name="voice_saved_green">#227842</color>

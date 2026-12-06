@@ -72,7 +72,7 @@ export class VoiceStore {
     if (existing && existing.deviceId !== identity.deviceId) throw new BackendConflictError();
     return { refs, record, source: source!.exists, existing, device: { id: policy.id, name: policy.name } };
   }
-  async put(identity: DeviceIdentity, contextId: string, itemId: string, createsContext: boolean, type: string, stream: Readable) {
+  async put(identity: DeviceIdentity, contextId: string, itemId: string, createsContext: boolean, type: string, stream: Readable, durationMs?: number) {
     await this.db.runTransaction(tx => this.target(tx, identity, contextId, itemId, createsContext));
     const { file, size, digest } = await spool(stream);
     try {
@@ -86,7 +86,9 @@ export class VoiceStore {
           if (existing?.state === "discarding") return "wait" as const;
           if (existing && existing.state !== "uploading") throw new BackendNotFoundError();
           if (existing && (existing.recoverAt ?? 0) > Date.now()) return "wait" as const;
+          const storedDuration = existing?.durationMs ?? durationMs;
           const job: VoiceJob = {
+            ...(storedDuration !== undefined ? { durationMs: storedDuration } : {}),
             uid: identity.uid, deviceId: identity.deviceId, contextId, itemId, createsContext, digest, size, type,
             state: "uploading", uploadId: existing?.uploadId ?? randomUUID(),
             recoverAt: Date.now() + uploadLease, lease: randomUUID(),
@@ -134,6 +136,7 @@ export class VoiceStore {
       if (record) tx.update(refs.parent, { updatedAt: now });
       else tx.create(refs.parent, { title: defaultVoiceTitle, createdAt: now, updatedAt: now, deleting: false, originDeviceId: device.id, firstItemId: job.itemId, ready: true, titleState: "fallback" });
       tx.create(refs.item, { content: { kind: "attachment", name: `Voice note.${voiceFormats[job.type]}`, contentType: job.type, size: job.size }, voiceNote: true,
+        ...(job.durationMs !== undefined ? { durationMs: job.durationMs } : {}),
         transcription: { state: "queued" }, ready: true, deleting: false, createdAt: now, device });
       tx.update(refs.job, { state: "queued", dueAt: Date.now(), pendingSince: Date.now(), recoverAt: FieldValue.delete(), lease: FieldValue.delete() });
     });

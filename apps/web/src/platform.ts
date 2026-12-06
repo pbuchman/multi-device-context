@@ -12,6 +12,7 @@ export type NativePlatform = Omit<DesktopBridge, "version" | "platform" | "getLa
     signOut(reviewedNativeIds?: readonly string[]): Promise<void>;
   };
 export type PlatformAdapter = {
+  getHour12?(): Promise<boolean>;
   voice?: NativeVoiceBridge;
   kind: "browser" | "desktop" | "android";
   native?: NativePlatform;

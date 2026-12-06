@@ -88,6 +88,73 @@ def check_compact_voice_layout(browser):
             assert not errors, errors
 
 
+def check_saved_shortcut(browser):
+    screenshots = os.environ.get("MDC_VOICE_LAYOUT_SCREENSHOTS")
+    for locale, preference, motion, theme, forced_colors, expected_time in (
+        ("en-US", "", "no-preference", "light", "none", r"6:05\s*PM"),
+        ("en-US", "&system24", "reduce", "dark", "none", r"18:05"),
+        ("en-GB", "", "no-preference", "light", "none", r"18:05"),
+        ("en-GB", "", "reduce", "light", "active", r"18:05"),
+    ):
+        with browser.new_context(
+            viewport={"width": 393, "height": 740}, has_touch=True, is_mobile=True,
+            locale=locale, reduced_motion=motion, color_scheme=theme, forced_colors=forced_colors,
+        ) as context:
+            page = context.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.on("console", lambda message: errors.append(message.text) if message.type in ("warning", "error") else None)
+            page.goto(f"{BASE_URL}&android&shortcut{preference}", wait_until="networkidle")
+            expect(page).to_have_title("Contexts · UI test")
+            expect(page.get_by_role("heading", name="New chat")).to_be_visible()
+            page.keyboard.press("Tab")
+            identity = page.evaluate("window.mdcVoiceTest.savedShortcut()")
+            row = page.locator(f'article[data-item-id="{identity["itemId"]}"]')
+            other = page.locator(f'article[data-item-id="{identity["otherId"]}"]')
+            card = row.locator(".voice-card")
+            expect(row).to_be_focused()
+            expect(row).to_have_css("outline-style", "none")
+            expect(row).to_have_attribute("data-saved-highlight", "")
+            expect(page.locator("article[data-saved-highlight]")).to_have_count(1)
+            regular_fill = other.locator(".voice-card").evaluate("element => getComputedStyle(element).backgroundColor")
+            expect(card).not_to_have_css("background-color", regular_fill)
+            styles = card.evaluate("element => { const style = getComputedStyle(element); return [style.outlineStyle, style.boxShadow]; }")
+            assert styles == ["none", "none"], styles
+            if motion == "reduce":
+                expect(card).to_have_css("transition-duration", "0s")
+            expect(row).to_be_in_viewport(ratio=1)
+            expect(row.locator(".voice-player-time")).to_have_text("0:18")
+            expect(other.locator(".voice-player-time")).to_have_text("—:—")
+            expect(row.locator(".voice-card").get_by_text("Voice note", exact=True)).to_have_count(0)
+            expect(row.get_by_text("2 KB", exact=True)).to_have_count(0)
+            expect(row.locator(".item-meta time")).to_have_text(re.compile(f"^{expected_time}$"))
+            expect(other.get_by_role("button", name=re.compile(r"Play voice note .*Recording 1$"))).to_be_visible()
+            play = row.get_by_role("button", name=re.compile(r"Play voice note .*Recording 2$"))
+            expect(play).to_have_accessible_description("Duration 0:18")
+            assert row.locator("audio").get_attribute("src") is None
+            assert page.evaluate("window.mdcVoiceTest.shortcutReads()") == 0
+            assert page.evaluate("window.mdcVoiceTest.shortcutAcknowledged()") == {k: identity[k] for k in ("contextId", "itemId")}
+            if screenshots and preference:
+                page.screenshot(path=Path(screenshots) / "saved-shortcut-highlight.png")
+
+            expect(page.locator("article[data-saved-highlight]")).to_have_count(0, timeout=3000)
+            expect(row).to_be_focused()
+            expect(row).to_have_css("outline-style", "none")
+            expect(card).to_have_css("background-color", regular_fill)
+            page.keyboard.press("Tab")
+            expect(play).to_be_focused()
+            expect(play).to_have_css("outline-style", "solid")
+            expect(page.locator("article[data-shortcut-focus]")).to_have_count(0)
+            expect(row.get_by_role("button", name=re.compile("^Delete"))).to_have_count(0)
+            row.get_by_role("button", name=re.compile("^Options")).tap()
+            dialog = page.get_by_role("dialog")
+            expect(dialog.get_by_text("2 KB", exact=True)).to_be_visible()
+            expect(dialog.get_by_role("button", name="Delete message…")).to_be_visible()
+            if screenshots and preference:
+                page.screenshot(path=Path(screenshots) / "saved-shortcut-more.png")
+            assert not errors, errors
+
+
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
     context = browser.new_context(viewport={"width": 1200, "height": 760}, permissions=["microphone"])
@@ -106,7 +173,9 @@ with sync_playwright() as playwright:
         assert request.headers["authorization"] == "Bearer synthetic-voice-token"
         if request.method == "PUT" and resource == "voice-notes" and not action:
             creates_context = not any(previous[0] == context_id for previous in uploads)
-            assert parse_qs(url.query) == {"new": ["1" if creates_context else "0"]}
+            params = parse_qs(url.query)
+            assert int(params.pop("durationMs")[0]) > 0
+            assert params == {"new": ["1" if creates_context else "0"]}
             audio = request.post_data_buffer
             assert audio and len(audio) > 1024
             assert request.headers["content-type"] == "audio/webm"
@@ -149,11 +218,15 @@ with sync_playwright() as playwright:
     expect(page.get_by_text("Saved on this device · waiting for a connection")).to_be_visible()
     expect(textbox).to_have_value("Keep my separate draft")
     pending = page.evaluate("window.mdcVoiceTest.pending()")
-    assert len(pending) == 1 and pending[0]["size"] > 1024
+    assert len(pending) == 1 and pending[0]["size"] > 1024 and pending[0]["durationMs"] > 0
     source = pending[0]
     key = (source["contextId"], source["itemId"])
     source_row = page.locator(f'[data-item-id="{key[1]}"]')
     assert not uploads
+    seconds = source["durationMs"] // 1_000
+    formatted_duration = f"{seconds // 60}:{seconds % 60:02}" if seconds else "<0:01"
+    expect(source_row.locator(".voice-player-time")).to_have_text(formatted_duration)
+    assert source_row.locator("audio").get_attribute("src") is None
     expect(page.get_by_text("Transcription in progress", exact=True)).to_have_count(0)
     source_row.get_by_role("button", name=re.compile("Play voice note")).press("Enter")
     player = source_row.locator("audio")
@@ -246,7 +319,13 @@ with sync_playwright() as playwright:
         opener.click()
         menu = page.get_by_role("menu")
         expect(menu).to_be_in_viewport(ratio=1)
-        buttons = [opener, note.get_by_role("button", name=re.compile("^Delete")), note.get_by_role("button", name=re.compile("^Options"))]
+        delete = note.get_by_role("button", name=re.compile("^Delete"))
+        buttons = [opener, note.get_by_role("button", name=re.compile("^Options"))]
+        if width == 1200:
+            expect(delete).to_be_visible()
+            buttons.append(delete)
+        else:
+            expect(delete).to_have_count(0)
         bounds = [b.bounding_box() for b in buttons]
         assert max(box["y"] for box in bounds) - min(box["y"] for box in bounds) <= 2, (width, bounds)
         if screenshots:
@@ -269,6 +348,7 @@ with sync_playwright() as playwright:
     assert page.evaluate("window.mdcSavedAudio.size") == len(uploads[key])
     assert not errors, errors
     check_compact_voice_layout(browser)
+    check_saved_shortcut(browser)
     browser.close()
 
-print("Voice notes: Chromium capture, offline playback, pause/resume, seek, replay, download retry, transcription, copy menu, audio export and responsive layouts passed")
+print("Voice notes: Chromium capture, immediate duration, playback, transcription, copy and export, compact details, and keyboard-accessible shortcut highlight passed")

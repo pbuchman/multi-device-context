@@ -27,5 +27,12 @@ it("returns authoritative acceptance and authenticates before reading voice byte
     const response = await app.inject({ ...request, headers: { ...request.headers, authorization: "Bearer test" } });
     expect(response.statusCode).toBe(201);
     expect(put).toHaveBeenCalledTimes(1);
+    const upload = (suffix: string) => app.inject({ ...request, url: url + suffix, headers: { ...request.headers, authorization: "Bearer test" } });
+    expect((await upload("&durationMs=9023")).statusCode).toBe(201);
+    expect(put.mock.lastCall?.at(-1)).toBe(9023);
+    for (const suffix of ["&durationMs=", "&durationMs=-5", "&durationMs=0", "&durationMs=3.7", "&durationMs=4&durationMs=5", "&durationMs=9007199254740992", "&other=1"]) {
+      expect((await upload(suffix)).statusCode).toBe(400);
+    }
+    expect(put).toHaveBeenCalledTimes(2);
   } finally { await app.close(); }
 });

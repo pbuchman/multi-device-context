@@ -67,6 +67,9 @@ class MdcNativePlugin:Plugin() {
   transferGeneration++
   background(call) {exports.invalidate();call.resolve()}
  }
+ @PluginMethod fun getHour12(call: PluginCall) {
+  call.resolve(JSObject().put("hour12", !android.text.format.DateFormat.is24HourFormat(context)))
+ }
  @PluginMethod fun getDevice(call:PluginCall) {
   val id=prefs.getString("deviceId",null) ?: UUID.randomUUID().toString().also { prefs.edit().putString("deviceId",it).commit() }
   call.resolve(JSObject().put("id",id).put("name","${Build.MANUFACTURER} ${Build.MODEL}".take(80)))

@@ -11,6 +11,7 @@ export type NativeFileRef = { id: string; name: string; contentType: string; siz
 type NativeSnapshot = { text?: string; files: NativeFileRef[] };
 type NativeRequest = NativeSnapshot & { id: string; capturedAt: number };
 export interface MdcNativePlugin {
+  getHour12(): Promise<{ hour12: boolean }>;
   getDevice(): Promise<{ id: string; name: string }>;
   exchangeInstallationSession(options: { accessToken: string }): Promise<unknown>;
   openAccessPanel(options: { deviceId: string }): Promise<void>;
@@ -187,6 +188,7 @@ export async function createAndroidAdapter({ plugin, voice, app, convertFileSrc,
     return UpdateStateSchema.parse(result);
   }
   return {
+    getHour12: async () => (await plugin.getHour12()).hour12,
     kind: "android", dispose, ...(voice ? { voice } : {}),
     exchangeSession: async accessToken => { const expected = generation; ensureCurrent(expected); const value = await plugin.exchangeInstallationSession({ accessToken }); ensureCurrent(expected); return value; },
     openAccessPanel: async deviceId => { ensureCurrent(); await plugin.openAccessPanel({ deviceId: IdSchema.parse(deviceId) }); },

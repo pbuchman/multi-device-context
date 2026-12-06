@@ -149,6 +149,7 @@ function itemFromDocument(contextId: Id, document: QueryDocumentSnapshot<Documen
     id: document.id as Id,
     contextId,
     ...(voiceNote ? { voiceNote: true } : {}),
+    ...(voiceNote && Number.isSafeInteger(data.durationMs) && data.durationMs > 0 ? { durationMs: data.durationMs as number } : {}),
     ...(transcription?.success ? { transcription: transcription.data } : {}),
     content: content.data.kind === "attachment" ? { ...content.data, contentType: content.data.contentType.toLowerCase() } : content.data,
     device: device.data,
@@ -378,6 +379,7 @@ export class FirebaseCloud {
     }
     const { contextId, itemId } = record;
     const response = await this.#api(`/api/contexts/${contextId}/voice-notes/${itemId}`, "PUT", undefined, {
+      ...(record.durationMs !== undefined ? { durationMs: record.durationMs } : {}),
       bytes: record.bytes, mime: record.content.contentType, createsContext: record.createsContext,
     });
     const receipt = await response.json().catch(() => undefined);
@@ -426,7 +428,7 @@ export class FirebaseCloud {
   }
 
   async #api(path: string, method: "GET" | "POST" | "DELETE" | "PATCH" | "PUT", body?: unknown,
-    binary?: { bytes: Uint8Array; mime: string; createsContext: boolean }): Promise<Response> {
+    binary?: { bytes: Uint8Array; mime: string; createsContext: boolean; durationMs?: number }): Promise<Response> {
     this.#current();
     const token = await this.accessToken().catch(error => {
       const failure = cloudFailure(error);
@@ -434,7 +436,12 @@ export class FirebaseCloud {
       throw new PublishFailure("Sign in again to continue", false, 0, { category: "auth" });
     });
     this.#current();
-    const url = apiUrl(path) + (binary ? `?new=${binary.createsContext ? 1 : 0}` : "");
+    const params = new URLSearchParams();
+    if (binary) {
+      params.set("new", binary.createsContext ? "1" : "0");
+      if (binary.durationMs !== undefined) params.set("durationMs", String(binary.durationMs));
+    }
+    const url = apiUrl(path) + (binary ? `?${params}` : "");
     const response = await fetch(url, {
       method, ...(path.startsWith("/api/voice/") || path.includes("/voice-notes/") ? { signal: this.#http.signal } : {}),
       headers: { authorization: `Bearer ${token}`, ...(binary ? { "content-type": binary.mime } : body ? { "content-type": "application/json" } : {}) },

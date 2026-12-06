@@ -6,6 +6,7 @@ export type NativeVoiceItem = ItemIdentity & {
   contentType: string;
   size: number;
   name: string;
+  durationMs?: number;
   originDeviceId?: Id;
   createsContext?: boolean;
   status: "pending" | "uploading" | "paused" | "failed";
@@ -18,7 +19,7 @@ export type NativeVoiceState = {
   contextId?: Id;
   createdAt?: number;
   pending: NativeVoiceItem[];
-  accepted?: ItemIdentity[];
+  accepted?: Array<ItemIdentity & { durationMs?: number }>;
   savedChat?: ItemIdentity;
   heldItemIds?: Id[];
   reviewToken?: string;

@@ -3,6 +3,7 @@
     android:id="@+id/record_screen"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="@color/voice_record_background"
     android:fillViewport="true">
 
     <FrameLayout
@@ -19,20 +20,9 @@
             android:gravity="center"
             android:orientation="vertical">
 
-            <TextView
-                android:id="@+id/record_title"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:gravity="center"
-                android:text="@string/voice_record_note_title"
-                android:textAppearance="?android:attr/textAppearanceLarge"
-                android:textSize="28sp"
-                android:textStyle="bold" />
-
             <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="20dp"
                 android:gravity="center"
                 android:orientation="horizontal">
 
@@ -40,19 +30,33 @@
                     android:id="@+id/record_indicator"
                     android:layout_width="10dp"
                     android:layout_height="10dp"
-                    android:layout_marginEnd="8dp"
+                    android:layout_marginEnd="10dp"
                     android:background="@drawable/voice_record_indicator"
                     android:importantForAccessibility="no"
                     android:visibility="gone" />
 
                 <TextView
-                    android:id="@+id/record_status"
+                    android:id="@+id/record_title"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:accessibilityLiveRegion="polite"
                     android:gravity="center"
-                    android:textAppearance="?android:attr/textAppearanceMedium" />
+                    android:text="@string/voice_record_note_title"
+                    android:textAppearance="?android:attr/textAppearanceLarge"
+                    android:textColor="@color/voice_record_text"
+                    android:textSize="28sp"
+                    android:textStyle="bold" />
             </LinearLayout>
+
+            <TextView
+                android:id="@+id/record_status"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="20dp"
+                android:accessibilityLiveRegion="polite"
+                android:gravity="center"
+                android:textAppearance="?android:attr/textAppearanceMedium"
+                android:textColor="@color/voice_record_status" />
 
             <Chronometer
                 android:id="@+id/record_duration"
@@ -60,6 +64,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="14dp"
                 android:fontFamily="monospace"
+                android:textColor="@color/voice_record_text"
                 android:textSize="48sp"
                 android:visibility="gone" />
 
@@ -76,9 +81,15 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="24dp"
+                android:background="@drawable/voice_record_action"
+                android:backgroundTint="@null"
                 android:minHeight="56dp"
                 android:minWidth="240dp"
+                android:paddingHorizontal="16dp"
+                android:paddingVertical="8dp"
+                android:stateListAnimator="@null"
                 android:textAllCaps="false"
+                android:textColor="@color/voice_record_on_button"
                 android:textSize="17sp" />
         </LinearLayout>
 

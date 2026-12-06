@@ -1,16 +1,21 @@
-.voice-item {
-  container-type: inline-size;
-}
-
 .voice-item .voice-item-actions {
-  flex-wrap: wrap;
   gap: 4px;
+  padding-inline-start: 4px;
 }
 
 .voice-item-actions .item-meta {
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-align: right;
+  display: flex;
+  gap: 4px;
+}
+
+.voice-item-device {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.voice-item-actions time {
+  flex: none;
 }
 
 .voice-item-tools {
@@ -53,9 +58,8 @@
   height: 14px;
 }
 
-@container (max-width: 325px) {
-  .voice-item .voice-item-actions { gap: 0; }
-  .voice-item-actions .item-meta { flex: 1 0 100%; margin: 4px 0 0; }
+@media (max-width: 839px), (pointer: coarse) {
+  .voice-item-tools .voice-item-delete { display: none; }
 }
 
 .voice-copy-menu {
