@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="voice_title">Notatki głosowe</string>
+    <string name="voice_record">Nagraj notatkę głosową</string>
+    <string name="voice_stop">Zatrzymaj nagrywanie</string>
+    <string name="voice_recording">Nagrywanie notatki głosowej</string>
+    <string name="voice_starting">Uruchamianie mikrofonu…</string>
+    <string name="voice_saving">Zapisywanie notatki głosowej…</string>
+    <string name="voice_saved_duration">Notatka głosowa została zapisana po pięciu minutach.</string>
+    <string name="voice_saved_size">Notatka głosowa została zapisana po osiągnięciu limitu rozmiaru.</string>
+    <string name="voice_ready">Możesz nagrać notatkę w wybranym czacie.</string>
+    <string name="voice_open_to_choose">Otwórz Multi Device Context, aby się zalogować i wybrać czat.</string>
+    <string name="voice_open_mdc">Otwórz Multi Device Context</string>
+    <string name="voice_hands_free">Zezwalaj na nagrywanie bez użycia rąk z przypiętego skrótu</string>
+    <string name="voice_pin_shortcut">Przypnij skrót do nagrywania</string>
+    <string name="voice_toggle_shortcut">Rozpocznij lub zatrzymaj nagrywanie</string>
+    <string name="voice_microphone_denied">Zezwól na dostęp do mikrofonu, aby nagrywać notatki głosowe.</string>
+    <string name="voice_grant_before_shortcut">Aby włączyć skrót, nagraj notatkę i zezwól na dostęp do mikrofonu.</string>
+    <string name="voice_pin_unavailable">Nie udało się przypiąć skrótu na ekranie głównym.</string>
+    <string name="voice_allow_notification">Zezwól na powiadomienia o nagrywaniu</string>
+    <plurals name="voice_waiting_to_sync">
+        <item quantity="one">%d notatka głosowa czeka na synchronizację</item>
+        <item quantity="few">%d notatki głosowe czekają na synchronizację</item>
+        <item quantity="many">%d notatek głosowych czeka na synchronizację</item>
+        <item quantity="other">%d notatki głosowej czeka na synchronizację</item>
+    </plurals>
+</resources>

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 0.9.3 — Record a new note from the Android launcher
+
+- Touch and hold the Multi Device Context app icon and choose **Record note**, or drag the shortcut to your home screen. It starts recording in a new chat. Opening it again during a recording returns to the recorder.
+
 ### 0.9.2 — AI titles for voice conversations
 
 - Chats started with a voice note can use its completed transcript for a short AI title. Manual names take precedence. When AI titles are off or generation fails, the opening line of the transcript remains visible.

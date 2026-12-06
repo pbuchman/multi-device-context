@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="mdc-record-note"
+        android:shortcutShortLabel="@string/voice_record_note_shortcut"
+        android:icon="@drawable/ic_record_note_shortcut">
+        <intent
+            android:action="com.multidevicecontext.mobile.voice.RECORD_NOTE_NEW"
+            android:targetPackage="com.multidevicecontext.mobile"
+            android:targetClass="com.multidevicecontext.mobile.VoiceRecordActivity" />
+    </shortcut>
+</shortcuts>

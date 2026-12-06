@@ -26,8 +26,9 @@ whose notes include voice recording.
 Offline recordings stay with the account and device that made them. Reconnect
 with the workspace open to resume uploads in the browser or desktop app.
 Android can upload saved recordings in the background when it reconnects.
-See the [Android recording setup](android.md#recording-a-voice-note) for its
-launcher shortcut. If the browser or desktop app offers **Retry saving**, keep
+On Android, touch and hold the Multi Device Context icon and choose **Record note**
+to start a new chat by voice. You can also drag this shortcut onto your home screen.
+See the [Android recording setup](android.md#record-a-new-note-from-the-home-screen). If the browser or desktop app offers **Retry saving**, keep
 it open and retry the local save before closing it.
 
 ## Follow the transcription

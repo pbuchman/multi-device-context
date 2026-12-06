@@ -247,7 +247,7 @@ class VoiceShortcutActivity : VoiceLauncherActivity() {
     override val pinnedAction = true
 }
 
-private class VoiceInputMeter(context: Context, color: Int) : View(context) {
+internal class VoiceInputMeter(context: Context, color: Int) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
     private var level = 0f
 

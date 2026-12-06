@@ -43,6 +43,15 @@ internal class VoiceRuntime private constructor(private val context: Context) {
         val generation: Long,
         val selectionRevision: Long,
     )
+    internal data class NewChatPermit(val owner: VoiceOwner, val generation: Long, val credentialRevision: Long)
+    internal data class RecordingScreenState(
+        val itemId: String?,
+        val startedAt: Long?,
+        val saving: Boolean,
+        val needsLogin: Boolean,
+        val lastSavedItemId: String?,
+        val failed: Boolean,
+    )
     internal data class ReviewPermit(val owner: VoiceOwner, val generation: Long, val token: String)
 
     internal data class LevelObserver(
@@ -71,6 +80,8 @@ internal class VoiceRuntime private constructor(private val context: Context) {
     private var selectionRevision = 0L
     private var capture: VoiceCapture? = null
     private var phase = Phase.IDLE
+    private var startedAt: Long? = null
+    private var lastSavedItemId: String? = null
     private var lastShortcutAt: Long? = null
     private var error: String? = null
     private var notice: String? = null
@@ -255,6 +266,7 @@ internal class VoiceRuntime private constructor(private val context: Context) {
         val oldCapture = capture
         capture = null
         phase = Phase.IDLE
+        lastSavedItemId = null
         uploads.values.forEach { upload ->
             upload.connection?.disconnect()
             VoiceWork.cancel(context, upload.entry.capture.itemId)
@@ -307,6 +319,24 @@ internal class VoiceRuntime private constructor(private val context: Context) {
         }
     }
 
+    @Synchronized fun newChatPermit(): NewChatPermit {
+        val current = scope?.takeUnless { it.paused }
+            ?: throw VoiceUnavailable("Open Multi Device Context to sign in.")
+        return NewChatPermit(current.owner, generation, credentialRevision)
+    }
+
+    @Synchronized fun startNewChat(activity: Activity, permit: NewChatPermit) {
+        if (newChatPermit() != permit) throw VoiceUnavailable("The recording session changed. Tap Record again.")
+        if (capture != null) return
+        val target = VoiceDestination(UUID.randomUUID().toString(), true, permit.owner.deviceId)
+        start(activity, permit.owner, target)
+    }
+
+    @Synchronized fun recordingScreenState() = RecordingScreenState(
+        capture?.itemId, startedAt.takeIf { capture != null }, phase == Phase.SAVING,
+        scope?.paused != false, lastSavedItemId, error != null,
+    )
+
     @Synchronized fun toggle(activity: Activity, owner: VoiceOwner?, binding: Long?,
         fromShortcut: Boolean = false, permit: CapturePermit? = null) {
         if (permit != null) requireCapturePermit(permit, owner, binding)
@@ -323,10 +353,15 @@ internal class VoiceRuntime private constructor(private val context: Context) {
             return
         }
         val target = permit ?: capturePermit(owner, binding)
+        start(activity, target.owner, target.destination)
+    }
+
+    private fun start(activity: Activity, owner: VoiceOwner, destination: VoiceDestination) {
         if (!activity.hasWindowFocus()) throw VoiceUnavailable("Open Multi Device Context to use the microphone.")
-        val next = VoiceCapture(target.owner, target.destination, UUID.randomUUID().toString(), System.currentTimeMillis())
+        val next = VoiceCapture(owner, destination, UUID.randomUUID().toString(), System.currentTimeMillis())
         capture = next
         phase = Phase.STARTING
+        startedAt = null
         error = null
         notice = null
         try {
@@ -352,6 +387,7 @@ internal class VoiceRuntime private constructor(private val context: Context) {
 
     @Synchronized fun began(itemId: String) {
         if (capture?.itemId != itemId) return
+        startedAt = SystemClock.elapsedRealtime()
         if (phase == Phase.SAVING) VoiceRecorderService.stop(itemId)
         else phase = Phase.RECORDING
         changed()
@@ -371,6 +407,7 @@ internal class VoiceRuntime private constructor(private val context: Context) {
         }
         capture = null
         phase = Phase.IDLE
+        lastSavedItemId = saved.itemId
         error = null
         notice = limitNotice
         // Periodic recovery covers a scheduler failure after the durable commit.

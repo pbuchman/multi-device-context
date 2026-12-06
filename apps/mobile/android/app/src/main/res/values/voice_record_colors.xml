@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="voice_record_button">#B4232D</color>
+    <color name="voice_record_indicator">#B4232D</color>
+</resources>
