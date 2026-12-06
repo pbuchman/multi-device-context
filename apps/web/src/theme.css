@@ -84,3 +84,14 @@
 .voice-detail,.voice-error{font-size:13px;line-height:1.45}.voice-detail{color:var(--muted)}.transcription-text{white-space:pre-wrap}.transcription-label{font-size:13px;font-weight:650;margin-bottom:6px}.voice-card .transcription-card{width:100%;border-top:1px solid var(--line);padding-top:8px}.transcription-card .voice-action{margin-top:8px}.item-card[tabindex="-1"]:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .voice-dictionary-tools,.voice-dictionary-editor{padding:5px 10px 12px}.voice-dictionary-tools{display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap}.voice-dictionary-tools label{flex:1;min-width:130px}.voice-dictionary label{font-size:13px;color:var(--muted)}.voice-dictionary label small{display:inline-block;margin-left:4px}.voice-dictionary .rename-input{display:block;margin:4px 0 8px}.voice-dictionary-tools .rename-input{margin:4px 0 0}.voice-dictionary .dialog-buttons{margin-right:0;margin-left:0}.voice-dictionary-entries{list-style:none;padding:0;margin:0 10px;max-height:34dvh;overflow:auto;overscroll-behavior:contain}.voice-dictionary-entries li{display:flex;align-items:center;gap:6px;padding:6px 0;border-top:1px solid var(--line)}.voice-dictionary-entries li>span{flex:1;min-width:0;overflow-wrap:anywhere;font-size:14px}.voice-dictionary-entries small{display:block;color:var(--muted);font-size:12px}.voice-dictionary-editor textarea{resize:vertical}
 @media(pointer:coarse){.voice-action,.voice-recorder-error button,.voice-dictionary-tools button,.voice-dictionary-entries button{min-height:48px}}
+
+.copy-announcement{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.copy-error{margin:0 6px 6px;color:var(--danger);font-size:12px;line-height:1.4;text-align:right;overflow-wrap:anywhere}
+.copy-confirmed{color:var(--green)}
+.message-sync{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;margin:2px 6px 0;color:var(--muted);font-size:12px;line-height:1.4}
+.message-sync-error{color:var(--danger)}
+.message-sync .voice-action{color:var(--green)}
+.voice-card .message-sync{justify-content:flex-start;margin:0}
+.image-preview-trigger{position:relative}
+.image-copy-confirmation{position:absolute;inset:auto 8px 8px auto;background:var(--surface);color:var(--green);font-size:12px;padding:4px 8px;border-radius:8px}
+.image-overlay-panel>.copy-error{background:#1b211d;color:#ffb2a5;padding:6px;margin:0;text-align:center}

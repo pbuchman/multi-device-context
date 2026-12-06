@@ -4,6 +4,7 @@ import type { Content, Id, NativeFile } from "@mdc/contracts";
 import { ContentSchema, MAX_ATTACHMENT_BYTES } from "@mdc/contracts";
 import type { ItemRecord } from "./model.js";
 import { trapFocus } from "./workspace-overlay.js";
+import { CopyAnnouncement, CopyError, useCopyFeedback } from "./copy-feedback.js";
 type Attachment = Extract<Content, { kind: "attachment" }>;
 type Cloud = { attachmentBytes(contextId: Id, itemId: Id, content: Attachment): Promise<Uint8Array> };
 const downloads = new WeakMap<Cloud, Map<string, Promise<Uint8Array>>>();
@@ -38,7 +39,7 @@ function ImageContextMenu({ state, onCopy, onClose }: { state: MenuState; onCopy
   }}><button type="button" role="menuitem" tabIndex={-1} onClick={() => { close(); onCopy(); }}>Copy image</button></div>, document.body);
 }
 
-function ImageOverlay({ url, name, opener, onCopy, onClose, onContextMenu }: { url: string; name: string; opener: HTMLElement; onCopy(): void; onClose(): void; onContextMenu(event: ReactMouseEvent<HTMLElement>): void }) {
+function ImageOverlay({ url, name, opener, onCopy, copied, copyError, onClose, onContextMenu }: { url: string; name: string; opener: HTMLElement; onCopy(): void; copied: boolean; copyError: string | undefined; onClose(): void; onContextMenu(event: ReactMouseEvent<HTMLElement>): void }) {
   const panel = useRef<HTMLElement>(null), closeButton = useRef<HTMLButtonElement>(null);
   const closeRef = useRef(onClose); closeRef.current = onClose;
   useLayoutEffect(() => {
@@ -55,13 +56,17 @@ function ImageOverlay({ url, name, opener, onCopy, onClose, onContextMenu }: { u
   }, []);
   return createPortal(<div className="image-overlay" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
     <section ref={panel} className="image-overlay-panel" role="dialog" aria-modal="true" aria-label={`Image preview: ${name}`}>
-      <div className="image-overlay-toolbar"><span title={name}>{name}</span><button type="button" onClick={onCopy}>Copy image</button><button ref={closeButton} type="button" aria-label="Close image preview" onClick={onClose}>×</button></div>
+      <div className="image-overlay-toolbar"><span title={name}>{name}</span><button type="button" onClick={onCopy} aria-label="Copy image">{copied ? "Copied" : "Copy image"}</button><button ref={closeButton} type="button" aria-label="Close image preview" onClick={onClose}>×</button></div>
+      <CopyAnnouncement copied={copied} />
+      <CopyError error={copyError} action="Copy image" />
       <div className="image-overlay-canvas" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}><img src={url} alt={name} tabIndex={0} onContextMenu={onContextMenu} /></div>
     </section>
   </div>, document.body);
 }
 
-export function AttachmentPreview({ item, cloud, onCopy, blocked = false, playbackBlocked }: { item: ItemRecord; cloud: Cloud; onCopy?: (() => void) | undefined; blocked?: boolean; playbackBlocked?: boolean | undefined }) {
+export function AttachmentPreview({ item, cloud, onCopy, blocked = false, playbackBlocked }: { item: ItemRecord; cloud: Cloud; onCopy?: (() => void | Promise<boolean | void>) | undefined; blocked?: boolean; playbackBlocked?: boolean | undefined }) {
+  const { copy, copied, error } = useCopyFeedback();
+  const copyImage = () => { if (onCopy && !blocked) void copy(onCopy); };
   const content = item.content.kind === "attachment" ? item.content : undefined;
   const type = content?.contentType.toLowerCase(), size = content?.size, name = content?.name;
   const renderable = !!content && item.ready && type !== "image/svg+xml" && /^(image|audio|video)\//.test(type!);
@@ -86,9 +91,10 @@ export function AttachmentPreview({ item, cloud, onCopy, blocked = false, playba
       if (!onCopy || blocked || !(event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) return;
       event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); setMenu({ x: rect.left, y: rect.bottom, opener: event.currentTarget });
     };
-    return <><button ref={thumbnail} type="button" className="image-preview-trigger" aria-label={`Open image ${name}`} aria-haspopup="dialog" disabled={blocked} onClick={() => setOpen(true)} onContextMenu={openMenu} onKeyDown={keyboardMenu}><img className="attachment-preview" src={url} alt="" /></button>
-      {open && thumbnail.current ? <ImageOverlay url={url} name={name!} opener={thumbnail.current} onCopy={() => onCopy?.()} onClose={() => { setMenu(undefined); setOpen(false); }} onContextMenu={openMenu} /> : null}
-      {menu && onCopy ? <ImageContextMenu state={menu} onCopy={onCopy} onClose={() => setMenu(undefined)} /> : null}</>;
+    return <><button ref={thumbnail} type="button" className="image-preview-trigger" aria-label={`Open image ${name}`} aria-haspopup="dialog" disabled={blocked} onClick={() => setOpen(true)} onContextMenu={openMenu} onKeyDown={keyboardMenu}><img className="attachment-preview" src={url} alt="" />{!open && copied ? <span className="image-copy-confirmation" aria-hidden="true">Copied</span> : null}</button>
+      {open ? null : <><CopyAnnouncement copied={copied} /><CopyError error={error} action="Copy image" /></>}
+      {open && thumbnail.current ? <ImageOverlay url={url} name={name!} opener={thumbnail.current} onCopy={copyImage} copied={copied} copyError={error} onClose={() => { setMenu(undefined); setOpen(false); }} onContextMenu={openMenu} /> : null}
+      {menu && onCopy ? <ImageContextMenu state={menu} onCopy={copyImage} onClose={() => setMenu(undefined)} /> : null}</>;
   }
   if (type!.startsWith("audio/")) return <audio ref={node => { player.current = node; }} className="attachment-preview" src={url} controls={!playbackBlocked} onPlay={event => { if (playbackBlocked) event.currentTarget.pause(); }} />;
   return <video ref={node => { player.current = node; }} className="attachment-preview" src={url} controls={!playbackBlocked} onPlay={event => { if (playbackBlocked) event.currentTarget.pause(); }} />;

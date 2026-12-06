@@ -190,7 +190,7 @@ export class WebVoiceCapture {
       await this.save(take.draft!);
       if (this.#take !== take) return;
       this.#take = undefined;
-      this.#set({ phase: "idle", notice: take.atLimit ? "The five-minute limit was reached. Voice note saved on this device." : "Voice note saved on this device." });
+      this.#set(take.atLimit ? { phase: "idle", notice: "The five-minute recording limit was reached." } : { phase: "idle" });
     } catch {
       if (this.#take === take) this.#set({ phase: "failed", itemId: take.itemId, contextId: take.target.contextId, createsContext: take.target.createsContext, error: "Could not save this recording on this device. Keep this app open and retry." });
     }

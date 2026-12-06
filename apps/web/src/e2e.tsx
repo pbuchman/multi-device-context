@@ -1,7 +1,7 @@
 import { AccessDeviceSchema } from "@mdc/contracts";
 import { AccessPanel } from "./AccessPage.js";
 import { AccessClient } from "./access-client.js";
-import { DurableOutbox, OutboxRunner } from "./outbox.js";
+import { DurableOutbox, OutboxRunner, PublishFailure } from "./outbox.js";
 import { WebVoiceCapture } from "./voice-capture.js";
 import { initializeApp } from "firebase/app";
 import { AccountProfileStore, ProfileLoadError } from "./account-profile.js";
@@ -14,6 +14,7 @@ import type { ContextRecord, ItemRecord } from "./model.js";
 
 const voiceFixture = new URLSearchParams(window.location.search).has("voice");
 const voiceAndroidLayout = voiceFixture && new URLSearchParams(window.location.search).has("android");
+const feedbackFixture = new URLSearchParams(window.location.search).has("feedback");
 const deviceColors = new URLSearchParams(window.location.search).has("deviceColors");
 const deviceNames = new URLSearchParams(window.location.search).has("deviceNames");
 const fixtureRequest = async (path: string, init?: RequestInit) => {
@@ -161,7 +162,30 @@ Object.assign(window, {
 });
 let currentDevice = { ...dell };
 const deviceListeners = new Set<(device: typeof dell) => void>();
-const fixtureOutbox = deviceNames || voiceFixture ? new DurableOutbox({ projectId: voiceFixture ? "voice-fixture" : "device-name-fixture", uid: "browser-test" }) : undefined;
+const fixtureOutbox = deviceNames || voiceFixture || feedbackFixture ? new DurableOutbox({ projectId: voiceFixture ? "voice-fixture" : feedbackFixture ? "feedback-fixture" : "device-name-fixture", uid: "browser-test" }) : undefined;
+let rejectCopy = false;
+let rejectPublish = false;
+let publishGate = Promise.resolve();
+let finishPublish: (() => void) | undefined;
+const feedbackRunner = feedbackFixture && fixtureOutbox ? new OutboxRunner(fixtureOutbox, { async publish(record) {
+  await publishGate;
+  if (rejectPublish) { rejectPublish = false; throw new PublishFailure("Synthetic sync failure", false); }
+  if (!contexts.some(context => context.id === record.contextId)) {
+    contexts = [...contexts, { id: record.contextId, title: record.title, createdAt: record.queuedAt, updatedAt: record.queuedAt, syncState: "synced" }];
+    emitContexts();
+  }
+  items.set(record.contextId, [...items.get(record.contextId) ?? [], { ...item(record.itemId, record.contextId, record.content), createdAt: record.queuedAt }]);
+  emitItems(record.contextId);
+} }) : undefined;
+if (feedbackRunner) {
+  window.addEventListener("online", () => { void feedbackRunner.drain(); });
+  Object.assign(window, { mdcFeedbackTest: {
+    failNextCopy() { rejectCopy = true; },
+    failNextPublish() { rejectPublish = true; },
+    pausePublish() { publishGate = new Promise<void>(resolve => { finishPublish = resolve; }); },
+    resumePublish() { finishPublish?.(); },
+  } });
+}
 const voiceCloud = voiceFixture ? new FirebaseCloud(initializeApp({ projectId: "demo-mdc-voice-fixture", apiKey: "synthetic" }), "browser-test", async () => "synthetic-voice-token", {
   ...dell, platform: "browser", mode: "all", version: 1, createdAt: 1, updatedAt: 1,
 }) : undefined;
@@ -261,8 +285,12 @@ const services: WorkspaceServices = {
     async attachmentBytes(contextId, itemId, content) { if (voiceCloud && content.contentType.startsWith("audio/")) return voiceCloud.attachmentBytes(contextId, itemId, content); return showcase && content.name === "calm-workspace-board.png" ? illustrationBytes() : png; },
   },
   outbox: fixtureOutbox ?? { namespace: "browser-test:browser-test", async enqueue() {}, async count() { return 0; }, async clear() {}, async retry() {}, async list() { return []; } },
-  drain: drainVoice,
-  async copyText(text) { Object.assign(window, { mdcCopiedText: text }); },
+  drain: feedbackRunner ? async () => { if (navigator.onLine) await feedbackRunner.drain(); } : drainVoice,
+  async copyText(text) {
+    if (rejectCopy) { rejectCopy = false; throw new DOMException("Clipboard permission denied", "NotAllowedError"); }
+    if (feedbackFixture) await navigator.clipboard.writeText(text);
+    else Object.assign(window, { mdcCopiedText: text });
+  },
   async copyFile() {},
   async saveFile(file) {
     if (voiceFixture) Object.assign(window, { mdcSavedAudio: { size: file.bytes.length } });

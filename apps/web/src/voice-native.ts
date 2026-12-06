@@ -19,6 +19,7 @@ export type NativeVoiceState = {
   createdAt?: number;
   pending: NativeVoiceItem[];
   accepted?: ItemIdentity[];
+  savedChat?: ItemIdentity;
   heldItemIds?: Id[];
   reviewToken?: string;
   error?: string;
@@ -35,6 +36,7 @@ export type NativeVoiceBridge = {
   retry(options: ItemIdentity): Promise<unknown>;
   invalidate(): Promise<unknown>;
   reviewSignOut?(options: { uid: string; deviceId: Id }): Promise<NativeVoiceReview>;
+  acknowledgeSavedChat?(options: ItemIdentity): Promise<unknown>;
   openShortcutSettings?(): Promise<unknown>;
   setMeterVisible?(options: { itemId: Id; visible: boolean }): Promise<unknown>;
   addListener(event: "voiceChanged", callback: () => void): Promise<{ remove(): Promise<void> }>;

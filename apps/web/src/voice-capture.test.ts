@@ -58,7 +58,7 @@ describe("web voice capture", () => {
     await capture.retrySave();
     expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ itemId: id, contextId: target.contextId, voiceNote: true,
       content: { kind: "attachment", name: "Voice note.webm", contentType: "audio/webm", size: 5 }, bytes: Uint8Array.from([97, 117, 100, 105, 111]) }));
-    expect(capture.state()).toMatchObject({ phase: "idle", notice: "Voice note saved on this device." });
+    expect(capture.state()).toEqual({ phase: "idle" });
   });
 
   it("releases a microphone permission result arriving after the account loses access", async () => {

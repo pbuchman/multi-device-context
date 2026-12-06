@@ -108,7 +108,7 @@ def check_meter(browser, name, viewport, reduced_motion, color_scheme):
             """)
         stop.click()
         expect(wave).to_have_count(0)
-        expect(page.get_by_text("Saved on this device · syncs when online")).to_be_visible()
+        expect(page.get_by_text("Saved on this device · waiting for a connection")).to_be_visible()
         pending = page.evaluate("window.mdcVoiceTest.pending()")
         assert len(pending) == 1 and pending[0]["size"] > 0, (name, pending)
         assert not errors, (name, errors)

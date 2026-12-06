@@ -6,8 +6,9 @@
     <string name="voice_record_note_recording">Nagrywanie</string>
     <string name="voice_record_note_saving">Zapisywanie…</string>
     <string name="voice_record_note_stop">Zatrzymaj i zapisz</string>
-    <string name="voice_record_note_saved">Notatka głosowa została zapisana.</string>
-    <string name="voice_record_note_done">Gotowe</string>
+    <string name="voice_record_note_saved">Notatka zapisana</string>
+    <string name="voice_record_note_countdown">Otwarcie czatu za %1$d s</string>
+    <string name="voice_record_note_open_chat">Otwórz czat teraz</string>
     <string name="voice_record_note_failed">Nie udało się nagrać lub zapisać notatki. Spróbuj ponownie.</string>
     <string name="voice_record_note_sign_in">Otwórz Multi Device Context, aby się zalogować i włączyć nagrywanie na tym urządzeniu.</string>
     <string name="voice_record_note_microphone">Zezwól na dostęp do mikrofonu, aby nagrać tę notatkę.</string>

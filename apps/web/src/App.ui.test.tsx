@@ -781,7 +781,8 @@ it("does not show an error while an ordinary delete request awaits confirmation"
   await act(async () => confirm(true));
   expect(screen.queryByText("Deleting…")).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(screen.getByText("Context permanently deleted")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Alpha$/ })).toBeNull();
+  expect(screen.queryByText("Context permanently deleted")).toBeNull();
 });
 it.each([1280,360])("saves the current name in Settings at %spx and preserves the composer draft",async width=>{
  Object.defineProperty(window,"innerWidth",{configurable:true,value:width});window.matchMedia=vi.fn().mockReturnValue({matches:width<840,addEventListener:vi.fn(),removeEventListener:vi.fn()});

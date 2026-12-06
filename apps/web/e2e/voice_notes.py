@@ -59,7 +59,7 @@ def check_compact_voice_layout(browser):
             draft = page.get_by_role("textbox", name="Message to yourself")
             draft.fill("Sprawdzam, czy mogę pisać podczas synchronizacji nagrania i oczekiwania na transkrypcję.")
             page.set_viewport_size({"width": width, "height": keyboard_height})
-            status = page.get_by_text("Saved on this device · syncs when online")
+            status = page.get_by_text("Saved on this device · waiting for a connection")
             status.scroll_into_view_if_needed()
             expect(status).to_be_in_viewport(ratio=1)
             expect(draft).to_be_focused()
@@ -146,7 +146,7 @@ with sync_playwright() as playwright:
     expect(textbox).to_have_value("Keep my separate draft")
     page.wait_for_timeout(1000)
     stop.press("Enter")
-    expect(page.get_by_text("Saved on this device · syncs when online")).to_be_visible()
+    expect(page.get_by_text("Saved on this device · waiting for a connection")).to_be_visible()
     expect(textbox).to_have_value("Keep my separate draft")
     pending = page.evaluate("window.mdcVoiceTest.pending()")
     assert len(pending) == 1 and pending[0]["size"] > 1024

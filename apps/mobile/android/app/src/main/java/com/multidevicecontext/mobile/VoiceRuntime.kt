@@ -59,6 +59,7 @@ internal class VoiceRuntime private constructor(private val context: Context) {
     )
 
     private data class Receipt(val capture: VoiceCapture, val expiresAt: Long)
+    private data class SavedChatLaunch(val token: String, val capture: VoiceCapture)
     internal class Upload(
         val entry: VoiceEntry, val generation: Long, val deviceVersion: Int, val mode: VoiceAccess, val credentialRevision: Long,
     ) {
@@ -81,7 +82,9 @@ internal class VoiceRuntime private constructor(private val context: Context) {
     private var capture: VoiceCapture? = null
     private var phase = Phase.IDLE
     private var startedAt: Long? = null
-    private var lastSavedItemId: String? = null
+    private var lastSaved: VoiceCapture? = null
+    private var stagedSavedChat: SavedChatLaunch? = null
+    private var pendingSavedChat: VoiceCapture? = null
     private var lastShortcutAt: Long? = null
     private var error: String? = null
     private var notice: String? = null
@@ -266,7 +269,7 @@ internal class VoiceRuntime private constructor(private val context: Context) {
         val oldCapture = capture
         capture = null
         phase = Phase.IDLE
-        lastSavedItemId = null
+        clearSavedChat()
         uploads.values.forEach { upload ->
             upload.connection?.disconnect()
             VoiceWork.cancel(context, upload.entry.capture.itemId)
@@ -334,8 +337,41 @@ internal class VoiceRuntime private constructor(private val context: Context) {
 
     @Synchronized fun recordingScreenState() = RecordingScreenState(
         capture?.itemId, startedAt.takeIf { capture != null }, phase == Phase.SAVING,
-        scope?.paused != false, lastSavedItemId, error != null,
+        scope?.paused != false, lastSaved?.itemId, error != null,
     )
+
+    private fun canOpenSavedChat(saved: VoiceCapture) = scope?.let {
+        !it.paused && it.owner == saved.owner && it.permits(saved.destination)
+    } == true
+
+    @Synchronized fun stageSavedChat(itemId: String): String? {
+        val saved = lastSaved?.takeIf { it.itemId == itemId && canOpenSavedChat(it) } ?: return null
+        return UUID.randomUUID().toString().also { stagedSavedChat = SavedChatLaunch(it, saved) }
+    }
+
+    @Synchronized fun deliverSavedChat(token: String) {
+        val launch = stagedSavedChat?.takeIf { it.token == token } ?: return
+        stagedSavedChat = null
+        if (canOpenSavedChat(launch.capture)) {
+            pendingSavedChat = launch.capture
+            changed()
+        }
+    }
+
+    @Synchronized fun acknowledgeSavedChat(owner: VoiceOwner, binding: Long?, contextId: String, itemId: String) {
+        if (!visible(owner, binding)) return
+        val saved = pendingSavedChat?.takeIf { it.owner == owner && canOpenSavedChat(it) } ?: return
+        if (saved.destination.contextId == contextId && saved.itemId == itemId) {
+            pendingSavedChat = null
+            changed()
+        }
+    }
+
+    private fun clearSavedChat() {
+        lastSaved = null
+        stagedSavedChat = null
+        pendingSavedChat = null
+    }
 
     @Synchronized fun toggle(activity: Activity, owner: VoiceOwner?, binding: Long?,
         fromShortcut: Boolean = false, permit: CapturePermit? = null) {
@@ -407,7 +443,7 @@ internal class VoiceRuntime private constructor(private val context: Context) {
         }
         capture = null
         phase = Phase.IDLE
-        lastSavedItemId = saved.itemId
+        lastSaved = saved
         error = null
         notice = limitNotice
         // Periodic recovery covers a scheduler failure after the durable commit.
@@ -441,6 +477,9 @@ internal class VoiceRuntime private constructor(private val context: Context) {
         val allowed = current != null && (nativeControl || (owner != null && visible(owner, binding)))
         val value = JSONObject().put("recording", allowed && capture != null).put("pending", JSONArray())
         if (!allowed) return value.put("needsLogin", current?.paused != false)
+        pendingSavedChat?.takeIf { !nativeControl && it.owner == owner && canOpenSavedChat(it) }?.let {
+            value.put("savedChat", JSONObject().put("contextId", it.destination.contextId).put("itemId", it.itemId))
+        }
         val active = capture
         if (active != null) {
             value.put("itemId", active.itemId).put("contextId", active.destination.contextId).put("createdAt", active.createdAt)
@@ -509,7 +548,14 @@ internal class VoiceRuntime private constructor(private val context: Context) {
             VoiceWork.cancel(context, itemId)
             outbox.remove(entry)
         }
-        if (entry != null || forget) changed()
+        fun matchesRemoved(saved: VoiceCapture?) = saved?.owner == owner &&
+            saved.destination.contextId == contextId && (forgetContext || saved.itemId == itemId)
+        val removedLatest = matchesRemoved(lastSaved)
+        val removedRoute = matchesRemoved(pendingSavedChat)
+        if (removedLatest) lastSaved = null
+        if (matchesRemoved(stagedSavedChat?.capture)) stagedSavedChat = null
+        if (removedRoute) pendingSavedChat = null
+        if (entry != null || forget || removedLatest || removedRoute) changed()
     }
 
     @Synchronized fun retry(owner: VoiceOwner, binding: Long?, contextId: String, itemId: String) {
@@ -569,6 +615,7 @@ internal class VoiceRuntime private constructor(private val context: Context) {
         credentialRevision++
         selectionRevision++
         persistScope(value.copy(paused = true))
+        clearSavedChat()
         capture?.let(::discardCapture)
         capture = null
         phase = Phase.IDLE

@@ -41,7 +41,7 @@ afterEach(() => { cleanup(); localStorage.clear(); history.replaceState({}, "", 
 it.each(["desktop", "android"] as const)("copies audio directly on %s before the transcript and from the menu afterward", async platform => {
   const services = renderNote(platform, { transcription: { state: "processing" } });
   await userEvent.click(await screen.findByRole("button", { name: "Copy audio" }));
-  await screen.findByText("Voice note copied");
+  expect(await screen.findByRole("button", { name: "Copy audio" })).toHaveProperty("textContent", "Copied");
   expect(services.copyFile).toHaveBeenCalledWith(file);
   expect(services.saveFile).not.toHaveBeenCalled();
   services.setTranscription(completed);
@@ -99,7 +99,7 @@ it.each(["desktop", "browser"] as const)("copies the original transcript on %s w
   await userEvent.click(screen.getByRole("menuitem", { name: platform === "browser" ? "Save audio file" : "Copy voice note" }));
   expect(services.cloud.attachmentBytes).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("menuitem", { name: "Copy transcript" }));
-  await screen.findByText("Transcript copied");
+  expect(screen.getByRole("button", { name: "Copy" }).textContent).toBe("Copied");
   expect(services.copyText).toHaveBeenCalledWith(text);
   expect(services.cloud.attachmentBytes).not.toHaveBeenCalled();
 });
