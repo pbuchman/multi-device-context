@@ -260,11 +260,17 @@ async function main() {
     const installedHash = (await adbCommand(['shell', 'sha256sum', installedPath])).stdout.trim().split(/\s+/)[0];
     assert.equal(installedHash, artifact.sha256, 'installed base APK differs from preserved synthetic B');
     for (const [path, expected] of Object.entries(sentinels)) assert.equal((await adbCommand(['exec-out', 'run-as', PACKAGE, 'cat', path])).stdout, expected, `${path} changed`);
+    // Self-update can stop A before its terminal callback runs. Opening B also
+    // exercises the updater's normal recovery of a completed installer session.
+    await foregroundApp();
+    state = await manager('state');
+    assert.equal(state.currentVersion, VERSION_B);
+    assert.equal(state.status, 'idle');
     await waitFor(async () => {
-      const updatePrefs = await adbCommand(['exec-out', 'run-as', PACKAGE, 'cat', 'shared_prefs/mdc-updates.xml'], { allowFailure: true });
-      return !/installerSession|installerToken|installerVersion/.test(updatePrefs.stdout) ? updatePrefs.stdout : undefined;
-    }, 'successful installer callback identity cleanup');
-    stage('manager-packageinstaller-a-to-b-success', { installed: { version: VERSION_B, code: CODE_B, path: installedPath, sha256: installedHash }, requests: { ...requests }, privateDataPreserved: Object.keys(sentinels), callbackIdentityCleared: true });
+      const prefs = (await adbCommand(['exec-out', 'run-as', PACKAGE, 'cat', 'shared_prefs/mdc-updates.xml'])).stdout;
+      return /<map\b[^>]*>/.test(prefs) && !/installerSession|installerToken|installerVersion/.test(prefs);
+    }, 'cleared installer identity on first launch of B');
+    stage('manager-packageinstaller-a-to-b-success', { installed: { version: VERSION_B, code: CODE_B, path: installedPath, sha256: installedHash }, requests: { ...requests }, privateDataPreserved: Object.keys(sentinels), identityClearedAfterFirstLaunch: true });
 
     report.success = true; report.completedAt = new Date().toISOString(); report.artifact = artifact;
   } catch (cause) {
