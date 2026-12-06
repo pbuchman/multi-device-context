@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### 0.9.4 — Open the saved recording and show feedback in the chat
+
+- After saving a recording from the Android launcher, the recorder shows a three-second countdown and opens the chat containing that recording. Open the chat immediately or press Back to stay out of the chat.
+- Copy confirmation appears at the copied message. Pending sends and upload failures show their status in the message, with retry available when appropriate.
+
 ### 0.9.3 — Record a new note from the Android launcher
 
 - Touch and hold the Multi Device Context app icon and choose **Record note**, or drag the shortcut to your home screen. It starts recording in a new chat. Opening it again during a recording returns to the recorder.
