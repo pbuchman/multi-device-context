@@ -208,3 +208,11 @@ it("routes Back through overlays, history and root minimization and ignores disp
     for (const handle of f.handles) expect(handle.remove).toHaveBeenCalledTimes(1);
   } finally { vi.unstubAllGlobals(); }
 });
+
+it("uses the Android device clock preference independently of the WebView locale", async () => {
+  const getHour12 = vi.fn().mockResolvedValueOnce({ hour12: false }).mockResolvedValueOnce({ hour12: true });
+  const adapter = await createAndroidAdapter(fixture({ getHour12 }).dependencies);
+  expect(await adapter.getHour12?.()).toBe(false);
+  expect(await adapter.getHour12?.()).toBe(true);
+  adapter.dispose();
+});
