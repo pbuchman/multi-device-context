@@ -30,6 +30,8 @@ type Recording = {
   stopMeter?: () => void;
   draft?: ShareDraft;
   atLimit?: boolean;
+  startedAt?: number;
+  stoppedAt?: number;
 };
 
 function defaultMedia(): Media | undefined {
@@ -132,6 +134,7 @@ export class WebVoiceCapture {
       let finish!: () => void;
       const finished = new Promise<void>(resolve => { finish = resolve; });
       recorder.addEventListener("stop", () => {
+        take.stoppedAt ??= performance.now();
         release(take);
         if (this.#take === take && this.#state.phase === "recording") {
           this.#set({ ...this.#state, phase: "saving" });
@@ -145,6 +148,7 @@ export class WebVoiceCapture {
         finish();
       }, { once: true });
       recorder.start();
+      take.startedAt = performance.now();
       take.createdAt = Date.now();
       take.timer = setTimeout(() => { take.atLimit = true; void this.stop(); }, VOICE_LIMIT_SECONDS * 1000);
       this.#set({ phase: "recording", itemId: take.itemId, contextId: take.target.contextId, createsContext: take.target.createsContext, createdAt: take.createdAt });
@@ -159,6 +163,7 @@ export class WebVoiceCapture {
     const take = this.#take;
     if (!take?.recorder || this.#state.phase !== "recording") return;
     this.#set({ ...this.#state, phase: "saving" });
+    take.stoppedAt = performance.now();
     if (take.recorder.state !== "inactive") {
       try { take.recorder.stop(); }
       catch {
@@ -177,6 +182,7 @@ export class WebVoiceCapture {
       const bytes = new Uint8Array(await blob.arrayBuffer());
       if (this.#take !== take) return;
       take.draft = { contextId: take.target.contextId, device: take.target.device, createsContext: take.target.createsContext, itemId: take.itemId, title: take.target.title ?? "Voice note", voiceNote: true,
+        ...(take.stoppedAt !== undefined && take.startedAt !== undefined ? { durationMs: Math.max(1, Math.round(take.stoppedAt - take.startedAt)) } : {}),
         capturedAt: take.createdAt, content: { kind: "attachment", name: `Voice note.${extension}`, contentType, size: bytes.byteLength }, bytes };
       await this.#persist(take);
     } catch {

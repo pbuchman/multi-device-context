@@ -23,6 +23,7 @@ export type ItemRecord = {
   ready: boolean;
   syncState: SyncState;
   voiceNote?: true;
+  durationMs?: number;
   transcription?: VoiceTranscription;
 };
 
@@ -43,6 +44,7 @@ export type ShareDraft = {
   bytes?: Uint8Array;
   nativeRequestId?: Id;
   voiceNote?: true;
+  durationMs?: number;
   capturedAt?: number;
 };
 

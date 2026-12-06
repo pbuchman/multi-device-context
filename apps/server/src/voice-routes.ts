@@ -31,8 +31,13 @@ export function registerVoiceRoutes(app: FastifyInstance, store: VoicePort, auth
       if (!Object.hasOwn(voiceFormats, type)) return reply.code(415).send({ error: "Unsupported Media Type" });
       const length = Number(request.headers["content-length"]);
       if (length > MAX_ATTACHMENT_BYTES) return reply.code(413).send({ error: "Recording exceeds the attachment size limit" });
-      if (Object.keys(query).length !== 1 || !["1", "0"].includes(query.new ?? "")) return reply.code(400).send({ error: "Invalid recording target" });
-      const created = await store.put(identity(request), contextId, itemId, query.new === "1", type, request.body as Readable);
+      if (Object.keys(query).some(key => key !== "new" && key !== "durationMs") || !["1", "0"].includes(query.new ?? "")) return reply.code(400).send({ error: "Invalid recording target" });
+      const rawDuration = query.durationMs;
+      const durationMs = rawDuration === undefined ? undefined : Number(rawDuration);
+      if (rawDuration !== undefined && (typeof rawDuration !== "string" || !/^[1-9]\d*$/.test(rawDuration) || !Number.isSafeInteger(durationMs))) {
+        return reply.code(400).send({ error: "Invalid recording duration" });
+      }
+      const created = await store.put(identity(request), contextId, itemId, query.new === "1", type, request.body as Readable, durationMs);
       return reply.code(created ? 201 : 200).send({ contextId, itemId });
     });
     routes.post(path + "/retry", async (request, reply) => {

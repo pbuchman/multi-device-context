@@ -61,6 +61,15 @@ describe("web voice capture", () => {
     expect(capture.state()).toEqual({ phase: "idle" });
   });
 
+  it("includes only the time spent recording in the durable draft", async () => {
+    vi.useFakeTimers();
+    const { capture, save } = fixture();
+    await capture.start(target);
+    await vi.advanceTimersByTimeAsync(9305);
+    await capture.stop();
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ durationMs: 9305 }));
+  });
+
   it("releases a microphone permission result arriving after the account loses access", async () => {
     const { capture, save, open, stopTrack } = fixture();
     let grant!: (stream: MediaStream) => void;

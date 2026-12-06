@@ -69,6 +69,15 @@ it("accepts concurrent identical bytes once and rejects changed or cross-device 
   await db.doc(`users/${uid}/devices/${deviceId}`).set(policy);
   await expect(put("fixture bytes", false)).rejects.toThrow();
 });
+it("keeps the original reported duration on the job and synced recording after a replay", async () => {
+  const upload = (durationMs?: number) => store.put(identity(), contextId, itemId, true, "audio/webm", Readable.from(["fixture"]), durationMs);
+  expect(await upload(9032)).toBe(true);
+  expect(await upload()).toBe(false);
+  expect(await upload(1000)).toBe(false);
+  const { item, job } = refs();
+  expect((await item.get()).get("durationMs")).toBe(9032);
+  expect((await job.get()).get("durationMs")).toBe(9032);
+});
 it("keeps one stable voice item while queued, processing, completed and deleted", async () => {
   await put(); const { parent, item, job } = refs();
   const first = (await item.get()).data()!;
