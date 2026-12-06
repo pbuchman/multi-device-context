@@ -35,7 +35,9 @@ function renderAndroidRecorder(contexts: ContextRecord[] = []) {
     state = { ...state, pending: state.pending.filter(record => record.itemId !== itemId) }; emit?.();
   });
   const read = vi.fn(async () => ({ data: "AAA=" }));
+  const acknowledgeSavedChat = vi.fn(async () => {});
   const voice: NativeVoiceBridge = {
+    acknowledgeSavedChat,
     configure: async options => { destination = options; }, state: async () => state,
     toggle: async () => {
       if (!state.recording) state = { ...state, recording: true, contextId: destination.contextId, itemId: crypto.randomUUID() };
@@ -84,7 +86,12 @@ function renderAndroidRecorder(contexts: ContextRecord[] = []) {
     emit?.();
     publishContexts([...contexts, { id: contextId, title, createdAt: 1, updatedAt: 2, syncState: "synced", originDeviceId: device.id }]);
   });
-  return { start, capture, container, outbox, read, remove, setOnline, syncVoice, rename, setMeterVisible,
+  const savedShortcut = (contextId: string, itemId: string) => act(() => {
+    state = { recording: false, pending: [{ ...audio, contextId, itemId, createsContext: true, originDeviceId: device.id }],
+      savedChat: { contextId, itemId } };
+    emit?.();
+  });
+  return { start, capture, container, outbox, read, remove, setOnline, syncVoice, rename, setMeterVisible, savedShortcut, acknowledgeSavedChat,
     sendLevel: (itemId: string, level: number) => act(() => emitLevel?.({ itemId, level })) };
 }
 
@@ -192,5 +199,26 @@ it("queues the follow-up text in the recording's chat and reopens that same chat
     await screen.findByRole("heading", { name: "A title from the follow-up" });
     expect(location.pathname).toBe(`/contexts/${contextId}`);
     expect(screen.getByRole("button", { name: /^Play voice note/ })).toBeTruthy();
+  } finally { outbox.close(); }
+});
+
+it("opens the shortcut's saved chat offline, focuses its audio and handles a repeated snapshot only once", async () => {
+  const prior = { id: crypto.randomUUID(), title: "Previous chat", createdAt: 1, updatedAt: 2,
+    originDeviceId: device.id, syncState: "synced" as const };
+  const { outbox, savedShortcut, acknowledgeSavedChat } = renderAndroidRecorder([prior]);
+  try {
+    const priorButton = await screen.findByRole("button", { name: prior.title });
+    fireEvent.click(priorButton);
+    const contextId = crypto.randomUUID(), itemId = crypto.randomUUID();
+    savedShortcut(contextId, itemId);
+    await screen.findByRole("heading", { name: "Voice note" });
+    await screen.findByRole("button", { name: /^Play voice note/ });
+    expect(location.pathname).toBe(`/contexts/${contextId}`);
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-item-id")).toBe(itemId));
+    expect(acknowledgeSavedChat).toHaveBeenCalledWith({ contextId, itemId });
+    fireEvent.click(priorButton);
+    savedShortcut(contextId, itemId);
+    await screen.findByRole("heading", { name: prior.title });
+    expect(acknowledgeSavedChat).toHaveBeenCalledTimes(1);
   } finally { outbox.close(); }
 });

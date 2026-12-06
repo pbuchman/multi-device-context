@@ -707,6 +707,42 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
     .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id));
 
   const scroll = useTimelineScroll(selectedId, visibleItems.map(item => item.id));
+  const savedChat = nativeState.savedChat;
+  const handledShortcut = useRef<string | undefined>(undefined);
+  const [focusSavedItem, setFocusSavedItem] = useState<ItemIdentity>();
+  useEffect(() => {
+    const bridge = services.nativeVoice;
+    if (!savedChat || !bridge?.acknowledgeSavedChat || !active || !isLive() || accountBlocked ||
+      lifecycleSaving || dialogBusy || busyRecording || nativeState.needsLogin) return;
+    if (!IdSchema.safeParse(savedChat.contextId).success || !IdSchema.safeParse(savedChat.itemId).success) return;
+    const key = itemKey(savedChat.contextId, savedChat.itemId);
+    if (handledShortcut.current === key) return;
+    handledShortcut.current = key;
+    if (!deleted.current.has(savedChat.contextId) && !deletedItems.current.has(key)) {
+      setChatMenu(undefined);
+      setPanel(undefined);
+      setDialogError(undefined);
+      closeDrawer(false);
+      setError(undefined);
+      setSelectedId(savedChat.contextId);
+      setFocusSavedItem(savedChat);
+    }
+    void bridge.acknowledgeSavedChat(savedChat).catch(() => {
+      // The native side keeps the request until the bound session acknowledges it.
+    });
+  }, [savedChat, services.nativeVoice, active, isLive, accountBlocked, lifecycleSaving, dialogBusy,
+    busyRecording, nativeState.needsLogin, closeDrawer, setSelectedId]);
+  const savedCardVisible = focusSavedItem?.contextId === selectedId && visibleItems.some(item => item.id === focusSavedItem.itemId);
+  useEffect(() => {
+    if (!focusSavedItem) return;
+    if (focusSavedItem.contextId !== selectedId) { setFocusSavedItem(undefined); return; }
+    if (!active || !savedCardVisible) return;
+    const card = mainRef.current?.querySelector<HTMLElement>(`[data-item-id="${focusSavedItem.itemId}"]`);
+    card?.focus({ preventScroll: true });
+    card?.scrollIntoView?.({ block: "nearest" });
+    setFocusSavedItem(undefined);
+  }, [active, selectedId, focusSavedItem, savedCardVisible]);
+
 
   const refresh = useCallback((manual = false): Promise<void> => {
     if (manual && isLive()) refreshOrigins();
