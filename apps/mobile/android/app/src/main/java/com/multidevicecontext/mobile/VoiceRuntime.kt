@@ -58,7 +58,7 @@ internal class VoiceRuntime private constructor(private val context: Context) {
         val itemId: String, val owner: VoiceOwner?, val binding: Long?, val listener: (String, Float) -> Unit,
     )
 
-    private data class Receipt(val capture: VoiceCapture, val expiresAt: Long)
+    private data class Receipt(val capture: VoiceCapture, val durationMs: Int?, val expiresAt: Long)
     private data class SavedChatLaunch(val token: String, val capture: VoiceCapture)
     internal class Upload(
         val entry: VoiceEntry, val generation: Long, val deviceVersion: Int, val mode: VoiceAccess, val credentialRevision: Long,
@@ -429,13 +429,13 @@ internal class VoiceRuntime private constructor(private val context: Context) {
         changed()
     }
 
-    @Synchronized fun save(saved: VoiceCapture, limitNotice: String? = null): Boolean {
+    @Synchronized fun save(saved: VoiceCapture, encodedMs: Int?, stoppedAt: Long?, limitNotice: String?): Boolean {
         if (capture != saved) {
             outbox.discard(saved)
             return false
         }
         try {
-            outbox.commit(saved)
+            outbox.commit(saved, resolveVoiceDurationMs(encodedMs, startedAt, stoppedAt))
         } catch (_: Exception) {
             outbox.discard(saved)
             fail(saved.itemId, "Could not save the recording. Try again.")
@@ -505,14 +505,15 @@ internal class VoiceRuntime private constructor(private val context: Context) {
             pending.put(JSONObject().put("itemId", item.itemId).put("contextId", item.destination.contextId)
                 .put("createdAt", item.createdAt).put("contentType", VOICE_CONTENT_TYPE).put("size", entry.size)
                 .put("name", VOICE_FILE_NAME).put("status", status).put("createsContext", item.destination.createsContext)
-                .put("originDeviceId", item.destination.originDeviceId))
+                .put("originDeviceId", item.destination.originDeviceId).put("durationMs", entry.durationMs))
         }
         val now = SystemClock.elapsedRealtime()
         while (receipts.firstOrNull()?.expiresAt?.let { it <= now } == true) receipts.removeFirst()
         val accepted = JSONArray()
         for (receipt in receipts) {
             if (receipt.capture.owner != current.owner || !current.permits(receipt.capture.destination)) continue
-            accepted.put(JSONObject().put("itemId", receipt.capture.itemId).put("contextId", receipt.capture.destination.contextId))
+            accepted.put(JSONObject().put("itemId", receipt.capture.itemId).put("contextId", receipt.capture.destination.contextId)
+                .put("durationMs", receipt.durationMs))
         }
         return value.put("pending", pending).put("accepted", accepted).put("heldItemIds", heldItemIds)
     }
@@ -596,7 +597,7 @@ internal class VoiceRuntime private constructor(private val context: Context) {
     @Synchronized fun accepted(upload: Upload) {
         if (!current(upload)) return
         outbox.remove(upload.entry)
-        receipts.addLast(Receipt(upload.entry.capture, SystemClock.elapsedRealtime() + 120_000L))
+        receipts.addLast(Receipt(upload.entry.capture, upload.entry.durationMs, SystemClock.elapsedRealtime() + 120_000L))
         while (receipts.size > 32) receipts.removeFirst()
         release(upload)
     }

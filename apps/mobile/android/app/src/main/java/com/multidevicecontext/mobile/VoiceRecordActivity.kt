@@ -3,9 +3,7 @@ package com.multidevicecontext.mobile
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.ColorStateList
 import android.content.res.Configuration
-import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
@@ -48,14 +46,13 @@ class VoiceRecordActivity : AppCompatActivity() {
     private lateinit var savedContent: View
     private lateinit var savedCountdown: TextView
     private lateinit var savedProgress: ProgressBar
+    private lateinit var title: TextView
     private lateinit var indicator: View
     private lateinit var status: TextView
     private lateinit var duration: Chronometer
     private lateinit var meterFrame: FrameLayout
     private lateinit var meter: VoiceInputMeter
     private lateinit var action: Button
-    private var defaultActionTint: ColorStateList? = null
-    private lateinit var defaultActionText: ColorStateList
     private var resumed = false
     private var meterItemId: String? = null
     private var countdownEndsAt: Long? = null
@@ -84,6 +81,7 @@ class VoiceRecordActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.enableEdgeToEdge(window)
         val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = !night
@@ -96,7 +94,8 @@ class VoiceRecordActivity : AppCompatActivity() {
             view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
             window
         }
-        ViewCompat.setAccessibilityHeading(findViewById(R.id.record_title), true)
+        title = findViewById(R.id.record_title)
+        ViewCompat.setAccessibilityHeading(title, true)
         ViewCompat.setAccessibilityHeading(findViewById(R.id.saved_note_title), true)
         recordContent = findViewById(R.id.record_content)
         savedContent = findViewById(R.id.saved_note_content)
@@ -110,11 +109,9 @@ class VoiceRecordActivity : AppCompatActivity() {
         status = findViewById(R.id.record_status)
         duration = findViewById(R.id.record_duration)
         meterFrame = findViewById(R.id.record_meter)
-        meter = VoiceInputMeter(this, status.currentTextColor).apply { id = R.id.voice_input_level }
+        meter = VoiceInputMeter(this, getColor(R.color.voice_record_level)).apply { id = R.id.voice_input_level }
         meterFrame.addView(meter, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         action = findViewById(R.id.record_action)
-        defaultActionTint = action.backgroundTintList
-        defaultActionText = action.textColors
         if (savedInstanceState == null) acceptShortcut(intent)
         render()
     }
@@ -204,7 +201,7 @@ class VoiceRecordActivity : AppCompatActivity() {
         val waiting = request.pendingStart || request.pendingPermission != null || request.grantedPermission != null
         val saved = !state.needsLogin && !waiting && request.itemId != null && request.itemId == state.lastSavedItemId
         if (savedContent.isVisible != saved) {
-            screen.setBackgroundColor(if (saved) getColor(R.color.voice_saved_background) else Color.TRANSPARENT)
+            screen.setBackgroundColor(getColor(if (saved) R.color.voice_saved_background else R.color.voice_record_background))
             recordContent.isVisible = !saved
             savedContent.isVisible = saved
             screen.scrollTo(0, 0)
@@ -220,11 +217,13 @@ class VoiceRecordActivity : AppCompatActivity() {
         pauseCountdown()
         val startedAt = state.startedAt
         val recording = startedAt != null && !state.saving
+        val titleText = if (recording) R.string.voice_record_note_recording else R.string.voice_record_note_title
+        if (title.text != getText(titleText)) title.setText(titleText)
         val error = request.error
         val statusText = when {
             state.needsLogin -> R.string.voice_record_note_sign_in
             state.saving -> R.string.voice_record_note_saving
-            recording -> R.string.voice_record_note_recording
+            recording -> 0
             itemId != null || waiting -> R.string.voice_record_note_starting
             error == R.string.voice_record_note_microphone && microphoneAllowed() -> 0
             error != null -> error
@@ -246,8 +245,6 @@ class VoiceRecordActivity : AppCompatActivity() {
         if (resumed && meterId != null) runtime.observeLevel(meterId, null, null, updateLevel)
         else runtime.unobserveLevel(updateLevel)
 
-        action.backgroundTintList = if (recording) ColorStateList.valueOf(getColor(R.color.voice_record_button)) else defaultActionTint
-        action.setTextColor(if (recording) ColorStateList.valueOf(getColor(android.R.color.white)) else defaultActionText)
         when {
             state.needsLogin -> showAction(R.string.voice_open_mdc) {
                 startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

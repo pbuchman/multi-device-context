@@ -147,7 +147,8 @@ internal class VoiceTransport(
     fun upload(refresh: Boolean = false): Int {
         val bearer = firebaseToken(refresh)
         val new = if (capture.destination.createsContext) 1 else 0
-        val url = "$origin/api/contexts/${capture.destination.contextId}/voice-notes/${capture.itemId}?new=$new"
+        val duration = upload.entry.durationMs?.let { "&durationMs=$it" }.orEmpty()
+        val url = "$origin/api/contexts/${capture.destination.contextId}/voice-notes/${capture.itemId}?new=$new$duration"
         return connect(url) { connection ->
             connection.requestMethod = "PUT"
             connection.doOutput = true

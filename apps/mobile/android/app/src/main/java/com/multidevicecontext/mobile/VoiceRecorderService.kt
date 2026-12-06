@@ -20,12 +20,21 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import kotlin.math.sqrt
 
+private const val MAX_DURATION_MS = 5 * 60 * 1000
+
 internal fun normalizeVoiceLevel(peak: Int): Float =
     sqrt(peak.coerceIn(0, Short.MAX_VALUE.toInt()) / Short.MAX_VALUE.toFloat())
+
+internal fun resolveVoiceDurationMs(encodedMs: Int?, startedAt: Long?, stoppedAt: Long?): Int? {
+    if (encodedMs != null) return encodedMs
+    if (startedAt == null || stoppedAt == null) return null
+    return (stoppedAt - startedAt).takeIf { it > 0 }?.coerceAtMost(MAX_DURATION_MS.toLong())?.toInt()
+}
 
 internal class VoiceRecorderService : Service() {
     companion object {
@@ -34,7 +43,6 @@ internal class VoiceRecorderService : Service() {
         private const val ITEM = "itemId"
         private const val CHANNEL = "voice-recording"
         private const val NOTIFICATION_ID = 4081
-        private const val MAX_DURATION_MS = 5 * 60 * 1000
         private const val LEVEL_INTERVAL_MS = 83L
         @Volatile private var running: VoiceRecorderService? = null
 
@@ -193,13 +201,14 @@ internal class VoiceRecorderService : Service() {
         recorder = null
         val path = stagedAudio
         stagedAudio = null
+        val stoppingAt = SystemClock.elapsedRealtime()
         val stopped = save && media != null && runCatching { media.stop() }.isSuccess
         runCatching { media?.release() }
         val current = runtime.active(itemId) == capture
         // Android may already have finalized the container by the time it reports an encoder limit.
-        val finalizedByEncoder = !stopped && current && limitReason != null && path != null && playableAudio(path)
-        if ((stopped || finalizedByEncoder) && current) {
-            tone(runtime.save(capture, limitReason?.let(::getString)))
+        val durationMs = path?.takeIf { current && (stopped || limitReason != null) }?.let(::encodedDurationMs)
+        if (current && (stopped || durationMs != null)) {
+            tone(runtime.save(capture, durationMs, stoppingAt.takeIf { stopped }, limitReason?.let(::getString)))
         } else {
             runtime.discardAudio(capture)
             if (current && (save || failure)) {
@@ -210,14 +219,14 @@ internal class VoiceRecorderService : Service() {
         main.post { stopSelf(requestedStartId) }
     }
 
-    private fun playableAudio(path: String): Boolean = runCatching {
+    private fun encodedDurationMs(path: String): Int? = runCatching {
         val metadata = MediaMetadataRetriever()
         try {
             metadata.setDataSource(path)
-            metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes" &&
-                (metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) > 0
+            if (metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) != "yes") return null
+            metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toIntOrNull()?.takeIf { it > 0 }
         } finally { metadata.release() }
-    }.getOrDefault(false)
+    }.getOrNull()
 
     private fun notification(itemId: String): Notification {
         val manager = getSystemService(NotificationManager::class.java)

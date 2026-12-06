@@ -2,6 +2,7 @@ package com.multidevicecontext.mobile
 
 import android.Manifest
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.os.SystemClock
 import android.util.Base64
 import androidx.test.core.app.ActivityScenario
@@ -18,6 +19,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import androidx.work.testing.WorkManagerTestInitHelper
+import java.io.File
 import java.net.URL
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -121,6 +123,16 @@ class VoiceBackgroundSyncTest {
                 workManager.cancelUniqueWork(workName).result.get(5, TimeUnit.SECONDS)
                 assertEquals(0, server.requestCount)
                 val localHeader = runtime.read(owner, binding, chatId, itemId, 0, 32)
+                val persistedOutbox = VoiceOutbox(File(context.noBackupFilesDir, "voice")) {}
+                val persistedNote = requireNotNull(persistedOutbox.find(owner, chatId, itemId))
+                val durationMs = MediaMetadataRetriever().use { metadata ->
+                    metadata.setDataSource(persistedOutbox.audio(persistedNote).absolutePath)
+                    requireNotNull(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)).toInt()
+                }
+                assertTrue(durationMs > 0)
+                assertEquals(durationMs, persistedNote.durationMs)
+                val pending = runtime.snapshot(owner, binding).getJSONArray("pending").getJSONObject(0)
+                assertEquals(durationMs, pending.getInt("durationMs"))
                 runtime.verifySession(verifiedSession)
                 val restored = workManager.getWorkInfosForUniqueWork(workName).get(5, TimeUnit.SECONDS)
                     .filter { it.state == WorkInfo.State.ENQUEUED }
@@ -160,7 +172,7 @@ class VoiceBackgroundSyncTest {
                 assertEquals("synthetic-custom-token", JSONObject(mint.body.readUtf8()).getString("token"))
                 val put = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
                 assertEquals("PUT", put.method)
-                assertEquals("/api/contexts/$chatId/voice-notes/$itemId?new=1", put.path)
+                assertEquals("/api/contexts/$chatId/voice-notes/$itemId?new=1&durationMs=$durationMs", put.path)
                 assertEquals(VOICE_CONTENT_TYPE, put.getHeader("Content-Type"))
                 assertEquals("Bearer $idToken", put.getHeader("Authorization"))
                 val repeatedPut = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
@@ -175,6 +187,7 @@ class VoiceBackgroundSyncTest {
                 val accepted = state.getJSONArray("accepted").getJSONObject(0)
                 assertEquals(itemId, accepted.getString("itemId"))
                 assertEquals(chatId, accepted.getString("contextId"))
+                assertEquals(durationMs, accepted.getInt("durationMs"))
                 assertThrows(VoiceUnavailable::class.java) { runtime.read(owner, binding, chatId, itemId, 0, 32) }
             } finally {
                 runtime.signOut(setOf(itemId))

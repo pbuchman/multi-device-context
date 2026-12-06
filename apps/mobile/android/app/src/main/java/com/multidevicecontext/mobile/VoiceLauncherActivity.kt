@@ -262,14 +262,14 @@ internal class VoiceInputMeter(context: Context, color: Int) : View(context) {
         super.onDraw(canvas)
         val bars = 9
         val spacing = width.toFloat() / bars
-        val barWidth = spacing * 0.62f
+        val barWidth = minOf(spacing * 0.52f, height * 0.16f)
         val center = height * 0.5f
         val reducedMotion = !ValueAnimator.areAnimatorsEnabled()
         for (index in 0 until bars) {
             val fill = (level * bars - index).coerceIn(0f, 1f)
-            val barHeight = if (reducedMotion) height * 0.65f else height * (0.25f + 0.65f * fill)
+            val barHeight = if (reducedMotion) height * 0.65f else height * (0.40f + 0.55f * fill)
             val left = index * spacing + (spacing - barWidth) * 0.5f
-            paint.alpha = (52 + 203 * fill).toInt()
+            paint.alpha = (180 + 75 * fill).toInt()
             canvas.drawRoundRect(left, center - barHeight * 0.5f, left + barWidth, center + barHeight * 0.5f,
                 barWidth * 0.5f, barWidth * 0.5f, paint)
         }
