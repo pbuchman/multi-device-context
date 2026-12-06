@@ -40,8 +40,11 @@ then shows the text or the reason transcription failed. Other
 authorized devices see the latest saved state when they reconnect.
 
 When a recording starts a chat, its initial title is **Voice note**. Once the first
-transcript is ready, the beginning of its text becomes the chat title. A title
-you set yourself is preserved.
+transcript is ready, its opening line supplies a fallback title. With **AI context
+titles** enabled, the server uses the transcript to create a short title in its
+language. If AI titles are off or generation fails, the fallback stays visible.
+A name you choose takes precedence, including one set while offline. Later voice
+notes in the same chat keep the existing title.
 
 If **Retry transcription** is available, it reuses the saved audio and updates
 the same recording. The CLI exposes the completed text in

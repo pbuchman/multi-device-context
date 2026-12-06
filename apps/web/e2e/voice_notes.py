@@ -209,6 +209,12 @@ with sync_playwright() as playwright:
     expect(note.get_by_text("Transcription in progress", exact=True)).to_be_visible()
     assert page.evaluate("([chat, source]) => window.mdcVoiceTest.finish(chat, source, true)", key) == note_id
     expect(note.get_by_text("To jest przykładowa transkrypcja.", exact=True)).to_be_visible()
+    # Deliver the remote title updates independently of the already-rendered transcript.
+    for title in ("To jest przykładowa transkrypcja.", "Przykładowa notatka głosowa"):
+        page.evaluate("([chat, title]) => window.mdcVoiceTest.deliverContextTitle(chat, title)", [key[0], title])
+        expect(page.get_by_role("heading", name=title, exact=True)).to_be_visible()
+        expect(page.get_by_role("button", name=title, exact=True)).to_be_visible()
+        expect(note.get_by_text("To jest przykładowa transkrypcja.", exact=True)).to_be_visible()
     opener = note.get_by_role("button", name="Copy", exact=True)
     expect(opener).to_have_attribute("aria-expanded", "false")
     expect(page.get_by_role("menu")).to_have_count(0)

@@ -171,9 +171,9 @@ server cleanup; repeating the same deletion safely completes it.
 
 AI-generated titles require the owner's account-level setting. When it is disabled,
 the server makes no title-provider request and keeps the fallback title. When it
-is enabled, titles use the first text (up to 8000 characters), or a supported
-first image up to 5 MiB so the model can follow meaningful visible text. Other
-attachments send only filename and MIME type. If the image language is unclear,
+is enabled, titles use up to 8,000 characters of the first text or completed
+transcript of an opening voice note. A supported first image up to 5 MiB lets
+the model follow meaningful visible text. Other attachments send only filename and MIME type. If the image language is unclear,
 the title is English. The server requires OpenRouter ZDR, uses a separate
 inference key with a USD 1 monthly cap, and keeps the initial title on failure.
 Prompts, outputs and credentials are not logged. Existing contexts are not

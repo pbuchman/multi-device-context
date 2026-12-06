@@ -321,11 +321,12 @@ export class FirebaseCloud {
     const parent = doc(this.#firestore, `users/${this.uid}/contexts/${contextId}`);
     const changes = { title, titleState: "manual", updatedAt: serverTimestamp() };
     if (from !== "voice-draft") return updateDoc(parent, changes);
-    // A name chosen while the recording was still local can replace its automatic fallback.
+    // A name chosen while the recording was still local takes precedence over an automatic title.
     await runTransaction(this.#firestore, async tx => {
       this.#current();
       const context = (await tx.get(parent)).data();
-      if (context?.deleting !== false || context.originDeviceId !== this.device.id || context.titleState !== "fallback" ||
+      if (context?.deleting !== false || context.originDeviceId !== this.device.id ||
+          !["fallback", "pending", "generated"].includes(context.titleState) ||
           !IdSchema.safeParse(context.firstItemId).success) return;
       const first = (await tx.get(doc(parent, "items", context.firstItemId))).data();
       this.#current();
