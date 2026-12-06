@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Id } from "@mdc/contracts";
 import { itemKey, type ItemRecord } from "./model.js";
 import { VOICE_LIMIT_SECONDS, type CaptureState, type SubscribeVoiceLevel } from "./voice-capture.js";
@@ -73,7 +73,7 @@ export function VoiceRecorderStatus({ state, onRetry, onDiscard, target, meter }
   </>;
 }
 
-type PlaybackProps = { label: string; sizeLabel?: string | undefined; load(): Promise<Uint8Array>; disabled: boolean };
+type PlaybackProps = { label: string; load(): Promise<Uint8Array>; disabled: boolean };
 type PlaybackPhase = "idle" | "loading" | "playing" | "ended" | "error";
 type PlaybackSource = { disabled: boolean; url?: string; failed: boolean; attempt?: { interrupted: boolean } };
 
@@ -96,14 +96,16 @@ function playbackTime(seconds: number) {
 
 export function VoicePlayback({ item, ...props }: PlaybackProps & { item: ItemRecord }) {
   if (item.content.kind !== "attachment") return null;
-  return <VoicePlayer key={`${itemKey(item.contextId, item.id)}:${item.content.contentType}`} type={item.content.contentType} {...props} />;
+  return <VoicePlayer key={`${itemKey(item.contextId, item.id)}:${item.content.contentType}`} type={item.content.contentType}
+    savedDuration={(item.durationMs ?? 0) / 1000} {...props} />;
 }
 
-function VoicePlayer({ label, sizeLabel, load, disabled, type }: PlaybackProps & { type: string }) {
+function VoicePlayer({ label, load, disabled, type, savedDuration }: PlaybackProps & { type: string; savedDuration: number }) {
   const [phase, setPhase] = useState<PlaybackPhase>("idle");
-  const [{ elapsed, duration }, setPosition] = useState(emptyPosition);
+  const [{ elapsed, duration: mediaDuration }, setPosition] = useState(emptyPosition);
   const audio = useRef<HTMLAudioElement>(null);
   const currentSource = useRef<PlaybackSource | null>(null);
+  const durationDescription = useId();
   useLayoutEffect(() => {
     const player = audio.current!;
     const source: PlaybackSource = { disabled: true, failed: false };
@@ -131,7 +133,7 @@ function VoicePlayer({ label, sizeLabel, load, disabled, type }: PlaybackProps &
     const source = currentSource.current;
     if (!source?.url || source.failed) return;
     const duration = finiteDuration(player);
-    const elapsed = Number.isFinite(player.currentTime) ? Math.max(0, Math.min(player.currentTime, duration)) : 0;
+    const elapsed = Number.isFinite(player.currentTime) ? Math.max(0, player.currentTime) : 0;
     setPosition(previous => previous.elapsed === elapsed && previous.duration === duration ? previous : { elapsed, duration });
   };
 
@@ -178,8 +180,15 @@ function VoicePlayer({ label, sizeLabel, load, disabled, type }: PlaybackProps &
   const loading = phase === "loading";
   const failed = phase === "error";
   const controlLabel = loading ? "Loading audio" : failed ? "Retry playback" : `${phase === "playing" ? "Pause" : phase === "ended" ? "Replay" : "Play"} ${label}`;
-  const timeLabel = duration ? `${playbackTime(elapsed)} / ${playbackTime(duration)}` : "—:—";
-  const progressStyle = { "--voice-progress": `${duration && !failed ? elapsed / duration * 100 : 0}%` } as CSSProperties;
+  const duration = mediaDuration || savedDuration;
+  const subsecond = duration > 0 && duration < 1;
+  const playhead = Math.min(elapsed, duration);
+  const durationLabel = subsecond ? "<0:01" : duration ? playbackTime(duration) : undefined;
+  const durationText = subsecond ? "Duration less than one second" : durationLabel ? `Duration ${durationLabel}` : "Duration unavailable";
+  const positionLabel = durationLabel ? `${playbackTime(playhead)} / ${durationLabel}` : "—:—";
+  const showDurationOnly = phase === "idle" && !mediaDuration && !elapsed;
+  const timeLabel = showDurationOnly && durationLabel ? durationLabel : positionLabel;
+  const progressStyle = { "--voice-progress": `${duration && !failed ? playhead / duration * 100 : 0}%` } as CSSProperties;
 
   return <div className="voice-playback" inert={disabled}>
     <audio ref={audio} preload="none" hidden
@@ -208,22 +217,21 @@ function VoicePlayer({ label, sizeLabel, load, disabled, type }: PlaybackProps &
         setPosition(emptyPosition);
         setPhase("error");
       }} />
-    <button className="voice-player-toggle" type="button" aria-label={controlLabel} aria-disabled={loading || undefined} disabled={disabled}
+    <button className="voice-player-toggle" type="button" aria-label={controlLabel} aria-describedby={showDurationOnly ? durationDescription : undefined}
+      aria-disabled={loading || undefined} disabled={disabled}
       onClick={() => { if (!loading) void togglePlayback(); }}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         {playbackIcons[failed ? "ended" : phase]}
       </svg>
     </button>
-    <div className="voice-player-details">
-      <div className="voice-player-heading"><strong>Voice note</strong>{sizeLabel ? <span>{sizeLabel}</span> : null}</div>
-      <div className="voice-player-rail">
-        <input type="range" min={0} max={duration || 1} step="any" value={elapsed} style={progressStyle}
-          aria-label="Playback position" aria-valuetext={duration && !failed ? timeLabel : "Duration unavailable"}
-          disabled={disabled || loading || failed || !duration}
-          onChange={event => { if (audio.current) seek(audio.current, event.currentTarget.valueAsNumber); }} />
-        <span className={failed ? "voice-player-failed" : undefined} aria-hidden="true">{loading ? "Loading…" : failed ? "Playback failed" : timeLabel}</span>
-      </div>
-      <span className="voice-sr-only" role="status">{loading ? "Loading audio." : failed ? "Audio could not be played." : ""}</span>
+    <div className="voice-player-rail">
+      <input type="range" min={0} max={duration || 1} step="any" value={playhead} style={progressStyle}
+        aria-label="Playback position" aria-valuetext={duration && !failed ? positionLabel : "Duration unavailable"}
+        disabled={disabled || loading || failed || !mediaDuration}
+        onChange={event => { if (audio.current) seek(audio.current, event.currentTarget.valueAsNumber); }} />
+      <span className={`voice-player-time${failed ? " voice-player-failed" : ""}`} aria-hidden="true">{loading ? "Loading…" : failed ? "Playback failed" : timeLabel}</span>
     </div>
+    {showDurationOnly ? <span className="voice-sr-only" id={durationDescription}>{durationText}</span> : null}
+    <span className="voice-sr-only" role="status">{loading ? "Loading audio." : failed ? "Audio could not be played." : ""}</span>
   </div>;
 }

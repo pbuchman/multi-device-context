@@ -28,8 +28,8 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-function renderPlayer(load = vi.fn<() => Promise<Uint8Array>>(async () => bytes)) {
-  const view = (disabled = false) => <StrictMode><VoicePlayback item={item} label="voice note from Browser" sizeLabel="3 B" load={load} disabled={disabled} /></StrictMode>;
+function renderPlayer(load = vi.fn<() => Promise<Uint8Array>>(async () => bytes), recording = item) {
+  const view = (disabled = false) => <StrictMode><VoicePlayback item={recording} label="voice note from Browser" load={load} disabled={disabled} /></StrictMode>;
   const { container, rerender, unmount } = render(view());
   const audio = container.querySelector("audio")!;
   const media = { paused: true, ended: false, duration: NaN };
@@ -45,9 +45,38 @@ function renderPlayer(load = vi.fn<() => Promise<Uint8Array>>(async () => bytes)
 const playControl = (name = /^Play voice note/) => screen.getByRole("button", { name });
 const position = () => screen.getByRole<HTMLInputElement>("slider", { name: "Playback position" });
 
+it("shows the saved duration before playback without loading the audio", async () => {
+  const recording = { ...item, durationMs: 65_200 };
+  const { audio, media, load, play } = renderPlayer(undefined, recording);
+  expect(screen.getByText("1:05", { exact: true })).toBeTruthy();
+  expect(playControl().getAttribute("aria-describedby")).toBeTruthy();
+  expect(position().disabled).toBe(true);
+  expect(audio.hasAttribute("src")).toBe(false);
+  expect(load).not.toHaveBeenCalled();
+
+  fireEvent.click(playControl());
+  await waitFor(() => expect(play).toHaveBeenCalledOnce());
+  media.duration = Infinity;
+  audio.currentTime = 3;
+  fireEvent.playing(audio);
+  expect(screen.getByText("0:03 / 1:05")).toBeTruthy();
+  expect(position().disabled).toBe(true);
+
+  media.duration = 64;
+  fireEvent.durationChange(audio);
+  expect(screen.getByText("0:03 / 1:04")).toBeTruthy();
+  expect(position().disabled).toBe(false);
+});
+
+it("labels a positive subsecond recording without rounding it down to zero", () => {
+  renderPlayer(undefined, { ...item, durationMs: 200 });
+  expect(screen.getByText("<0:01", { exact: true })).toBeTruthy();
+  const descriptionId = playControl().getAttribute("aria-describedby")!;
+  expect(document.getElementById(descriptionId)?.textContent).toBe("Duration less than one second");
+});
+
 it("keeps duration unknown until metadata reports a finite duration and tracks the playhead from media events", async () => {
   const { audio, media, load, play } = renderPlayer();
-  expect(screen.getByText("3 B")).toBeTruthy();
   expect(screen.getByText("—:—")).toBeTruthy();
   expect(position().disabled).toBe(true);
   expect(load).not.toHaveBeenCalled();

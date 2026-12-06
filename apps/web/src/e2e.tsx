@@ -10,10 +10,12 @@ import { createRoot } from "react-dom/client";
 
 import { ContextWorkspace, type WorkspaceServices } from "./App.js";
 import { FirebaseCloud, type CloudSnapshot } from "./cloud.js";
-import type { ContextRecord, ItemRecord } from "./model.js";
+import type { ContextRecord, ItemIdentity, ItemRecord } from "./model.js";
+import type { NativeVoiceBridge, NativeVoiceItem, NativeVoiceState } from "./voice-native.js";
 
 const voiceFixture = new URLSearchParams(window.location.search).has("voice");
 const voiceAndroidLayout = voiceFixture && new URLSearchParams(window.location.search).has("android");
+const voiceShortcutFixture = voiceAndroidLayout && new URLSearchParams(window.location.search).has("shortcut");
 const feedbackFixture = new URLSearchParams(window.location.search).has("feedback");
 const deviceColors = new URLSearchParams(window.location.search).has("deviceColors");
 const deviceNames = new URLSearchParams(window.location.search).has("deviceNames");
@@ -196,7 +198,8 @@ const voiceRunner = voiceCloud && fixtureOutbox ? new OutboxRunner(fixtureOutbox
     emitContexts();
   }
   if (!(items.get(record.contextId) ?? []).some(entry => entry.id === record.itemId)) {
-    items.set(record.contextId, [...items.get(record.contextId) ?? [], { ...item(record.itemId, record.contextId, record.content), createdAt: Date.now(), voiceNote: true, transcription: { state: "queued" } }]);
+    items.set(record.contextId, [...items.get(record.contextId) ?? [], { ...item(record.itemId, record.contextId, record.content), createdAt: record.capturedAt ?? Date.now(),
+      voiceNote: true, transcription: { state: "queued" }, ...(record.durationMs ? { durationMs: record.durationMs } : {}) }]);
     emitItems(record.contextId);
   }
 } }) : undefined;
@@ -205,10 +208,40 @@ const voiceCapture = voiceRunner && fixtureOutbox ? new WebVoiceCapture(async re
   await fixtureOutbox.enqueue(record);
   void drainVoice().catch(() => {});
 }) : undefined;
+let shortcutState: NativeVoiceState = { recording: false, pending: [] };
+let shortcutChanged: (() => void) | undefined;
+let shortcutAcknowledged: ItemIdentity | undefined;
+let shortcutReads = 0;
+const shortcutBridge: NativeVoiceBridge = {
+  async configure() {}, async state() { return shortcutState; }, async toggle() {}, async retry() {}, async delete() {}, async invalidate() {},
+  async acknowledgeSavedChat(identity) { shortcutAcknowledged = identity; },
+  async read() { shortcutReads += 1; throw new Error("Synthetic shortcut audio should stay unloaded"); },
+  async addListener(event, listener) {
+    if (event === "voiceChanged") shortcutChanged = listener as () => void;
+    return { async remove() { if (event === "voiceChanged") shortcutChanged = undefined; } };
+  },
+};
 if (voiceFixture) {
   window.addEventListener("online", () => { void drainVoice(); });
   Object.assign(window, { mdcVoiceTest: {
-    pending: async () => (await fixtureOutbox!.list()).map(record => ({ contextId: record.contextId, itemId: record.itemId, createdAt: record.capturedAt, mime: record.content.kind === "attachment" && record.content.contentType, size: record.bytes?.length })),
+    pending: async () => (await fixtureOutbox!.list()).map(record => ({ contextId: record.contextId, itemId: record.itemId, createdAt: record.capturedAt, mime: record.content.kind === "attachment" && record.content.contentType, size: record.bytes?.length, durationMs: record.durationMs })),
+    ...(voiceShortcutFixture ? {
+      savedShortcut() {
+        const contextId = crypto.randomUUID();
+        const itemId = crypto.randomUUID();
+        const otherId = crypto.randomUUID();
+        const createdAt = new Date(2026, 8, 24, 18, 5, 37).getTime();
+        const record = { contextId, name: "Voice note.m4a", contentType: "audio/mp4", size: 2_048,
+          createsContext: true, createdAt, status: "pending" } satisfies Omit<NativeVoiceItem, "itemId">;
+        shortcutState = { recording: false, savedChat: { contextId, itemId }, pending: [
+          { ...record, itemId: otherId, createdAt: createdAt - 14_000 }, { ...record, itemId, durationMs: 18_400 },
+        ] };
+        shortcutChanged?.();
+        return { contextId, itemId, otherId };
+      },
+      shortcutAcknowledged: () => shortcutAcknowledged,
+      shortcutReads: () => shortcutReads,
+    } : {}),
     deliverContextTitle(contextId: Id, title: string) {
       contexts = contexts.map(context => context.id === contextId ? { ...context, title } : context);
       emitContexts();
@@ -244,6 +277,8 @@ Object.assign(window, { mdcDeviceTest: {
 const services: WorkspaceServices = {
   profile,
   ...(voiceAndroidLayout ? { platformKind: "android" as const, async readClipboard() { return { files: [] }; } } : {}),
+  ...(voiceShortcutFixture ? { nativeVoice: shortcutBridge } : {}),
+  ...(voiceShortcutFixture && new URLSearchParams(window.location.search).has("system24") ? { async getHour12() { return false; } } : {}),
   ...(voiceCloud && voiceCapture ? { webVoice: voiceCapture, voiceDictionary: voiceCloud, retryTranscription: (contextId: Id, itemId: Id) => voiceCloud.retryTranscription(contextId, itemId) } : {}),
   viewer: { uid: "browser-test", name: viewerName, email: "alex@example.com", ...(avatarUrl ? { avatarUrl } : {}) },
   get device() { return currentDevice; },

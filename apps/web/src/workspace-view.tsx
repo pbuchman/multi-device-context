@@ -10,6 +10,7 @@ import { VoicePlayback, VoiceRecorderStatus } from "./voice-view.js";
 import type { CaptureState, SubscribeVoiceLevel } from "./voice-capture.js";
 import { VoiceCopyMenu, type VoiceCopyOption } from "./voice-copy-menu.js";
 import { CopyAnnouncement, CopyError, useCopyFeedback } from "./copy-feedback.js";
+import { formatMessageTime } from "./message-time.js";
 
 const paths = {
   pin: "M9 3h6l-1 6 4 4v2h-5v7l-2-2v-5H6v-2l4-4-1-6Z",
@@ -191,29 +192,30 @@ export function DialogCopyAction({ label, onCopy, disabled, description }: {
   </>;
 }
 
-export function ChatMessage({ item, cloud, onCopy, onDelete, onMore, blocked, playbackBlocked, voice, sync }: {
+export function ChatMessage({ item, cloud, onCopy, onDelete, onMore, blocked, playbackBlocked, voice, sync, hour12, savedHighlight }: {
   item: ItemRecord; cloud: WorkspaceCloud; onCopy(item: ItemRecord): Promise<boolean>; onDelete(item: ItemRecord): void; onMore(item: ItemRecord): void; blocked: boolean;
-  playbackBlocked?: boolean; voice?: VoiceActions | undefined; sync?: MessageSync | undefined;
+  playbackBlocked?: boolean; voice?: VoiceActions | undefined; sync?: MessageSync | undefined; hour12?: boolean | undefined; savedHighlight?: boolean;
 }) {
   const feedback = useCopyFeedback();
   const syncStatus = sync ? <MessageSyncStatus status={sync} blocked={blocked} /> : null;
   const attachment = item.content.kind === "attachment" ? item.content : undefined;
   const text = item.content.kind !== "attachment" ? item.content.text : "";
   const isUrl = item.content.kind === "text" && /^https?:\/\/\S+$/.test(text);
-  const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(item.createdAt);
+  const time = formatMessageTime(item.createdAt, hour12);
 
   const transcript = item.transcription;
   const transcriptLabels = { queued: "Transcription queued", processing: "Transcription in progress", failed: "Transcription failed", completed: "Transcription" };
   const actions = <>
     {voice ? <VoiceCopyButton voice={voice} blocked={blocked} audioReady={!!attachment && item.ready} feedback={feedback} />
       : <button type="button" className={`icon-button${feedback.copied ? " copy-confirmed" : ""}`} aria-label={attachment ? `Copy ${attachment.name}` : "Copy message"} title={feedback.copied ? "Copied" : "Copy to this device"} disabled={blocked || (!!attachment && !item.ready)} onClick={() => void feedback.copy(() => onCopy(item))}><WorkspaceIcon name={feedback.copied ? "check" : "copy"} /></button>}
-    <button type="button" className="icon-button danger" aria-label={attachment ? `Delete ${attachment.name}` : "Delete message"} title="Delete" disabled={blocked} onClick={() => onDelete(item)}><WorkspaceIcon name="trash" /></button>
-    <button type="button" className="icon-button" aria-label={attachment ? `Options for ${attachment.name}` : "Message options"} disabled={blocked} onClick={() => onMore(item)}><WorkspaceIcon name="more" /></button>
+    <button type="button" className={`icon-button danger${voice ? " voice-item-delete" : ""}`} aria-label={attachment ? `Delete ${attachment.name}` : "Delete message"} title="Delete" disabled={blocked} onClick={() => onDelete(item)}><WorkspaceIcon name="trash" /></button>
+    <button type="button" className="icon-button" aria-label={attachment ? `Options for ${attachment.name}` : "Message options"} aria-haspopup="dialog" disabled={blocked} onClick={() => onMore(item)}><WorkspaceIcon name="more" /></button>
   </>;
-  return <article className={voice ? "item-card voice-item" : "item-card"} data-item-id={item.id} tabIndex={voice || sync?.retry ? -1 : undefined}>
+  return <article className={voice ? "item-card voice-item" : "item-card"} data-item-id={item.id} tabIndex={voice || sync?.retry ? -1 : undefined}
+    aria-label={voice ? `Voice note from ${voice.label}` : undefined} data-saved-highlight={savedHighlight ? "" : undefined}>
     {item.content.kind === "code" ? <div className="code-card"><div className="code-label">Code</div><pre>{text}</pre></div>
       : voice ? <div className="file-card voice-card">
-        <VoicePlayback item={item} label={`voice note from ${voice.label}`} sizeLabel={attachment ? formatFileSize(attachment.size) : undefined} load={voice.load} disabled={voice.playbackBlocked || blocked} />
+        <VoicePlayback item={item} label={`voice note from ${voice.label}`} load={voice.load} disabled={voice.playbackBlocked || blocked} />
         {syncStatus}
         {transcript ? <div className="transcription-card">
           <div className={`transcription-label${transcript.state === "failed" ? " voice-error" : ""}`} role="status">{transcriptLabels[transcript.state]}</div>
@@ -226,7 +228,9 @@ export function ChatMessage({ item, cloud, onCopy, onDelete, onMore, blocked, pl
       : attachment ? <div className="file-card"><AttachmentPreview item={item} cloud={cloud} onCopy={() => onCopy(item)} blocked={blocked} playbackBlocked={playbackBlocked} /><div className="file-detail"><WorkspaceIcon name="file" /><span title={attachment.name}>{attachment.name}<small>{formatFileSize(attachment.size)} · {attachment.contentType}</small></span></div></div>
       : isUrl ? <a className="text-card link-card" href={text} target="_blank" rel="noreferrer">{text}</a> : <div className="text-card">{text}</div>}
     {voice ? null : syncStatus}
-    <div className={voice ? "item-actions voice-item-actions" : "item-actions"}><span className="item-meta" title={voice?.label ?? `${item.device.name} · ${time}`}>{voice?.label ?? `${item.device.name} · ${time}`}</span>
+    <div className={voice ? "item-actions voice-item-actions" : "item-actions"}><span className="item-meta" title={`${item.device.name} · ${time}`}>
+      {voice ? <><span className="voice-item-device">{item.device.name}</span><span aria-hidden="true">·</span><time dateTime={new Date(item.createdAt).toISOString()}>{time}</time></> : `${item.device.name} · ${time}`}
+    </span>
       {voice ? <div className="voice-item-tools">{actions}</div> : actions}
       <CopyAnnouncement copied={feedback.copied} />
     </div>

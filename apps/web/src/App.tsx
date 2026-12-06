@@ -37,6 +37,7 @@ import { nativeVoiceBytes, nativeVoiceInventory, nativeVoiceVisible, type Native
 import { useNativeVoice } from "./use-native-voice.js";
 import { VoiceDictionaryPanel, type VoiceDictionaryService } from "./voice-dictionary.js";
 import { RevokedLocalSignOut, SignOutCounts } from "./signout-view.js";
+import { formatMessageTime, useHour12 } from "./message-time.js";
 import "./theme.css";
 
 type Unsubscribe = () => void;
@@ -86,6 +87,7 @@ export type WorkspaceOutbox = {
 export type WorkspaceServices = {
   webVoice?: WebVoiceCapture;
   nativeVoice?: NativeVoiceBridge;
+  getHour12?(): Promise<boolean>;
   voiceDictionary?: VoiceDictionaryService;
   retryTranscription?(contextId: Id, sourceItemId: Id): Promise<void>;
   remove?(contextId: Id, itemId?: Id, deleteEmptyContext?: boolean, local?: LocalDeletion): Promise<boolean>;
@@ -156,10 +158,6 @@ export function sharePartsFromSnapshot(snapshot: ClipboardSnapshot): SharePart[]
     ...(snapshot.text?.length ? [{ content: { kind: "text" as const, text: snapshot.text } }] : []),
     ...snapshot.files.map(file => ({ content: { kind: "attachment" as const, name: file.name, contentType: file.contentType, size: file.bytes.byteLength }, bytes: file.bytes })),
   ];
-}
-
-function formatTime(timestamp: number): string {
-  return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(timestamp);
 }
 
 function formatBytes(size: number): string {
@@ -291,6 +289,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
   const [refreshing, setRefreshing] = useState(false);
   const refreshError = useRef<string | undefined>(undefined);
   const [active, setActive] = useState(() => services.activity?.initialActive ?? true);
+  const hour12 = useHour12(services.getHour12, active);
   const fileInput = useRef<HTMLInputElement>(null);
   const toastTimer = useRef<number | undefined>(undefined);
   const localQueuedContexts = useRef(new Set<Id>());
@@ -695,10 +694,12 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
   const visibleContexts = allContexts.filter((context) => context.title.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
   const voiceItems: ItemRecord[] = [
     ...queuedVoice.map((record): ItemRecord => ({ id: record.itemId, contextId: record.contextId, content: record.content, device: record.device,
-      createdAt: record.capturedAt ?? record.queuedAt, ready: true, syncState: record.status, voiceNote: true })),
+      createdAt: record.capturedAt ?? record.queuedAt, ready: true, syncState: record.status, voiceNote: true,
+      ...(record.durationMs ? { durationMs: record.durationMs } : {}) })),
     ...retainedNativeVoice.map((record): ItemRecord => ({ id: record.itemId, contextId: record.contextId,
       content: { kind: "attachment", name: record.name, contentType: record.contentType, size: record.size }, device: services.device,
-      createdAt: record.createdAt, ready: true, syncState: record.status === "uploading" ? "pending" : record.status, voiceNote: true })),
+      createdAt: record.createdAt, ready: true, syncState: record.status === "uploading" ? "pending" : record.status, voiceNote: true,
+      ...(record.durationMs && Number.isSafeInteger(record.durationMs) && record.durationMs > 0 ? { durationMs: record.durationMs } : {}) })),
   ];
   const visibleItems = [...new Map([...queuedMessages.values()].map(queued => queued.item).concat(optimisticItems, voiceItems, items)
     .filter(item => item.contextId === selectedId && !isItemDeleted(item) && !deleted.current.has(item.contextId)).map(item => [item.id, item])).values()]
@@ -709,6 +710,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
   const handledShortcut = useRef<string | undefined>(undefined);
   const acknowledgedShortcut = useRef<string | undefined>(undefined);
   const [focusSavedItem, setFocusSavedItem] = useState<ItemIdentity>();
+  const [highlightedSavedItem, setHighlightedSavedItem] = useState<ItemIdentity>();
   useEffect(() => {
     const bridge = services.nativeVoice;
     if (!savedChat || !bridge?.acknowledgeSavedChat || !active || !isLive() || accountBlocked ||
@@ -733,16 +735,28 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
     }
   }, [savedChat, services.nativeVoice, active, isLive, accountBlocked, lifecycleSaving, dialogBusy,
     busyRecording, nativeState.needsLogin, closeDrawer, setSelectedId]);
-  const savedCardVisible = focusSavedItem?.contextId === selectedId && visibleItems.some(item => item.id === focusSavedItem.itemId);
+  const savedCardVisible = focusSavedItem?.contextId === selectedId && visibleItems.some(item => item.id === focusSavedItem.itemId && item.voiceNote);
   useEffect(() => {
     if (!focusSavedItem) return;
     if (focusSavedItem.contextId !== selectedId) { setFocusSavedItem(undefined); return; }
     if (!active || !savedCardVisible) return;
-    const card = mainRef.current?.querySelector<HTMLElement>(`[data-item-id="${focusSavedItem.itemId}"]`);
-    card?.focus({ preventScroll: true });
-    card?.scrollIntoView?.({ block: "nearest" });
+    const card = mainRef.current?.querySelector<HTMLElement>(`.voice-item[data-item-id="${focusSavedItem.itemId}"]`);
+    if (!card) return;
+    card.setAttribute("data-shortcut-focus", "");
+    card.focus({ preventScroll: true });
+    const clearShortcutFocus = () => card.removeAttribute("data-shortcut-focus");
+    if (card.ownerDocument.activeElement === card) card.addEventListener("blur", clearShortcutFocus, { once: true });
+    else clearShortcutFocus();
+    card.scrollIntoView?.({ block: "nearest" });
+    setHighlightedSavedItem(focusSavedItem);
     setFocusSavedItem(undefined);
   }, [active, selectedId, focusSavedItem, savedCardVisible]);
+  useEffect(() => {
+    if (!highlightedSavedItem) return;
+    if (highlightedSavedItem.contextId !== selectedId) { setHighlightedSavedItem(undefined); return; }
+    const timer = window.setTimeout(() => setHighlightedSavedItem(undefined), 1_600);
+    return () => window.clearTimeout(timer);
+  }, [highlightedSavedItem, selectedId]);
 
   const refresh = useCallback((manual = false): Promise<void> => {
     if (manual && isLive()) refreshOrigins();
@@ -1242,13 +1256,6 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
     if (status === "uploading") return { label: "Uploading recording…" };
     return { label: "Waiting to sync", showAfter: (queued?.queuedAt ?? item.createdAt) + SYNC_STATUS_DELAY_MS, ...withRetry };
   };
-  const voiceLabel = (item: ItemRecord) => {
-    const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" }).format(item.createdAt);
-    const sameSecond = visibleItems.filter(other => other.voiceNote && other.device.name === item.device.name
-      && Math.floor(other.createdAt / 1000) === Math.floor(item.createdAt / 1000));
-    const ordinal = sameSecond.length > 1 ? ` · Recording ${sameSecond.findIndex(other => other.id === item.id) + 1}` : "";
-    return `${item.device.name} · ${time}${ordinal}`;
-  };
   const canCopyVoiceAudio = services.platformKind === "desktop" || services.platformKind === "android"
     || (services.platformKind == null && services.isDesktop === true);
   const itemAvailable = (item: ItemRecord) => isLive() && !deleted.current.has(item.contextId) && !isItemDeleted(item);
@@ -1256,10 +1263,14 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
   const messageVoice = (item: ItemRecord) => {
     if (!item.voiceNote) return undefined;
     const key = itemKey(item.contextId, item.id);
+    const time = formatMessageTime(item.createdAt, hour12);
+    const sameMinute = visibleItems.filter(other => other.voiceNote && other.device.name === item.device.name
+      && Math.floor(other.createdAt / 60_000) === Math.floor(item.createdAt / 60_000));
+    const ordinal = sameMinute.length > 1 ? ` · Recording ${sameMinute.findIndex(other => other.id === item.id) + 1}` : "";
     const canRetryTranscription = item.transcription?.state === "failed" && item.transcription.retryable && services.retryTranscription;
     const retryStatus = item.transcription?.state === "failed" ? transcriptionRetries[key] : undefined;
     const hasTranscript = item.transcription?.state === "completed" && !!item.transcription.text.trim();
-    return { label: voiceLabel(item), load: () => voiceBytes(item), playbackBlocked: !!busyRecording,
+    return { label: `${item.device.name} · ${time}${ordinal}`, load: () => voiceBytes(item), playbackBlocked: !!busyRecording,
       ...(hasTranscript ? { copyTranscription: () => copyItem(item, "transcription") } : {}),
       ...(canCopyVoiceAudio ? { copyAudio: () => copyItem(item) } : {}), saveAudio: () => void saveItem(item),
       ...(canRetryTranscription ? { retryTranscription: () => void retryTranscription(item) } : {}),
@@ -1592,7 +1603,9 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
         {error || navigation.issue ? <div className="error-banner" role="alert"><span>{error ?? navigation.issue}</span><button type="button" disabled={accountBlocked} onClick={() => void retry()}>Retry</button>{error ? <button type="button" className="icon-button" aria-label="Dismiss error" onClick={() => setError(undefined)}><WorkspaceIcon name="close" /></button> : null}</div> : null}
         <div className="timeline-region">
           <section ref={scroll.viewport} className="timeline" aria-label="Messages to yourself"><div ref={scroll.content} className="timeline-content">
-            {visibleItems.length ? visibleItems.map((item, index) => <Fragment key={itemKey(item.contextId, item.id)}>{index === 0 || dayLabel(visibleItems[index - 1]!.createdAt) !== dayLabel(item.createdAt) ? <div className="day-label">{dayLabel(item.createdAt)}</div> : null}<ChatMessage item={item} cloud={services.cloud} blocked={accountBlocked || lifecycleSaving} playbackBlocked={!!busyRecording} voice={messageVoice(item)} sync={messageSync(item)} onCopy={copyItem} onDelete={item => openPanel({ kind: "delete-item", item })} onMore={item => openPanel({ kind: "item", item })} /></Fragment>)
+            {visibleItems.length ? visibleItems.map((item, index) => <Fragment key={itemKey(item.contextId, item.id)}>{index === 0 || dayLabel(visibleItems[index - 1]!.createdAt) !== dayLabel(item.createdAt) ? <div className="day-label">{dayLabel(item.createdAt)}</div> : null}<ChatMessage item={item} cloud={services.cloud} blocked={accountBlocked || lifecycleSaving} playbackBlocked={!!busyRecording} voice={messageVoice(item)} sync={messageSync(item)} hour12={hour12}
+              savedHighlight={highlightedSavedItem?.contextId === item.contextId && highlightedSavedItem.itemId === item.id}
+              onCopy={copyItem} onDelete={item => openPanel({ kind: "delete-item", item })} onMore={item => openPanel({ kind: "item", item })} /></Fragment>)
               : <div className="empty"><WorkspaceIcon name="stack" /><strong>A place for your thoughts.</strong><span>Message yourself. Send it to pick it up on another device.</span></div>}
           </div></section>
           {scroll.newMessages ? <button type="button" className="new-messages" onClick={() => scroll.scrollToBottom(selectedId)}>New messages <WorkspaceIcon name="save" /></button> : null}
@@ -1624,7 +1637,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
       </> : null}
       {panel.kind === "rename" ? <form className="rename-form" onSubmit={event => { event.preventDefault(); void submitRename(); }}><label htmlFor="chat-name">Chat name</label><input id="chat-name" className="rename-input" aria-label="Chat name" maxLength={160} value={renameText} onChange={event => setRenameText(event.target.value)} disabled={dialogBusy} /><div className="dialog-buttons"><button type="button" disabled={dialogBusy} onClick={() => closePanel()}>Cancel</button><button type="submit" className="primary" disabled={dialogBusy || !renameText.trim()}>Save</button></div></form> : null}
       {panel.kind === "item" ? <>
-        <p className="dialog-description">{panel.item.content.kind === "attachment" ? panel.item.content.name : `${panel.item.device.name} · ${formatTime(panel.item.createdAt)}`}</p>
+        <p className="dialog-description">{panel.item.content.kind === "attachment" ? <>{panel.item.content.name}{panel.item.voiceNote ? <><br /><span>{formatFileSize(panel.item.content.size)}</span></> : null}</> : `${panel.item.device.name} · ${formatMessageTime(panel.item.createdAt, hour12)}`}</p>
         {!panel.item.voiceNote ? <DialogCopyAction key={panel.item.id} label={panel.item.content.kind === "attachment" ? "Copy file" : "Copy message"} onCopy={() => copyItem(panel.item)} disabled={dialogBusy || accountBlocked || (panel.item.content.kind === "attachment" && !panel.item.ready)} /> : null}
         {panel.item.content.kind === "attachment" ? <>{option("save", "Save to this device…", () => { void saveItem(panel.item); closePanel(); }, !panel.item.ready)}{services.shareFile ? option("share", "Share through Android…", () => { void shareItem(panel.item); closePanel(); }, !panel.item.ready) : null}</> : null}
         <div className="dialog-divider" />{option("trash", "Delete message…", () => setPanel({ kind: "delete-item", item: panel.item }))}
@@ -1888,6 +1901,7 @@ export async function buildServices(session: ActiveSession, onAccessChange: () =
       remove: (contextId, itemId, deleteEmptyContext, local) => operations.remove(contextId, itemId, deleteEmptyContext, local),
       isDesktop: session.platform.kind === "desktop",
       platformKind: session.platform.kind,
+      ...(session.platform.getHour12 ? { getHour12: session.platform.getHour12 } : {}),
       appOrigin: session.config.appOrigin,
       ...(session.platform.activity ? { activity: session.platform.activity } : {}),
       ...(native?.onNavigate ? { subscribeNavigation: (listener: (id?: Id) => void) => {

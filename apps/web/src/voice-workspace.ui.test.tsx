@@ -27,7 +27,7 @@ function renderAndroidRecorder(contexts: ContextRecord[] = []) {
   let emit: (() => void) | undefined;
   let emitLevel: ((event: { itemId: string; level: number }) => void) | undefined;
   const setMeterVisible = vi.fn(async (_options: { itemId: string; visible: boolean }) => {});
-  const audio = { createdAt: Date.now(), contentType: "audio/mp4", size: 2, name: "Voice note.m4a", status: "pending" as const };
+  const audio = { createdAt: Date.now(), contentType: "audio/mp4", size: 2, name: "Voice note.m4a", durationMs: 18_400, status: "pending" as const };
   const foreign = { ...audio, contextId: foreignContextId, itemId: foreignItemId, originDeviceId: foreignDeviceId, createsContext: false };
   let state: NativeVoiceState = { recording: false, pending: [foreign] };
   const remove = vi.fn<NativeVoiceBridge["delete"]>(async ({ contextId, itemId }) => {
@@ -77,7 +77,7 @@ function renderAndroidRecorder(contexts: ContextRecord[] = []) {
   const capture = async () => {
     const { stop } = await start();
     fireEvent.click(stop);
-    await screen.findByRole("button", { name: "Delete Voice note.m4a" });
+    await screen.findByRole("button", { name: "Options for Voice note.m4a" });
     return state.pending.find(record => record.itemId !== foreignItemId)!;
   };
   const syncVoice = (contextId: string, title: string) => act(() => {
@@ -159,11 +159,15 @@ it("hides restricted Android audio and rotates a new offline chat after deleting
   const { capture, container, outbox, read, remove } = renderAndroidRecorder();
   const old = await capture();
   expect(container.querySelector(`[data-item-id="${foreignItemId}"]`)).toBeNull();
+  expect(screen.getByText("0:18", { exact: true })).toBeTruthy();
+  expect(screen.queryByText("2 B", { exact: true })).toBeNull();
   expect(read).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Delete Voice note.m4a" }));
+  fireEvent.click(screen.getByRole("button", { name: "Options for Voice note.m4a" }));
+  expect(within(screen.getByRole("dialog")).getByText("2 B", { exact: true })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Delete message…" }));
   fireEvent.click(screen.getByRole("button", { name: "Delete message" }));
   await waitFor(() => expect(remove).toHaveBeenCalledWith({ contextId: old.contextId, itemId: old.itemId, forgetContext: true }));
-  await waitFor(() => expect(screen.queryByRole("button", { name: "Delete Voice note.m4a" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Options for Voice note.m4a" })).toBeNull());
   expect(await outbox.deletions()).toMatchObject([{ contextId: old.contextId, itemId: old.itemId, deleteEmptyContext: true }]);
   const next = await capture();
   expect(next.contextId).not.toBe(old.contextId);
@@ -212,9 +216,15 @@ it("opens the shortcut's saved chat offline, focuses its audio and handles a rep
     const contextId = crypto.randomUUID(), itemId = crypto.randomUUID();
     savedShortcut(contextId, itemId);
     await screen.findByRole("heading", { name: "Voice note" });
-    await screen.findByRole("button", { name: /^Play voice note/ });
+    const play = await screen.findByRole("button", { name: /^Play voice note/ });
     expect(location.pathname).toBe(`/contexts/${contextId}`);
     await waitFor(() => expect(document.activeElement?.getAttribute("data-item-id")).toBe(itemId));
+    const card = play.closest("article")!;
+    expect(card.hasAttribute("data-saved-highlight")).toBe(true);
+    expect(card.hasAttribute("data-shortcut-focus")).toBe(true);
+    play.focus();
+    expect(card.hasAttribute("data-shortcut-focus")).toBe(false);
+    expect(card.hasAttribute("data-saved-highlight")).toBe(true);
     expect(acknowledgeSavedChat).toHaveBeenCalledWith({ contextId, itemId });
     fireEvent.click(priorButton);
     savedShortcut(contextId, itemId);

@@ -31,20 +31,7 @@
   height: 20px;
 }
 
-.voice-player-heading {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.voice-player-heading strong {
-  font-size: 16px;
-  letter-spacing: -.025em;
-}
-
-.voice-player-heading span,
-.voice-player-rail span {
+.voice-player-time {
   flex: none;
   color: var(--muted);
   font-size: 12px;
