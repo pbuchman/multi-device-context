@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### 0.9.1 — Voice note playback and copying
+
+- Play, pause, replay, and seek within the voice note card.
+- Once a transcript is ready, use **Copy** beside the delete button to choose the transcript or recording. Desktop and Android can copy the audio file. The browser offers **Save audio file**.
+
 ### 0.9.0 — Live microphone level and inline transcripts
 
 - See the microphone input level while recording in the browser, desktop apps,
