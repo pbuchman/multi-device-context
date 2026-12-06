@@ -2,4 +2,8 @@
 <resources>
     <color name="voice_record_button">#B4232D</color>
     <color name="voice_record_indicator">#B4232D</color>
+    <color name="voice_saved_background">#FAFAFA</color>
+    <color name="voice_saved_green">#227842</color>
+    <color name="voice_saved_outline">#7B7B7B</color>
+    <color name="voice_saved_track">#DEDEDE</color>
 </resources>

@@ -5,13 +5,19 @@ import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.ShortcutManager
+import android.content.res.Configuration
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.widget.Chronometer
+import android.widget.ProgressBar
+import android.widget.TextView
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.Espresso.pressBackUnconditionally
 import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.ViewMatchers.Visibility.GONE
@@ -20,7 +26,10 @@ import androidx.test.espresso.matcher.ViewMatchers.withEffectiveVisibility
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import androidx.work.testing.WorkManagerTestInitHelper
 import java.util.UUID
 import java.util.concurrent.LinkedBlockingQueue
@@ -119,6 +128,182 @@ class VoiceCaptureTest {
         } finally {
             runtime.signOut(runtime.snapshot(owner, binding).optString("itemId").let(::setOf))
         }
+    }
+
+    @Test fun shortcutCountdownOpensTheFreshOfflineChatFromAColdMainActivity() {
+        withShortcutAccount { binding ->
+            ActivityScenario.launch<Activity>(recordShortcutIntent()).use { scenario ->
+                val saved = saveFromShortcut(binding)
+                assertNotEquals(chat.contextId, saved.destination.contextId)
+                onView(withText(R.string.voice_record_note_saved)).check(matches(isDisplayed()))
+                assertFalse(runtime.snapshot(owner, binding).has("savedChat"))
+                var previousProgress = 3001
+                for (seconds in 3 downTo 1) {
+                    var progress = 0
+                    val label = context.getString(R.string.voice_record_note_countdown, seconds)
+                    await {
+                        scenario.onActivity {
+                            if (it.findViewById<TextView>(R.id.saved_note_countdown).text == label) {
+                                progress = it.findViewById<ProgressBar>(R.id.saved_note_progress).progress
+                            }
+                        }
+                        progress > 0
+                    }
+                    assertTrue(progress < previousProgress)
+                    previousProgress = progress
+                }
+
+                await { runtime.snapshot(owner, binding).has("savedChat") }
+                val route = runtime.snapshot(owner, binding).getJSONObject("savedChat")
+                assertEquals(saved.destination.contextId, route.getString("contextId"))
+                assertEquals(saved.itemId, route.getString("itemId"))
+                assertEquals(saved.itemId, runtime.snapshot(owner, binding).getJSONArray("pending").getJSONObject(0).getString("itemId"))
+            }
+        }
+    }
+
+    @Test fun shortcutOpenNowUsesTheLegacyCaptureEvenAfterTheSelectionChanges() {
+        withShortcutAccount { binding ->
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            val main = instrumentation.startActivitySync(
+                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            val saved = ActivityScenario.launch(VoiceLauncherActivity::class.java).use {
+                onView(withText(R.string.voice_record)).perform(click())
+                awaitCurrentRecording(binding)
+            }
+            val nextChat = VoiceDestination(UUID.randomUUID().toString(), true)
+            runtime.configure(owner, nextChat)
+            ActivityScenario.launch<Activity>(recordShortcutIntent()).use {
+                assertEquals(saved, saveFromShortcut(binding))
+                onView(withText(R.string.voice_record_note_open_chat)).perform(click())
+                await { runtime.snapshot(owner, binding).has("savedChat") }
+                instrumentation.runOnMainSync {
+                    val resumed = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    assertEquals(listOf(main), resumed.filterIsInstance<MainActivity>())
+                }
+                val route = runtime.snapshot(owner, binding).getJSONObject("savedChat")
+                assertEquals(chat.contextId, route.getString("contextId"))
+                assertEquals(saved.itemId, route.getString("itemId"))
+                assertFalse(runtime.snapshot(null, null, nativeControl = true).has("savedChat"))
+                assertFalse(runtime.snapshot(owner, binding + 1).has("savedChat"))
+                runtime.acknowledgeSavedChat(owner, binding, nextChat.contextId, saved.itemId)
+                assertTrue(runtime.snapshot(owner, binding).has("savedChat"))
+                runtime.acknowledgeSavedChat(owner, binding, chat.contextId, saved.itemId)
+                assertFalse(runtime.snapshot(owner, binding).has("savedChat"))
+            }
+        }
+    }
+
+    @Test fun shortcutCountdownStaysInTheRecorderWhileBackgroundedAndBackCancelsIt() {
+        withShortcutAccount { binding ->
+            ActivityScenario.launch<Activity>(recordShortcutIntent()).use { scenario ->
+                saveFromShortcut(binding)
+                onView(withText(R.string.voice_record_note_saved)).check(matches(isDisplayed()))
+                scenario.moveToState(Lifecycle.State.CREATED)
+                SystemClock.sleep(3200)
+                assertFalse(runtime.snapshot(owner, binding).has("savedChat"))
+
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+                await {
+                    var rotated = false
+                    scenario.onActivity { rotated = it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
+                    rotated
+                }
+                onView(withText(R.string.voice_record_note_open_chat)).check(matches(isDisplayed()))
+                pressBackUnconditionally()
+                SystemClock.sleep(3200)
+                assertFalse(runtime.snapshot(owner, binding).has("savedChat"))
+                assertEquals(1, runtime.snapshot(owner, binding).getJSONArray("pending").length())
+            }
+        }
+    }
+
+    @Test fun changingAccountsClearsAnUnacknowledgedSavedChat() {
+        withShortcutAccount { binding ->
+            ActivityScenario.launch<Activity>(recordShortcutIntent()).use {
+                saveFromShortcut(binding)
+                onView(withText(R.string.voice_record_note_open_chat)).perform(click())
+                await { runtime.snapshot(owner, binding).has("savedChat") }
+                val other = VoiceOwner("another_synthetic_owner", UUID.randomUUID().toString())
+                verify(other)
+                val otherBinding = runtime.configure(other, VoiceDestination(UUID.randomUUID().toString(), true))
+                assertFalse(runtime.snapshot(other, otherBinding).has("savedChat"))
+                assertFalse(runtime.snapshot(owner, binding).has("savedChat"))
+                verify(owner)
+                val rebound = runtime.configure(owner, chat)
+                assertFalse(runtime.snapshot(owner, rebound).has("savedChat"))
+            }
+        }
+    }
+
+    @Test fun homeDuringConfirmationDoesNotStartMainActivity() {
+        withShortcutAccount { binding ->
+            ActivityScenario.launch<Activity>(recordShortcutIntent()).use { scenario ->
+                saveFromShortcut(binding)
+                onView(withText(R.string.voice_record_note_saved)).check(matches(isDisplayed()))
+                val instrumentation = InstrumentationRegistry.getInstrumentation()
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_HOME)
+                await { scenario.state == Lifecycle.State.CREATED }
+                SystemClock.sleep(3200)
+                assertEquals(Lifecycle.State.CREATED, scenario.state)
+                instrumentation.runOnMainSync {
+                    val resumed = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    assertTrue(resumed.none { it is MainActivity })
+                }
+                assertFalse(runtime.snapshot(owner, binding).has("savedChat"))
+            }
+        }
+    }
+
+    @Test fun shortcutShowsRecordingErrorAndNeverOpensChatAfterFailedSave() {
+        withShortcutAccount { binding ->
+            ActivityScenario.launch<Activity>(recordShortcutIntent()).use {
+                val capture = awaitCurrentRecording(binding)
+                SystemClock.sleep(1200)
+                // Remove the staged audio before requesting the real service commit.
+                runtime.discardAudio(capture)
+                onView(withText(R.string.voice_record_note_stop)).perform(click())
+                await { !runtime.isRecording() }
+                onView(withText(R.string.voice_record_note_failed)).check(matches(isDisplayed()))
+                SystemClock.sleep(3200)
+                assertFalse(runtime.snapshot(owner, binding).has("savedChat"))
+                assertEquals(0, runtime.snapshot(owner, binding).getJSONArray("pending").length())
+            }
+        }
+    }
+
+    private fun withShortcutAccount(test: (Long) -> Unit) {
+        verify(owner)
+        val binding = runtime.configure(owner, chat)
+        try {
+            test(binding)
+        } finally {
+            verify(owner)
+            val currentBinding = runtime.configure(owner, chat)
+            val review = runtime.reviewSignOut(owner, owner, currentBinding, null)
+            val ids = listOf("pending", "active").flatMap { name ->
+                val items = review.getJSONArray(name)
+                (0 until items.length()).map(items::getString)
+            }
+            runtime.signOut(ids.toSet())
+            val monitor = InstrumentationRegistry.getInstrumentation()
+            monitor.runOnMainSync {
+                val activities = ActivityLifecycleMonitorRegistry.getInstance()
+                for (stage in Stage.entries) {
+                    activities.getActivitiesInStage(stage).filterIsInstance<MainActivity>().forEach { it.finish() }
+                }
+            }
+        }
+    }
+
+    private fun saveFromShortcut(binding: Long): VoiceCapture {
+        val capture = awaitCurrentRecording(binding)
+        SystemClock.sleep(1200)
+        onView(withText(R.string.voice_record_note_stop)).perform(click())
+        await { runtime.snapshot(owner, binding).getJSONArray("pending").length() == 1 }
+        return capture
     }
 
     @Test fun mainIconShortcutRequiresAnAuthorizedInstallation() {

@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="voice_record_indicator">#FF7F88</color>
+    <color name="voice_saved_background">#272727</color>
+    <color name="voice_saved_green">#80D990</color>
+    <color name="voice_saved_outline">#ADADAD</color>
+    <color name="voice_saved_track">#494949</color>
 </resources>

@@ -8,10 +8,14 @@ import com.getcapacitor.BridgeWebChromeClient
 import java.util.UUID
 
 class MainActivity : BridgeActivity() {
-    companion object { const val SHARE_ID = "mdc.internal.shareId" }
+    companion object {
+        const val SHARE_ID = "mdc.internal.shareId"
+        internal const val SAVED_CHAT_TOKEN = "mdc.internal.savedChatToken"
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         intent.putExtra(SHARE_ID, savedInstanceState?.getString(SHARE_ID) ?: UUID.randomUUID().toString())
+        receiveSavedChat(intent)
         registerPlugin(MdcNativePlugin::class.java)
         registerPlugin(MdcVoicePlugin::class.java)
         super.onCreate(savedInstanceState)
@@ -40,6 +44,14 @@ class MainActivity : BridgeActivity() {
             intent.putExtra(SHARE_ID, UUID.randomUUID().toString())
         }
         setIntent(intent)
+        receiveSavedChat(intent)
         super.onNewIntent(intent)
+    }
+
+    private fun receiveSavedChat(intent: Intent) {
+        // MainActivity is exported. Only the one-time token staged by the recorder carries authority.
+        val token = intent.getStringExtra(SAVED_CHAT_TOKEN) ?: return
+        intent.removeExtra(SAVED_CHAT_TOKEN)
+        VoiceRuntime.get(this).deliverSavedChat(token)
     }
 }

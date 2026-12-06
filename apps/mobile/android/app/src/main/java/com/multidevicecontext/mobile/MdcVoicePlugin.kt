@@ -119,6 +119,11 @@ class MdcVoicePlugin : Plugin() {
 
     @PluginMethod fun state(call: PluginCall) = action(call) { call.resolve(snapshot()) }
 
+    @PluginMethod fun acknowledgeSavedChat(call: PluginCall) = withItem(call) { user, contextId, itemId ->
+        runtime.acknowledgeSavedChat(user, binding, contextId, itemId)
+        call.resolve()
+    }
+
     @PluginMethod fun setMeterVisible(call: PluginCall) = action(call) {
         val itemId = requireNotNull(call.getString("itemId")).also { require(isVoiceId(it)) }
         if (requireNotNull(call.getBoolean("visible"))) {
