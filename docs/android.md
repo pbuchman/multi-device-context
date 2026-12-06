@@ -92,12 +92,12 @@ update a privately signed installation.
 
 Set an explicit positive `MDC_ANDROID_VERSION_CODE` for every device build and
 increase it for each update. It is not automatically incremented. Keep the
-application ID and signing key unchanged. Version 0.9.2 uses code 31, above 0.9.1/code 30, 0.9.0/code 29, 0.8.1/code 28,
+application ID and signing key unchanged. Version 0.9.3 uses code 32, above 0.9.2/code 31, 0.9.1/code 30, 0.9.0/code 29, 0.8.1/code 28,
 0.8.0/code 27 and 0.7.4/code 26. Earlier compatible signed codes 15–23 also remain eligible
 for an in-place upgrade with the same key; do not reuse a published code.
 
 ```sh
-export MDC_ANDROID_VERSION_CODE=31
+export MDC_ANDROID_VERSION_CODE=32
 pnpm --filter @mdc/mobile android:release
 ```
 
@@ -202,6 +202,18 @@ The Android recorder and launcher shortcut are in the main branch. The published
 v0.7.4 APK predates them. A compatible build uses a microphone foreground service
 and can upload saved recordings in the background when connected, including
 after switching to navigation. Keep the account that made the recording signed in.
+
+### Record a new note from the home screen
+
+1. Sign in to Multi Device Context. Touch and hold its main app icon and tap
+   **Record note**. To keep a separate icon on your home screen, drag **Record note**
+   out of the menu on a launcher that supports pinned shortcuts.
+2. Allow microphone access if prompted. Recording starts in a new chat. The
+   recorder shows elapsed time and the microphone level. Opening the shortcut
+   again while recording brings the active recording back into view.
+3. Tap **Stop and save**. The app keeps the audio on the device until it syncs.
+
+### Use a steering-wheel button
 
 To configure a steering-wheel button while parked:
 
