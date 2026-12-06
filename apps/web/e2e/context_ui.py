@@ -32,7 +32,7 @@ with sync_playwright() as playwright:
     expect(preview).to_be_visible()
     preview.get_by_role("img", name="homepage-layout.png").click(button="right")
     page.get_by_role("menuitem", name="Copy image").click()
-    expect(page.get_by_text("Copied to this device", exact=True)).to_be_visible()
+    expect(preview.get_by_role("button", name="Copy image")).to_have_text("Copied")
     page.screenshot(path=str(SCREENSHOTS / "image-preview-light.png"), full_page=True)
     page.keyboard.press("Escape")
     expect(preview).to_have_count(0)

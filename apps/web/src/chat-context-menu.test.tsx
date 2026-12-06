@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ChatContextMenu } from "./chat-context-menu.js";
 
@@ -11,7 +11,7 @@ function fixture(copy = true) {
   const view = render(<ChatContextMenu context={context} anchor={{ x: 99999, y: 99999 }} opener={opener} onClose={onClose} onRename={onRename} onDelete={onDelete} onCopy={copy ? onCopy : undefined} />);
   return { ...view, opener, context, onClose, onRename, onDelete, onCopy };
 }
-it("focuses first action and supports wrapping keyboard navigation and target-specific activation", () => {
+it("focuses first action and supports wrapping keyboard navigation and target-specific activation", async () => {
   const t = fixture();
   expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Rename chat" }));
   fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
@@ -20,6 +20,11 @@ it("focuses first action and supports wrapping keyboard navigation and target-sp
   fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
   fireEvent.keyDown(document.activeElement!, { key: "Enter" });
   expect(t.onCopy).toHaveBeenCalledWith(t.context);
+  const copy = screen.getByRole("menuitem", { name: "Copy link" });
+  await waitFor(() => expect(copy.textContent).toBe("Copied"));
+  expect(t.onClose).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(copy);
+  fireEvent.keyDown(copy, { key: "Escape" });
   expect(t.onClose).toHaveBeenCalledOnce();
   expect(document.activeElement).toBe(t.opener);
   t.opener.remove();

@@ -1,5 +1,6 @@
 """Saved chat pin controls, responsive rows, and composer preservation."""
 import os
+import re
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -115,12 +116,14 @@ with sync_playwright() as playwright:
     expect(page.get_by_role("menuitem", name="Pin chat", exact=True)).to_be_disabled()
     page.get_by_role("menu").press("Escape")
     page.evaluate("window.mdcPinTest.finish()")
-    expect(page.get_by_text("Chat pinned", exact=True)).to_be_visible()
+    expect(website_row).to_have_attribute("aria-description", "Pinned chat")
+    expect(page.get_by_text("Chat pinned", exact=True)).to_have_count(0)
     assert_pin(page, True)
     expect(field).to_have_value("Keep this text and selected range")
     page.get_by_role("button", name="Website handoff", exact=True).click(button="right")
     page.get_by_role("menuitem", name="Unpin chat", exact=True).click()
-    expect(page.get_by_text("Chat unpinned", exact=True)).to_be_visible()
+    expect(website_row).not_to_have_attribute("aria-description", re.compile("Pinned chat"))
+    expect(page.get_by_text("Chat unpinned", exact=True)).to_have_count(0)
     assert_pin(page, False)
     assert_rows_fit(page)
     page.screenshot(path=str(SCREENSHOTS / "sidebar-220-light.png"), full_page=True)

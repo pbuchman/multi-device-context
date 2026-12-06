@@ -100,7 +100,8 @@ it("waits for acknowledgment, blocks repeat actions for the same chat, then perm
   expect(screen.getByText(/Connection lost.*retry/)).toBeTruthy();
   vi.mocked(t.services.cloud.setContextPinned!).mockImplementationOnce(async (id, pinned) => { t.pin(id, pinned ? 40 : null); });
   await userEvent.click(screen.getByRole("menuitem", { name: "Pin chat" }));
-  await waitFor(() => expect(screen.getByText("Chat pinned")).toBeTruthy());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Beta" }).getAttribute("aria-description")).toBe("Pinned chat"));
+  expect(screen.queryByText("Chat pinned")).toBeNull();
   expect(t.services.cloud.setContextPinned).toHaveBeenCalledTimes(2);
   expect(screen.getByRole("button", { name: "Beta" }).getAttribute("aria-description")).toBe("Pinned chat");
 });

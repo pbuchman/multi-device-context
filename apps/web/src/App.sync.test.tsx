@@ -452,7 +452,7 @@ it("reports completion without falsely claiming cached or pending data is synced
   t.value.cloud.refreshDeletedContexts = async () => [];
   render(createElement(ContextWorkspace, { services: t.value }));
   await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
-  expect(screen.getByText("Syncing 1 item")).toBeTruthy();
+  expect(screen.getByText("Offline history")).toBeTruthy();
   expect(screen.queryByText("Synced")).toBeNull();
   expect(screen.getByText("Refresh complete")).toBeTruthy();
   t.value.cloud.refreshContexts = async () => ({ ...snap(), fromCache: true });

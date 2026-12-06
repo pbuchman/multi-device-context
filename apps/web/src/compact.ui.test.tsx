@@ -177,7 +177,7 @@ it("discards a pending binary confirmation when its captured chat is deleted", a
   await screen.findByRole("dialog", { name: "Send pasted files?" });
   await act(async () => deleted([alpha]));
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(screen.getByText("The target chat was deleted. Pasted files were not sent.")).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toContain("The target chat was deleted. Pasted files were not sent. Choose another chat and paste again.");
   expect(t.services.outbox.enqueueBatch).not.toHaveBeenCalled();
 });
 

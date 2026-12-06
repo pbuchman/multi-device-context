@@ -24,7 +24,7 @@ import { drainNativeClipboardQueue, type NativeQueueStore } from "./desktop.js";
 import { itemKey, type ContextRecord, type ItemIdentity, type ItemRecord, type ShareDraft, type Viewer } from "./model.js";
 import { DurableOutbox, PublishFailure, type CancelledShares, type FailureCategory, type QueuedShare } from "./outbox.js";
 import { DeletionCleanup, ForegroundCatchup, ForegroundRefresh } from "./sync.js";
-import { ChatSidebar, ChatTopbar, ChatMessage, ChatComposer, WorkspaceIcon, displayTitle, formatFileSize } from "./workspace-view.js";
+import { ChatSidebar, ChatTopbar, ChatMessage, ChatComposer, DialogCopyAction, WorkspaceIcon, displayTitle, formatFileSize } from "./workspace-view.js";
 import { contextSourceLabel, useContextOrigins } from "./context-origins.js";
 import { ChatContextMenu, type ChatMenuAnchor } from "./chat-context-menu.js";
 import { WorkspaceDialog, trapFocus } from "./workspace-overlay.js";
@@ -40,9 +40,16 @@ import { RevokedLocalSignOut, SignOutCounts } from "./signout-view.js";
 import "./theme.css";
 
 type Unsubscribe = () => void;
+type QueuedMessage = Pick<QueuedShare, "key" | "status" | "queuedAt"> & { item: ItemRecord };
 const emptySubscribe = () => () => {};
 const idleCapture: CaptureState = { phase: "idle" };
 const noCapture = () => idleCapture;
+const SYNC_STATUS_DELAY_MS = 1500;
+
+function queuedMessageItem(record: QueuedShare): ItemRecord {
+  return { id: record.itemId, contextId: record.contextId, content: record.content, device: record.device,
+    createdAt: record.queuedAt, ready: record.content.kind !== "attachment", syncState: record.status };
+}
 
 export type WorkspaceCloud = {
   subscribeDeletedItems?(emit: (items: ItemIdentity[]) => void, fail: (error: Error) => void): Unsubscribe;
@@ -203,10 +210,12 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
   const [queuedVoice, setQueuedVoice] = useState<QueuedShare[]>([]);
   const [retainedNativeVoice, setRetainedNativeVoice] = useState<NativeVoiceItem[]>([]);
   const [transcriptionRetries, setTranscriptionRetries] = useState<Record<string, string>>({});
-  const [voiceUploadRetries, setVoiceUploadRetries] = useState<Set<string>>(new Set());
+  const [queuedMessages, setQueuedMessages] = useState<Map<string, QueuedMessage>>(new Map());
+  const [syncRetries, setSyncRetries] = useState<Record<string, "retrying" | "failed">>({});
+  const syncRetrying = useRef(new Set<string>());
   const confirmedVoiceItems = useRef(new Set<string>());
   const acknowledgedNativeVoice = useRef(new Set<string>());
-  const { notice: webVoiceNotice, ...localCapture } = useSyncExternalStore(services.webVoice?.subscribe ?? emptySubscribe, services.webVoice?.state ?? noCapture);
+  const localCapture = useSyncExternalStore(services.webVoice?.subscribe ?? emptySubscribe, services.webVoice?.state ?? noCapture);
   const [search, setSearch] = useState("");
 
   const [aiEnabled, setAiEnabled] = useState<boolean>();
@@ -411,7 +420,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
     if (capture?.contextId && deleted.current.has(capture.contextId)) services.webVoice?.discard();
     if (voiceNavigationLock.current && deleted.current.has(voiceNavigationLock.current)) voiceNavigationLock.current = undefined;
     if (panelRef.current?.kind === "clipboard" && deleted.current.has(panelRef.current.snapshot.target)) {
-      closePanel(true); showToast("The target chat was deleted. Pasted files were not sent.");
+      closePanel(true); setError("The target chat was deleted. Pasted files were not sent. Choose another chat and paste again.");
     }
     navigation.remove(ids);
     setContexts(current => current.filter(context => !deleted.current.has(context.id)));
@@ -600,7 +609,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
     ...(nativeState.itemId ? { itemId: nativeState.itemId } : {}),
     ...(nativeState.createdAt ? { createdAt: nativeState.createdAt } : {}),
     ...(nativeState.error || nativeRecorder.error ? { error: (nativeState.error || nativeRecorder.error)! } : {}),
-    ...(nativeState.needsLogin ? { notice: "Sign in again to sync recordings saved on this device." } : {}),
+    ...(nativeState.needsLogin ? { notice: "Sign in again to sync recordings saved on this device." } : nativeState.notice ? { notice: nativeState.notice } : {}),
   } : localCapture;
   const nativePending = useMemo(() => nativeState.pending.filter(item => nativeVoiceVisible(item, services.accessMode ?? "all", services.device.id)),
     [nativeState, services.accessMode, services.device.id]);
@@ -626,17 +635,6 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
         && nativeVoiceVisible(record, services.accessMode ?? "all", services.device.id));
     });
   }, [nativeState, nativePending, services.accessMode, services.device.id]);
-  useEffect(() => { if (webVoiceNotice) showToast(webVoiceNotice); }, [webVoiceNotice, showToast]);
-  const lastNativeCapture = useRef<Id | undefined>(undefined);
-  useEffect(() => {
-    if (nativeState.itemId) { lastNativeCapture.current = nativeState.itemId; return; }
-    const stopped = lastNativeCapture.current;
-    if (!stopped) return;
-    if ([...nativeState.pending, ...nativeState.accepted ?? []].some(item => item.itemId === stopped)) {
-      lastNativeCapture.current = undefined;
-      if (!accountBlocked) showToast(nativeState.notice ?? "Voice note saved on this device.");
-    } else if (nativeState.error || nativeState.needsLogin) lastNativeCapture.current = undefined;
-  }, [nativeState, accountBlocked, showToast]);
   useEffect(() => {
     if (itemStatusScope.current !== selectedId) {
       itemStatusScope.current = selectedId;
@@ -702,7 +700,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
       content: { kind: "attachment", name: record.name, contentType: record.contentType, size: record.size }, device: services.device,
       createdAt: record.createdAt, ready: true, syncState: record.status === "uploading" ? "pending" : record.status, voiceNote: true })),
   ];
-  const visibleItems = [...new Map([...optimisticItems, ...voiceItems, ...items]
+  const visibleItems = [...new Map([...queuedMessages.values()].map(queued => queued.item).concat(optimisticItems, voiceItems, items)
     .filter(item => item.contextId === selectedId && !isItemDeleted(item) && !deleted.current.has(item.contextId)).map(item => [item.id, item])).values()]
     .sort((left, right) => left.createdAt - right.createdAt || left.id.localeCompare(right.id));
 
@@ -881,15 +879,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
       const existing = new Set(current.map((context) => context.id));
       return [...queuedContexts.values()].filter((context) => !existing.has(context.id)).concat(current);
     });
-    setOptimisticItems(queued.filter(record => !record.voiceNote).map((record) => ({
-      id: record.itemId,
-      contextId: record.contextId,
-      content: record.content,
-      device: record.device,
-      createdAt: record.queuedAt,
-      ready: record.content.kind !== "attachment",
-      syncState: record.status === "paused" ? "paused" : record.status === "failed" ? "failed" : "pending",
-    })));
+    setOptimisticItems(queued.filter(record => !record.voiceNote).map(queuedMessageItem));
   }, [services.outbox]);
 
   const pendingDeletionCount = useRef(0);
@@ -940,8 +930,9 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
         && !deleted.current.has(record.contextId) && !deletedItems.current.has(itemKey(record.contextId, record.itemId)));
     });
     setQueueCount(queued.length);
-    const failed = queued.find((record) => !record.voiceNote && (record.status === "paused" || record.status === "failed"));
-    if (failed?.lastError) setError(failed.lastError);
+    setQueuedMessages(new Map(queued.filter(record => !record.voiceNote).map(record => [itemKey(record.contextId, record.itemId), {
+      key: record.key, status: record.status, queuedAt: record.queuedAt, item: queuedMessageItem(record),
+    }])));
   }, [isItemDeleted, isLive, navigation.selectedRef, services.outbox, setSelectedId]);
   useEffect(() => { void refreshQueue(); return subscribeLocal(() => { void refreshQueue(); }); }, [refreshQueue]);
   useEffect(() => {
@@ -1030,10 +1021,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
         setOptimisticItems(current => [...current, ...drafts.map((draft, index) => ({ id: draft.itemId, contextId, content: draft.content, device: draft.device, createdAt: now + index, ready: draft.content.kind !== "attachment", syncState: "pending" as const }))]);
         scroll.scrollToBottom(contextId);
         await refreshQueue();
-        if (isLive()) {
-          void services.drain().then(refreshQueue).catch((cause: unknown) => { if (isLive()) setError(cause instanceof Error ? cause.message : "Sharing failed"); });
-          showToast("Shared · syncing to your other devices");
-        }
+        if (isLive()) void services.drain().then(refreshQueue).catch((cause: unknown) => { if (isLive() && navigator.onLine !== false) setError(cause instanceof Error ? cause.message : "Could not sync queued messages"); });
         return true;
       } catch (cause) {
         if (live.current.mounted && live.current.services === services) setError(cause instanceof Error ? cause.message : "This item could not be shared");
@@ -1043,7 +1031,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
     pendingPublishes.current.add(operation);
     void operation.finally(() => pendingPublishes.current.delete(operation));
     return operation;
-  }, [accountBlocked, contexts, isLive, navigation.commit, navigation.selectedRef, refreshQueue, scroll.scrollToBottom, services, showToast]);
+  }, [accountBlocked, contexts, isLive, navigation.commit, navigation.selectedRef, refreshQueue, scroll.scrollToBottom, services]);
 
   const captureInput = () => ({
     target: navigation.selectedRef.current.id, owner: services, revision: navigation.revisionRef.current,
@@ -1188,36 +1176,71 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
   };
   const attachmentBytes = (item: ItemRecord, content: Extract<Content, { kind: "attachment" }>) => item.voiceNote
     ? voiceBytes(item) : services.cloud.attachmentBytes(item.contextId, item.id, content);
-  const goToVoiceItem = (id: Id) => {
+  const focusMessage = (id: Id) => {
     const target = mainRef.current?.querySelector<HTMLElement>(`[data-item-id="${id}"]`);
     target?.focus({ preventScroll: true });
   };
   const retryTranscription = async (item: ItemRecord) => {
     if (!services.retryTranscription || item.transcription?.state !== "failed" || !item.transcription.retryable || !isLive() || accountBlocked) return;
     const key = itemKey(item.contextId, item.id);
-    goToVoiceItem(item.id);
+    focusMessage(item.id);
     setTranscriptionRetries(current => ({ ...current, [key]: "Requesting retry…" }));
     try {
       await services.retryTranscription(item.contextId, item.id);
       if (isLive()) setTranscriptionRetries(current => ({ ...current, [key]: "Retry requested." }));
     } catch { if (isLive()) setTranscriptionRetries(current => ({ ...current, [key]: "Could not request a retry. Check your connection and try again." })); }
   };
-  const retryVoiceUpload = async (item: ItemRecord) => {
-    if (!isLive() || accountBlocked) return;
+  const retryMessageSync = async (item: ItemRecord, queuedKey: string | undefined, native: NativeVoiceItem | undefined) => {
+    if (!isLive() || accountBlocked || (!queuedKey && !native)) return;
     const key = itemKey(item.contextId, item.id);
-    if (voiceUploadRetries.has(key)) return;
-    const nativeOwns = nativePending.some(record => record.contextId === item.contextId && record.itemId === item.id);
-    const web = queuedVoice.find(record => record.contextId === item.contextId && record.itemId === item.id);
-    goToVoiceItem(item.id);
-    setVoiceUploadRetries(current => new Set(current).add(key));
+    if (syncRetrying.current.has(key)) return;
+    focusMessage(item.id);
+    syncRetrying.current.add(key);
+    setSyncRetries(current => ({ ...current, [key]: "retrying" }));
+    let failed = false;
     try {
-      if (nativeOwns && services.nativeVoice) {
-        await services.nativeVoice.retry({ contextId: item.contextId, itemId: item.id }); await nativeRecorder.refresh();
-      } else if (web) {
-        await services.outbox.retry(web.key); await refreshQueue(); await services.drain(); await refreshQueue();
+      if (native && services.nativeVoice) {
+        await services.nativeVoice.retry({ contextId: item.contextId, itemId: item.id });
+        await nativeRecorder.refresh();
+      } else if (queuedKey) {
+        await services.outbox.retry(queuedKey);
+        await refreshQueue();
+        await services.drain();
+        await refreshQueue();
       }
-    } catch { if (isLive()) showToast("The recording is still saved here. Try again when you’re connected."); }
-    finally { setVoiceUploadRetries(current => { const next = new Set(current); next.delete(key); return next; }); }
+    } catch { failed = true; }
+    finally {
+      syncRetrying.current.delete(key);
+      if (isLive()) setSyncRetries(current => {
+        const next = { ...current };
+        if (failed) next[key] = "failed";
+        else delete next[key];
+        return next;
+      });
+    }
+  };
+  const messageSync = (item: ItemRecord) => {
+    if ((item.syncState === "synced" || item.syncState === "cached") && item.ready) return undefined;
+    const key = itemKey(item.contextId, item.id);
+    const native = item.voiceNote ? nativePending.find(record => itemKey(record.contextId, record.itemId) === key) : undefined;
+    const queued = item.voiceNote ? queuedVoice.find(record => itemKey(record.contextId, record.itemId) === key) : queuedMessages.get(key);
+    if (native && nativeState.needsLogin) return { label: "Sign in again to sync this recording" };
+    const status = native?.status ?? queued?.status ?? item.syncState;
+    const retrying = syncRetries[key] === "retrying";
+    const failed = status === "failed" || status === "paused" || syncRetries[key] === "failed";
+    const retry = (queued || native) && (failed || retrying || (online && native?.status === "pending"))
+      ? { action: () => void retryMessageSync(item, queued?.key, native), label: item.voiceNote ? "Retry upload" : "Retry sync", busy: retrying || !online }
+      : undefined;
+    const withRetry = retry ? { retry } : {};
+    if (retrying) return { label: item.voiceNote ? "Retrying upload…" : "Retrying sync…", ...withRetry };
+    if (failed) {
+      const target = item.voiceNote ? "Recording" : item.content.kind === "attachment" ? "File" : "Message";
+      return { label: online ? `${target} could not sync` : `${target} could not sync · reconnect to retry`, failed, ...withRetry };
+    }
+    const savedLocally = Boolean(queued || native);
+    if (!online) return { label: savedLocally ? "Saved on this device · waiting for a connection" : "Waiting for a connection" };
+    if (status === "uploading") return { label: "Uploading recording…" };
+    return { label: "Waiting to sync", showAfter: (queued?.queuedAt ?? item.createdAt) + SYNC_STATUS_DELAY_MS, ...withRetry };
   };
   const voiceLabel = (item: ItemRecord) => {
     const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" }).format(item.createdAt);
@@ -1229,43 +1252,36 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
   const canCopyVoiceAudio = services.platformKind === "desktop" || services.platformKind === "android"
     || (services.platformKind == null && services.isDesktop === true);
   const itemAvailable = (item: ItemRecord) => isLive() && !deleted.current.has(item.contextId) && !isItemDeleted(item);
-  const voiceTransferAvailable = (item: ItemRecord) => !accountBlocked && !lifecycleSaving && itemAvailable(item);
+  const itemTransferAvailable = (item: ItemRecord) => !accountBlocked && !lifecycleSaving && itemAvailable(item);
   const messageVoice = (item: ItemRecord) => {
     if (!item.voiceNote) return undefined;
     const key = itemKey(item.contextId, item.id);
-    const native = nativePending.find(record => record.contextId === item.contextId && record.itemId === item.id);
-    const uploading = native?.status === "uploading";
-    const failed = item.syncState === "failed" || item.syncState === "paused";
-    const local = item.syncState === "pending" || failed;
-    const waitingForUpload = item.syncState === "pending" && native?.status === "pending" && online && !nativeState.needsLogin;
     const canRetryTranscription = item.transcription?.state === "failed" && item.transcription.retryable && services.retryTranscription;
     const retryStatus = item.transcription?.state === "failed" ? transcriptionRetries[key] : undefined;
     const hasTranscript = item.transcription?.state === "completed" && !!item.transcription.text.trim();
-    return { label: voiceLabel(item), load: () => voiceBytes(item), playbackBlocked: !!busyRecording, canRetryUpload: (failed || waitingForUpload) && !voiceUploadRetries.has(key),
-      ...(hasTranscript ? { copyTranscription: () => void copyItem(item, "transcription") } : {}),
-      ...(canCopyVoiceAudio ? { copyAudio: () => void copyItem(item) } : {}), saveAudio: () => void saveItem(item),
+    return { label: voiceLabel(item), load: () => voiceBytes(item), playbackBlocked: !!busyRecording,
+      ...(hasTranscript ? { copyTranscription: () => copyItem(item, "transcription") } : {}),
+      ...(canCopyVoiceAudio ? { copyAudio: () => copyItem(item) } : {}), saveAudio: () => void saveItem(item),
       ...(canRetryTranscription ? { retryTranscription: () => void retryTranscription(item) } : {}),
-      ...(retryStatus ? { retryStatus } : {}),
-      retryUpload: () => void retryVoiceUpload(item), ...(local ? { uploadLabel: failed ? "Saved on this device · upload needs attention" : uploading ? "Uploading recording…" : online ? "Saved on this device · waiting to sync" : "Saved on this device · syncs when online" } : {}) };
+      ...(retryStatus ? { retryStatus } : {}) };
   };
-  const copyItem = async (item: ItemRecord, part: "content" | "transcription" = "content") => {
-    if (item.voiceNote && (!voiceTransferAvailable(item) || (part === "content" && (!item.ready || !canCopyVoiceAudio)))) return;
-    try {
-      if (part === "transcription") {
-        if (item.transcription?.state !== "completed" || !item.transcription.text.trim()) return;
-        await services.copyText(item.transcription.text);
-      } else if (item.content.kind === "attachment") {
-        const bytes = await attachmentBytes(item, item.content);
-        if (!itemAvailable(item)) return;
-        const file = await clipboardImageFile({ name: item.content.name, contentType: item.content.contentType, bytes });
-        if (!itemAvailable(item)) return;
-        await services.copyFile(file);
-      } else await services.copyText(item.content.text);
-      if (!item.voiceNote || itemAvailable(item)) showToast(part === "transcription" ? "Transcript copied" : item.voiceNote ? "Voice note copied" : "Copied to this device");
-    } catch (cause) { if (!item.voiceNote || itemAvailable(item)) setError(cause instanceof Error ? cause.message : "Copy failed"); }
+  const copyItem = async (item: ItemRecord, part: "content" | "transcription" = "content"): Promise<boolean> => {
+    if (!itemTransferAvailable(item) || (item.voiceNote && part === "content" && !canCopyVoiceAudio)) return false;
+    if (part === "transcription") {
+      if (item.transcription?.state !== "completed" || !item.transcription.text.trim()) return false;
+      await services.copyText(item.transcription.text);
+    } else if (item.content.kind === "attachment") {
+      if (!item.ready) return false;
+      const bytes = await attachmentBytes(item, item.content);
+      if (!itemAvailable(item)) return false;
+      const file = await clipboardImageFile({ name: item.content.name, contentType: item.content.contentType, bytes });
+      if (!itemAvailable(item)) return false;
+      await services.copyFile(file);
+    } else await services.copyText(item.content.text);
+    return itemAvailable(item);
   };
   const saveItem = async (item: ItemRecord) => {
-    if (item.content.kind !== "attachment" || (item.voiceNote && (!item.ready || !voiceTransferAvailable(item)))) return;
+    if (item.content.kind !== "attachment" || (item.voiceNote && (!item.ready || !itemTransferAvailable(item)))) return;
     try {
       const bytes = await attachmentBytes(item, item.content);
       if (!itemAvailable(item)) return;
@@ -1278,7 +1294,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
     try {
       const bytes = await attachmentBytes(item, item.content);
       if (!isLive() || deleted.current.has(item.contextId) || isItemDeleted(item)) return;
-      if (await services.shareFile({ name: item.content.name, contentType: item.content.contentType, bytes })) showToast("Share sheet opened");
+      await services.shareFile({ name: item.content.name, contentType: item.content.contentType, bytes });
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Share failed"); }
   };
 
@@ -1335,13 +1351,12 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
     if (accountBlocked || !isLive()) return;
     setActiveDeletions(count => count + 1);
     try {
-      const complete = await remove(context.id);
+      await remove(context.id);
       if (!isLive()) return;
       deleted.current.add(context.id); navigation.remove([context.id]);
       setContexts(current => current.filter(c => c.id !== context.id));
       setOptimisticItems(current => current.filter(item => item.contextId !== context.id));
       if (navigation.selectedRef.current.id === context.id) setSelectedId(undefined);
-      if (complete) showToast("Context permanently deleted");
       await refreshQueue();
     } catch { if (isLive()) setError("Deletion is not confirmed yet. Retry to request confirmation."); }
     finally { if (live.current.services === services && live.current.mounted) setActiveDeletions(count => Math.max(0, count - 1)); }
@@ -1358,7 +1373,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
       const anotherRecording = nativeState.contextId === item.contextId && !!nativeState.itemId && nativeState.itemId !== item.id;
       const preserveChat = freshNativeChat && (anotherRecording || Boolean(draft?.text || draft?.code || draft && draft.title !== "New context"));
       const rotateNativeChat = freshNativeChat && finalVisibleItem && !preserveChat && !(await services.outbox.list()).some(record => record.contextId === item.contextId);
-      const complete = await remove(item.contextId, item.id, finalVisibleItem && !preserveChat, rotateNativeChat);
+      await remove(item.contextId, item.id, finalVisibleItem && !preserveChat, rotateNativeChat);
       if (!isLive()) return;
       deletedItems.current.add(key);
       setItems(current => current.filter(i => itemKey(i.contextId, i.id) !== key));
@@ -1376,7 +1391,6 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
         setContexts(current => current.filter(context => context.id !== item.contextId));
         if (navigation.selectedRef.current.id === item.contextId) setSelectedId(undefined);
       }
-      if (complete) showToast("Message permanently deleted");
       await refreshQueue();
     } catch { if (isLive()) setError("Deletion is not confirmed yet. Retry to request confirmation."); }
     finally { if (live.current.services === services && live.current.mounted) setActiveDeletions(count => Math.max(0, count - 1)); }
@@ -1492,10 +1506,11 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
 
   const pendingWrites = syncStreams.contexts.pending || syncStreams.items.pending;
   const fromCache = syncStreams.contexts.fromCache || syncStreams.items.fromCache;
-  const pendingCount = queueCount + nativePending.length;
-  const syncLabel = !online ? "Offline · pending work is kept on this device" : refreshing ? "Refreshing…" : deletionFailed ? "Deletion needs retry" : deletionCount > 0 || activeDeletions > 0 ? "Deleting…" : pendingCount > 0 || pendingWrites ? `Syncing ${Math.max(pendingCount, 1)} item${Math.max(pendingCount, 1) === 1 ? "" : "s"}`
+  const deliveryUnconfirmed = queueCount > 0 || nativePending.length > 0 || pendingWrites || visibleItems.some(item => item.syncState === "pending" || !item.ready);
+  const syncLabel = !online ? "Offline" : refreshing ? "Refreshing…" : deletionFailed ? "Deletion needs retry" : deletionCount > 0 || activeDeletions > 0 ? "Deleting…"
     : fromCache ? "Offline history" : syncStreams.contexts.failed || syncStreams.items.failed || syncStreams.deleted.failed || !syncStreams.deleted.confirmed || syncStreams.deletedItems.failed || !syncStreams.deletedItems.confirmed ? "Sync incomplete"
-    : profileState.status === "loading" ? "Loading account details…" : profileState.status === "unavailable" ? "Account details unavailable" : "Synced";
+    : profileState.status === "loading" ? "Loading account details…" : profileState.status === "unavailable" ? "Account details unavailable"
+    : deliveryUnconfirmed ? "Online" : "Synced";
 
   const openChatMenu = (context: ContextRecord, anchor: ChatMenuAnchor, opener: HTMLElement) => {
     if (!accountBlocked) setChatMenu({ context, anchor, opener, owner: services });
@@ -1504,8 +1519,10 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
     setRenameText(context.title === "New context" ? "" : context.title);
     openPanel({ kind: "rename", context });
   };
-  const copyChatLink = (context: ContextRecord) => {
-    void services.copyText(`${services.appOrigin ?? location.origin}/contexts/${context.id}`).then(() => { if (isLive()) showToast("Chat link copied"); }).catch(cause => { if (isLive()) setError(cause instanceof Error ? cause.message : "Could not copy the link"); });
+  const copyChatLink = async (context: ContextRecord) => {
+    if (!isLive() || deleted.current.has(context.id)) return false;
+    await services.copyText(`${services.appOrigin ?? location.origin}/contexts/${context.id}`);
+    return isLive() && !deleted.current.has(context.id);
   };
   // Resolve the target on every render: an open menu must reflect remote pin changes.
   const menuContext = chatMenu ? allContexts.find(context => context.id === chatMenu.context.id) : undefined;
@@ -1520,7 +1537,6 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
     if (panelRef.current?.kind === "context") closePanel();
     try {
       await services.cloud.setContextPinned!(context.id, pinned);
-      if (isLive()) showToast(pinned ? "Chat pinned" : "Chat unpinned");
     } catch (cause) {
       if (isLive()) setError(`${cause instanceof Error ? cause.message : "Could not save pin change"}. Open chat options to retry.`);
     } finally {
@@ -1571,12 +1587,12 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
         onDragLeave={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDraggingFiles(false); }}
         onDrop={event => trackLocalInput(receiveDrop(event))}>
         {draggingFiles ? <div className="file-drop-hint" role="status">Drop files to review and send</div> : null}
-        <ChatTopbar title={selected?.title} status={syncLabel} offline={fromCache} drawerOpen={drawerOpen} menuRef={menuRef} onMenu={() => setDrawerOpen(true)} onRefresh={() => void refresh(true)}
+        <ChatTopbar title={selected?.title} status={syncLabel} offline={!online || fromCache} drawerOpen={drawerOpen} menuRef={menuRef} onMenu={() => setDrawerOpen(true)} onRefresh={() => void refresh(true)}
           onOptions={() => openPanel({ kind: "context", context: selected ?? { id: selectedId, title: "New context", createdAt: Date.now(), updatedAt: Date.now(), syncState: "pending" } })} refreshing={refreshing} blocked={accountBlocked || lifecycleSaving} />
         {error || navigation.issue ? <div className="error-banner" role="alert"><span>{error ?? navigation.issue}</span><button type="button" disabled={accountBlocked} onClick={() => void retry()}>Retry</button>{error ? <button type="button" className="icon-button" aria-label="Dismiss error" onClick={() => setError(undefined)}><WorkspaceIcon name="close" /></button> : null}</div> : null}
         <div className="timeline-region">
           <section ref={scroll.viewport} className="timeline" aria-label="Messages to yourself"><div ref={scroll.content} className="timeline-content">
-            {visibleItems.length ? visibleItems.map((item, index) => <Fragment key={itemKey(item.contextId, item.id)}>{index === 0 || dayLabel(visibleItems[index - 1]!.createdAt) !== dayLabel(item.createdAt) ? <div className="day-label">{dayLabel(item.createdAt)}</div> : null}<ChatMessage item={item} cloud={services.cloud} blocked={accountBlocked || lifecycleSaving} playbackBlocked={!!busyRecording} voice={messageVoice(item)} onCopy={value => void copyItem(value)} onDelete={item => openPanel({ kind: "delete-item", item })} onMore={item => openPanel({ kind: "item", item })} /></Fragment>)
+            {visibleItems.length ? visibleItems.map((item, index) => <Fragment key={itemKey(item.contextId, item.id)}>{index === 0 || dayLabel(visibleItems[index - 1]!.createdAt) !== dayLabel(item.createdAt) ? <div className="day-label">{dayLabel(item.createdAt)}</div> : null}<ChatMessage item={item} cloud={services.cloud} blocked={accountBlocked || lifecycleSaving} playbackBlocked={!!busyRecording} voice={messageVoice(item)} sync={messageSync(item)} onCopy={copyItem} onDelete={item => openPanel({ kind: "delete-item", item })} onMore={item => openPanel({ kind: "item", item })} /></Fragment>)
               : <div className="empty"><WorkspaceIcon name="stack" /><strong>A place for your thoughts.</strong><span>Message yourself. Send it to pick it up on another device.</span></div>}
           </div></section>
           {scroll.newMessages ? <button type="button" className="new-messages" onClick={() => scroll.scrollToBottom(selectedId)}>New messages <WorkspaceIcon name="save" /></button> : null}
@@ -1594,7 +1610,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
         <input ref={fileInput} type="file" multiple hidden onChange={event => { const files = [...(event.target.files ?? [])]; event.target.value = ""; trackLocalInput(sharePickedFiles(files)); }} />
       </main>
     </div>
-    {chatMenu && menuContext && chatMenu.owner === services && !panel && !accountBlocked && !lifecycleSaving ? <ChatContextMenu sourceLabel={contextSourceLabel(menuContext, origins)} context={menuContext} anchor={chatMenu.anchor} opener={chatMenu.opener} onClose={() => setChatMenu(undefined)} onRename={renameChat} onPin={canPin(menuContext) ? context => void changePin(context) : undefined} pinned={menuContext.pinnedAt != null} pinDisabled={!!pinDescription(menuContext)} pinDescription={pinDescription(menuContext)} onDelete={context => openPanel({ kind: "delete-context", context })} onCopy={navigation.selectedRef.current.drafts[chatMenu.context.id]?.local ? undefined : copyChatLink} /> : null}
+    {chatMenu && menuContext && chatMenu.owner === services && !panel && !accountBlocked && !lifecycleSaving ? <ChatContextMenu key={menuContext.id} sourceLabel={contextSourceLabel(menuContext, origins)} context={menuContext} anchor={chatMenu.anchor} opener={chatMenu.opener} onClose={() => setChatMenu(undefined)} onRename={renameChat} onPin={canPin(menuContext) ? context => void changePin(context) : undefined} pinned={menuContext.pinnedAt != null} pinDisabled={!!pinDescription(menuContext)} pinDescription={pinDescription(menuContext)} onDelete={context => openPanel({ kind: "delete-context", context })} onCopy={navigation.selectedRef.current.drafts[chatMenu.context.id]?.local ? undefined : copyChatLink} /> : null}
     {toast && !lifecycleSaving ? <div className="toast" role="status" aria-live="polite">{toast}</div> : null}
     {panel ? <WorkspaceDialog title={panelTitle} viewKey={panel.kind} backgroundRef={backgroundRef} busy={dialogBusy || accountBlocked} onClose={() => closePanel()} onConfirm={panel.kind === "clipboard" ? () => { void confirmClipboard(panel.snapshot); } : undefined}>
       {panel.kind === "context" ? <>
@@ -1602,14 +1618,14 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
         <p className="context-source-metadata">{contextSourceLabel(panel.context, origins)}</p>
         {option("edit", "Rename chat", () => renameChat(panel.context))}
         {panelContext && canPin(panelContext) ? option("pin", panelContext.pinnedAt != null ? "Unpin chat" : "Pin chat", () => void changePin(panelContext), !!pinDescription(panelContext), pinDescription(panelContext)) : null}
-        {!navigation.selectedRef.current.drafts[panel.context.id]?.local ? option("link", "Copy link", () => { copyChatLink(panel.context); closePanel(); }, false, "The link does not give other accounts access.") : null}
+        {!navigation.selectedRef.current.drafts[panel.context.id]?.local ? <DialogCopyAction key={panel.context.id} label="Copy link" onCopy={() => copyChatLink(panel.context)} disabled={dialogBusy || accountBlocked} description="The link does not give other accounts access." /> : null}
         {!services.isDesktop && services.platformKind !== "android" && !navigation.selectedRef.current.drafts[panel.context.id]?.local ? <a className="dialog-action" href={`multi-device-context://context/${panel.context.id}`}><WorkspaceIcon name="share" /><span>Open in app</span></a> : null}
         <div className="dialog-divider" />{option("trash", "Delete chat…", () => setPanel({ kind: "delete-context", context: panel.context }))}
       </> : null}
       {panel.kind === "rename" ? <form className="rename-form" onSubmit={event => { event.preventDefault(); void submitRename(); }}><label htmlFor="chat-name">Chat name</label><input id="chat-name" className="rename-input" aria-label="Chat name" maxLength={160} value={renameText} onChange={event => setRenameText(event.target.value)} disabled={dialogBusy} /><div className="dialog-buttons"><button type="button" disabled={dialogBusy} onClick={() => closePanel()}>Cancel</button><button type="submit" className="primary" disabled={dialogBusy || !renameText.trim()}>Save</button></div></form> : null}
       {panel.kind === "item" ? <>
         <p className="dialog-description">{panel.item.content.kind === "attachment" ? panel.item.content.name : `${panel.item.device.name} · ${formatTime(panel.item.createdAt)}`}</p>
-        {!panel.item.voiceNote ? option("copy", panel.item.content.kind === "attachment" ? "Copy file" : "Copy message", () => { void copyItem(panel.item); closePanel(); }, panel.item.content.kind === "attachment" && !panel.item.ready) : null}
+        {!panel.item.voiceNote ? <DialogCopyAction key={panel.item.id} label={panel.item.content.kind === "attachment" ? "Copy file" : "Copy message"} onCopy={() => copyItem(panel.item)} disabled={dialogBusy || accountBlocked || (panel.item.content.kind === "attachment" && !panel.item.ready)} /> : null}
         {panel.item.content.kind === "attachment" ? <>{option("save", "Save to this device…", () => { void saveItem(panel.item); closePanel(); }, !panel.item.ready)}{services.shareFile ? option("share", "Share through Android…", () => { void shareItem(panel.item); closePanel(); }, !panel.item.ready) : null}</> : null}
         <div className="dialog-divider" />{option("trash", "Delete message…", () => setPanel({ kind: "delete-item", item: panel.item }))}
       </> : null}
