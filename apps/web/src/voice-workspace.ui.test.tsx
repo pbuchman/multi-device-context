@@ -222,3 +222,20 @@ it("opens the shortcut's saved chat offline, focuses its audio and handles a rep
     expect(acknowledgeSavedChat).toHaveBeenCalledTimes(1);
   } finally { outbox.close(); }
 });
+
+it("retries a failed handoff acknowledgement without pulling the user away from a different chat", async () => {
+  const prior = { id: crypto.randomUUID(), title: "Other chat", createdAt: 1, updatedAt: 2,
+    originDeviceId: device.id, syncState: "synced" as const };
+  const { outbox, savedShortcut, acknowledgeSavedChat } = renderAndroidRecorder([prior]);
+  try {
+    acknowledgeSavedChat.mockRejectedValueOnce(new Error("Native session reloading"));
+    const contextId = crypto.randomUUID(), itemId = crypto.randomUUID();
+    const other = await screen.findByRole("button", { name: prior.title });
+    savedShortcut(contextId, itemId);
+    await screen.findByRole("heading", { name: "Voice note" });
+    fireEvent.click(other);
+    savedShortcut(contextId, itemId);
+    await waitFor(() => expect(acknowledgeSavedChat).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("heading", { name: prior.title })).toBeTruthy();
+  } finally { outbox.close(); }
+});

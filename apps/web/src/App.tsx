@@ -709,6 +709,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
   const scroll = useTimelineScroll(selectedId, visibleItems.map(item => item.id));
   const savedChat = nativeState.savedChat;
   const handledShortcut = useRef<string | undefined>(undefined);
+  const acknowledgedShortcut = useRef<string | undefined>(undefined);
   const [focusSavedItem, setFocusSavedItem] = useState<ItemIdentity>();
   useEffect(() => {
     const bridge = services.nativeVoice;
@@ -716,9 +717,8 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
       lifecycleSaving || dialogBusy || busyRecording || nativeState.needsLogin) return;
     if (!IdSchema.safeParse(savedChat.contextId).success || !IdSchema.safeParse(savedChat.itemId).success) return;
     const key = itemKey(savedChat.contextId, savedChat.itemId);
-    if (handledShortcut.current === key) return;
-    handledShortcut.current = key;
-    if (!deleted.current.has(savedChat.contextId) && !deletedItems.current.has(key)) {
+    if (handledShortcut.current !== key && !deleted.current.has(savedChat.contextId) && !deletedItems.current.has(key)) {
+      handledShortcut.current = key;
       setChatMenu(undefined);
       setPanel(undefined);
       setDialogError(undefined);
@@ -727,9 +727,12 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
       setSelectedId(savedChat.contextId);
       setFocusSavedItem(savedChat);
     }
-    void bridge.acknowledgeSavedChat(savedChat).catch(() => {
-      // The native side keeps the request until the bound session acknowledges it.
-    });
+    if (acknowledgedShortcut.current !== key) {
+      acknowledgedShortcut.current = key;
+      void bridge.acknowledgeSavedChat(savedChat).catch(() => {
+        if (acknowledgedShortcut.current === key) acknowledgedShortcut.current = undefined;
+      });
+    }
   }, [savedChat, services.nativeVoice, active, isLive, accountBlocked, lifecycleSaving, dialogBusy,
     busyRecording, nativeState.needsLogin, closeDrawer, setSelectedId]);
   const savedCardVisible = focusSavedItem?.contextId === selectedId && visibleItems.some(item => item.id === focusSavedItem.itemId);
@@ -742,7 +745,6 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
     card?.scrollIntoView?.({ block: "nearest" });
     setFocusSavedItem(undefined);
   }, [active, selectedId, focusSavedItem, savedCardVisible]);
-
 
   const refresh = useCallback((manual = false): Promise<void> => {
     if (manual && isLive()) refreshOrigins();
