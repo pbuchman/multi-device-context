@@ -102,12 +102,12 @@ update a privately signed installation.
 
 Set an explicit positive `MDC_ANDROID_VERSION_CODE` for every device build and
 increase it for each update. It is not automatically incremented. Keep the
-application ID and signing key unchanged. Version 0.9.7 uses code 36, above 0.9.6/code 35, 0.9.5/code 34, 0.9.4/code 33, 0.9.3/code 32, 0.9.2/code 31, 0.9.1/code 30, 0.9.0/code 29, 0.8.1/code 28,
+application ID and signing key unchanged. Version 0.10.0 uses code 37, above 0.9.7/code 36 and 0.9.6/code 35, 0.9.5/code 34, 0.9.4/code 33, 0.9.3/code 32, 0.9.2/code 31, 0.9.1/code 30, 0.9.0/code 29, 0.8.1/code 28,
 0.8.0/code 27 and 0.7.4/code 26. Earlier compatible signed codes 15–23 also remain eligible
 for an in-place upgrade with the same key; do not reuse a published code.
 
 ```sh
-export MDC_ANDROID_VERSION_CODE=36
+export MDC_ANDROID_VERSION_CODE=37
 pnpm --filter @mdc/mobile android:release
 ```
 

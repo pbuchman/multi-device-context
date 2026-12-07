@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### 0.10.0 — Desktop, Android and server runtime update
+
+- Desktop uses Electron 45.6.1. Android uses Capacitor 9 and targets Android 17. Existing Android 8 and newer devices can update in place.
+- Self-hosted servers and build environments require Node.js 24.23.0 in the 24.x line. Install the new runtime and update the service interpreter before upgrading.
+
 ### 0.9.7 — Cancel a voice recording
 
 - In a chat or the Android shortcut recorder, choose **Cancel recording**, then **Discard** to drop the current take. **Keep recording** returns to the running microphone.

@@ -141,8 +141,8 @@ registration requires one. Verify public `uiBuild` and served asset hashes
 against the exact candidate, readiness, and older client compatibility. Then
 publish the complete release as a **prerelease**.
 
-For the 0.9.7 candidate, verify that Android code 36 updates the official
-0.9.6/code 35 installation in place with the existing package ID and signing
+For the 0.10.0 candidate, verify that Android code 37 updates the official
+0.9.7/code 36 installation in place with the existing package ID and signing
 key. Check that queued work survives. Record the certificate digest and verify
 the exact APK bytes before publication. Verify the upgrade from the previous
 desktop installers.
