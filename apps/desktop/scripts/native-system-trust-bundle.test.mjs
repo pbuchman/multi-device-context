@@ -29,21 +29,28 @@ test("finishes phase cleanup when the main process exits before stdio closes", a
   assert.equal(child.stderr.destroyed, true);
 });
 
-test("detaches the main-process inspector before calling Electron exit", async () => {
+test("detaches the main-process inspector before requesting ordinary Electron quit", async () => {
   const child = Object.assign(new EventEmitter(), {
     exitCode: null,
     signalCode: null,
     stderr: new PassThrough(),
   });
   const events = [];
+  const app = new EventEmitter();
+  app.exit = code => {
+    events.push("app.exit");
+    child.exitCode = code;
+    child.emit("exit", code, null);
+  };
+  app.quit = () => {
+    events.push("app.quit");
+    child.exitCode = 0;
+    child.emit("exit", 0, null);
+  };
   const inspector = {
     async send(_method, { expression }) {
       const value = runInNewContext(expression, {
-        require: () => ({ app: { exit: code => {
-          events.push("app.exit");
-          child.exitCode = code;
-          child.emit("exit", code, null);
-        } } }),
+        require: () => ({ app }),
         process: {
           getBuiltinModule: () => ({ close: () => events.push("inspector.close") }),
           stderr: { write() {} },
@@ -55,7 +62,7 @@ test("detaches the main-process inspector before calling Electron exit", async (
     close() {},
   };
   await harness.closeElectronApplication({ child, inspector });
-  assert.deepEqual(events, ["inspector.close", "app.exit"]);
+  assert.deepEqual(events, ["inspector.close", "app.quit"]);
 });
 
 test("builds an importable probe around the production network module boundary", async () => {

@@ -29,6 +29,8 @@ const ELECTRON_DEADLINE_MS = 45_000;
 const BUILD_DEADLINE_MS = 30_000;
 const AUTHORIZATION = "Bearer native-system-trust-fixture";
 const SHUTDOWN_MARKER = "MDC native trust shutdown";
+const QUIT_EVENTS = ["before-quit", "will-quit", "quit"];
+const SHUTDOWN_STAGES = ["closing inspector", "calling app.quit", ...QUIT_EVENTS];
 export const expectedElectronVersion = pinnedElectronVersion(
   JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")),
 );
@@ -407,11 +409,14 @@ export async function closeElectronApplication(application) {
           expression: `(() => {
             const { app } = require("electron");
             const inspector = process.getBuiltinModule("inspector");
+            const checkpoint = stage => process.stderr.write(${JSON.stringify(SHUTDOWN_MARKER + ": ")} + stage + "\\n");
             setImmediate(() => {
-              process.stderr.write(${JSON.stringify(SHUTDOWN_MARKER + ": closing inspector\n")});
+              checkpoint("closing inspector");
               inspector.close();
-              process.stderr.write(${JSON.stringify(SHUTDOWN_MARKER + ": calling app.exit\n")});
-              app.exit(0);
+              for (const event of ${JSON.stringify(QUIT_EVENTS)}) app.once(event, () => checkpoint(event));
+              // app.exit() forcibly destroys all windows and can stall here on Windows.
+              checkpoint("calling app.quit");
+              app.quit();
             });
             return true;
           })()`,
@@ -491,8 +496,7 @@ function launchPackagedElectron(electronPath, userDataPath) {
       const match = stderr.match(/Debugger listening on (ws:\/\/[^\s]+)/u);
       if (match) finish(() => resolvePromise({ child, inspectorUrl: match[1], shutdownStage: () => shutdownStage }));
       const recent = stderrTail + value.toString("utf8");
-      if (recent.includes(`${SHUTDOWN_MARKER}: closing inspector`)) shutdownStage = "closing inspector";
-      if (recent.includes(`${SHUTDOWN_MARKER}: calling app.exit`)) shutdownStage = "calling app.exit";
+      shutdownStage = SHUTDOWN_STAGES.findLast(stage => recent.includes(`${SHUTDOWN_MARKER}: ${stage}\n`)) ?? shutdownStage;
       stderrTail = recent.slice(-80);
     });
   });
