@@ -1,0 +1,12 @@
+import groovy.json.JsonSlurper
+
+def signingFile = new File(System.getenv('MDC_ANDROID_SIGNING_CONFIG') ?: "${System.getProperty('user.home')}/.config/multi-device-context/android-signing.json")
+def localSigning = signingFile.exists() ? new JsonSlurper().parse(signingFile) : [:]
+ext.mdcPrivateSigning = [
+    keystore: System.getenv('MDC_ANDROID_KEYSTORE') ?: localSigning.keystore,
+    alias: System.getenv('MDC_ANDROID_KEY_ALIAS') ?: localSigning.alias,
+    storePassword: System.getenv('MDC_ANDROID_STORE_PASSWORD') ?: localSigning.storePassword,
+    keyPassword: System.getenv('MDC_ANDROID_KEY_PASSWORD') ?: localSigning.keyPassword,
+]
+ext.mdcPrivateSigningAvailable = mdcPrivateSigning.values().every { it }
+ext.mdcPrivateSigningConfigured = mdcPrivateSigning.values().any { it }

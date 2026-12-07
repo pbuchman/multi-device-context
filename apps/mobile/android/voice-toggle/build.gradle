@@ -1,0 +1,41 @@
+apply plugin: 'com.android.application'
+apply from: '../signing.gradle'
+
+def signing = mdcPrivateSigning
+def signingAvailable = mdcPrivateSigningAvailable
+def mdcApp = project(':app')
+
+gradle.taskGraph.whenReady { graph ->
+    if (!signingAvailable && graph.allTasks.any { it.project == project && it.name.toLowerCase().contains('release') }) {
+        throw new GradleException('DUDU voice toggle release requires private Android signing configuration')
+    }
+}
+
+android {
+    namespace = 'com.multidevicecontext.mobile.voicetoggle'
+    compileSdk = rootProject.ext.compileSdkVersion
+
+    defaultConfig {
+        applicationId = 'com.multidevicecontext.mobile.voicetoggle'
+        minSdk = 33
+        targetSdk = rootProject.ext.targetSdkVersion
+        versionCode = 2
+        versionName = '1.1.0'
+    }
+
+    signingConfigs {
+        if (signingAvailable) {
+            localPrivate {
+                storeFile = mdcApp.file(signing.keystore)
+                storePassword = signing.storePassword
+                keyAlias = signing.alias
+                keyPassword = signing.keyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        debug { if (signingAvailable) signingConfig = signingConfigs.localPrivate }
+        release { if (signingAvailable) signingConfig = signingConfigs.localPrivate }
+    }
+}

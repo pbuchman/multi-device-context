@@ -19,6 +19,11 @@ internal const val VOICE_SIGN_OUT_REVIEW_PREFIX = "mdc.voice.review:"
 internal class NativeSignOutReviewRequired : IllegalStateException("Local items changed. Review sign-out again.")
 internal class VoiceUnavailable(message: String) : IllegalStateException(message)
 
+internal enum class VoiceHandsFreeSource(val preference: String) {
+    PINNED_SHORTCUT("handsFree"),
+    DUDU_BUTTON("duduHandsFree"),
+}
+
 internal class VoiceRuntime private constructor(private val context: Context) {
     companion object {
         @Volatile private var instance: VoiceRuntime? = null
@@ -87,7 +92,7 @@ internal class VoiceRuntime private constructor(private val context: Context) {
     private var lastDiscardedItemId: String? = null
     private var stagedSavedChat: SavedChatLaunch? = null
     private var pendingSavedChat: VoiceCapture? = null
-    private var lastShortcutAt: Long? = null
+    private var lastHandsFreeAt: Long? = null
     private var error: String? = null
     private var notice: String? = null
     private val uploads = mutableMapOf<String, Upload>()
@@ -257,7 +262,12 @@ internal class VoiceRuntime private constructor(private val context: Context) {
         rendererOwner = null
         if (before != null) persistScope(before.copy(destination = null, paused = true))
         entries.forEach(outbox::remove)
-        prefs.edit().remove("handsFreeUid").remove("handsFreeDevice").apply()
+        prefs.edit().apply {
+            for (source in VoiceHandsFreeSource.entries) {
+                remove("${source.preference}Uid")
+                remove("${source.preference}Device")
+            }
+        }.apply()
         persistScope(null)
         if (activeReview != null) fence()
         completedReviewToken = reviewToken
@@ -290,17 +300,19 @@ internal class VoiceRuntime private constructor(private val context: Context) {
         outbox.discard(value)
     }
 
-    @Synchronized fun handsFreeEnabled(): Boolean {
+    @Synchronized fun handsFreeEnabled(source: VoiceHandsFreeSource = VoiceHandsFreeSource.PINNED_SHORTCUT): Boolean {
         val current = scope ?: return false
-        return prefs.getString("handsFreeUid", null) == current.owner.uid &&
-            prefs.getString("handsFreeDevice", null) == current.owner.deviceId && !current.paused
+        return prefs.getString("${source.preference}Uid", null) == current.owner.uid &&
+            prefs.getString("${source.preference}Device", null) == current.owner.deviceId && !current.paused
     }
 
-    @Synchronized fun enableHandsFree(enabled: Boolean) {
+    @Synchronized fun enableHandsFree(enabled: Boolean, source: VoiceHandsFreeSource = VoiceHandsFreeSource.PINNED_SHORTCUT) {
         val current = scope ?: throw VoiceUnavailable("Open Multi Device Context to sign in.")
         val edit = prefs.edit()
-        if (enabled && !current.paused) edit.putString("handsFreeUid", current.owner.uid).putString("handsFreeDevice", current.owner.deviceId)
-        else edit.remove("handsFreeUid").remove("handsFreeDevice")
+        val uidKey = "${source.preference}Uid"
+        val deviceKey = "${source.preference}Device"
+        if (enabled && !current.paused) edit.putString(uidKey, current.owner.uid).putString(deviceKey, current.owner.deviceId)
+        else edit.remove(uidKey).remove(deviceKey)
         check(edit.commit())
         changed()
     }
@@ -377,25 +389,26 @@ internal class VoiceRuntime private constructor(private val context: Context) {
     }
 
     @Synchronized fun toggle(activity: Activity, owner: VoiceOwner?, binding: Long?,
-        fromShortcut: Boolean = false, permit: CapturePermit? = null) {
+        handsFreeSource: VoiceHandsFreeSource? = null, permit: CapturePermit? = null): String? {
         if (permit != null) requireCapturePermit(permit, owner, binding)
         if (owner != null && !visible(owner, binding)) throw VoiceUnavailable("Sign in to record voice notes.")
-        if (fromShortcut) {
-            if (!handsFreeEnabled()) return
+        if (handsFreeSource != null) {
+            if (!handsFreeEnabled(handsFreeSource)) return null
             val now = SystemClock.elapsedRealtime()
-            if (lastShortcutAt?.let { now - it < 750 } == true) return
-            lastShortcutAt = now
+            if (lastHandsFreeAt?.let { now - it < 750 } == true) return null
+            lastHandsFreeAt = now
         }
         val active = capture
         if (active != null) {
-            if (phase != Phase.SAVING) requestStop(active.itemId)
-            return
+            if (phase == Phase.SAVING) return null
+            requestStop(active.itemId)
+            return active.itemId
         }
         val target = permit ?: capturePermit(owner, binding)
-        start(activity, target.owner, target.destination)
+        return start(activity, target.owner, target.destination)
     }
 
-    private fun start(activity: Activity, owner: VoiceOwner, destination: VoiceDestination) {
+    private fun start(activity: Activity, owner: VoiceOwner, destination: VoiceDestination): String {
         if (!activity.hasWindowFocus()) throw VoiceUnavailable("Open Multi Device Context to use the microphone.")
         val next = VoiceCapture(owner, destination, UUID.randomUUID().toString(), System.currentTimeMillis())
         capture = next
@@ -411,6 +424,7 @@ internal class VoiceRuntime private constructor(private val context: Context) {
             throw VoiceUnavailable("Could not start recording. Try again.")
         }
         changed()
+        return next.itemId
     }
 
     @Synchronized fun requestStop(itemId: String) {

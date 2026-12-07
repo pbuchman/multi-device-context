@@ -113,6 +113,27 @@ jobs:
         run: |
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/mdc-public-permissions.txt"
           ! grep -Fq android.permission.ACCESS_LOCAL_NETWORK "$RUNNER_TEMP/mdc-public-permissions.txt"
+      - name: Build DUDU companion without changing the main APK identity
+        if: matrix.api == 37
+        env:
+          MDC_ANDROID_DUDU_BRIDGE: 'true'
+        run: |
+          set -euo pipefail
+          aapt="$ANDROID_HOME/build-tools/36.0.0/aapt"
+          apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          main=apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          companion=apps/mobile/android/voice-toggle/build/outputs/apk/debug/voice-toggle-debug.apk
+          package() { "$aapt" dump badging "$1" | sed -n '/^package: /p'; }
+          signer() { "$apksigner" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'; }
+          main_identity=$(package "$main")
+          mdc_version=$(node -p "require('./apps/mobile/package.json').version")
+          [[ "$main_identity" == *"versionName='$mdc_version'"* ]]
+          apps/mobile/android/gradlew -p apps/mobile/android :app:assembleDebug :voice-toggle:assembleDebug
+          test "$(package "$main")" = "$main_identity"
+          [[ "$(package "$companion")" == "package: name='com.multidevicecontext.mobile.voicetoggle' "* ]]
+          main_signer=$(signer "$main")
+          test -n "$main_signer"
+          test "$(signer "$companion")" = "$main_signer"
       - name: Android unit tests
         if: matrix.api == 37
         run: pnpm --filter @mdc/mobile android:test

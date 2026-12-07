@@ -102,12 +102,13 @@ update a privately signed installation.
 
 Set an explicit positive `MDC_ANDROID_VERSION_CODE` for every device build and
 increase it for each update. It is not automatically incremented. Keep the
-application ID and signing key unchanged. Version 0.10.0 uses code 37, above 0.9.7/code 36 and 0.9.6/code 35, 0.9.5/code 34, 0.9.4/code 33, 0.9.3/code 32, 0.9.2/code 31, 0.9.1/code 30, 0.9.0/code 29, 0.8.1/code 28,
-0.8.0/code 27 and 0.7.4/code 26. Earlier compatible signed codes 15–23 also remain eligible
-for an in-place upgrade with the same key; do not reuse a published code.
+application ID and signing key unchanged. Version 0.10.1 uses code 40. It can
+update the official 0.10.0/code 37 and local DUDU builds with codes 38 or 39
+in place when signed with the same key. Reserve published codes for their
+original releases.
 
 ```sh
-export MDC_ANDROID_VERSION_CODE=37
+export MDC_ANDROID_VERSION_CODE=40
 pnpm --filter @mdc/mobile android:release
 ```
 
@@ -246,6 +247,43 @@ To configure a steering-wheel button while parked:
    **Stop recording** with touch or an accessibility action.
 4. Verify the saved attachment in the selected chat on the actual head unit.
    Available button-mapping targets depend on the head unit and its launcher.
+
+#### DUDU APP1 package mapping
+
+For a DUDU head unit with a privileged APP1 launcher and Android 13 or later,
+install the standard **Multi Device Context** 0.10.1 Preview APK in place, then
+install the optional **MDC Voice Toggle** 1.1.0/code 2 APK from the same release.
+Use the Android installer to replace an older local DUDU build in place.
+Both APKs must use the existing MDC signing key. To build the pair, use the
+normal release configuration and include the companion module:
+
+```sh
+MDC_ANDROID_DUDU_BRIDGE=true MDC_ANDROID_VERSION_CODE=40 pnpm --filter @mdc/mobile android:release
+```
+
+The main APK keeps its standard package ID and version with this option. The
+companion APK is `apps/mobile/android/voice-toggle/build/outputs/apk/release/voice-toggle-release.apk`.
+Its launcher package is `com.multidevicecontext.mobile.voicetoggle`.
+
+1. In MDC, sign in, select the chat that should receive the note, and grant
+   microphone access by making a manual recording.
+2. In **Voice notes**, enable **Allow hands-free recording with the DUDU button**.
+   On Android 13 or later, choose **Allow recording notification** to keep the
+   recording status and stop action available in the notification shade.
+3. Assign **MDC Voice Toggle** to APP1. With the head unit unlocked, press once
+   to open the recording screen on the main display. The elapsed time and
+   microphone level appear when recording starts. Press again to save. Once the
+   local outbox confirms the save, MDC immediately opens the chat containing
+   that note and leaves it on screen. When online,
+   verify playback in the selected chat. Test from both the home screen and the
+   navigation app that will be in front while driving.
+
+The companion launcher requires Android's privileged
+`android.permission.START_TASKS_FROM_RECENTS` from its caller. The companion
+then calls MDC through a signature-protected activity. If the head unit's
+mapper does not hold that permission, use the launcher shortcut or the **Voice
+notes** controls described above. Installing the companion leaves DUDU recording
+disabled until the user enables it in MDC.
 
 See [Voice notes](voice-notes.md) for sync, transcription and dictionary settings.
 

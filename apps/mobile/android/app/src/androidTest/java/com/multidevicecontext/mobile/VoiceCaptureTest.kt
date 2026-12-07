@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PermissionInfo
 import android.content.pm.ShortcutManager
 import android.content.res.Configuration
 import android.os.SystemClock
@@ -27,6 +28,7 @@ import androidx.test.espresso.matcher.ViewMatchers.withEffectiveVisibility
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
@@ -453,6 +455,65 @@ class VoiceCaptureTest {
         assertEquals(ComponentName(context, MainActivity::class.java), shortcut.activity)
         assertTrue(shortcut.isEnabled)
         return requireNotNull(shortcut.intent)
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 33)
+    fun hardwareToggleOpensRecorderOnceThenOpensTheChatContainingItsSavedNote() {
+        val component = ComponentName(context, HardwareVoiceToggleActivity::class.java)
+        val permission = requireNotNull(context.packageManager.getActivityInfo(component, 0).permission)
+        assertEquals("com.multidevicecontext.mobile.permission.TOGGLE_VOICE", permission)
+        assertEquals(PermissionInfo.PROTECTION_SIGNATURE, context.packageManager.getPermissionInfo(permission, 0).protection)
+
+        verify(owner)
+        val binding = runtime.configure(owner, chat)
+        runtime.enableHandsFree(true)
+        fun request(issuedAt: Long = SystemClock.elapsedRealtime()) = Intent().setComponent(component)
+            .setAction(HardwareVoiceToggleActivity.ACTION_TOGGLE)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(HardwareVoiceToggleActivity.EXTRA_LAUNCHED_AT, issuedAt)
+
+        ActivityScenario.launch<Activity>(request()).close()
+        assertFalse(runtime.isRecording())
+        runtime.enableHandsFree(true, VoiceHandsFreeSource.DUDU_BUTTON)
+        ActivityScenario.launch<Activity>(request(SystemClock.elapsedRealtime() - 6_000)).close()
+        assertFalse(runtime.isRecording())
+
+        ActivityScenario.launch(VoiceLauncherActivity::class.java).use { previous ->
+            val firstPress = request()
+            previous.onActivity { it.startActivity(firstPress) }
+            val capture = awaitCurrentRecording(binding)
+            assertEquals(chat.contextId, capture.destination.contextId)
+            onView(withId(R.id.record_title)).check(matches(withText(R.string.voice_record_note_recording)))
+            onView(withId(R.id.record_duration)).check(matches(isDisplayed()))
+            onView(withId(R.id.voice_input_level)).check(matches(isDisplayed()))
+            SystemClock.sleep(1200)
+            context.startActivity(firstPress)
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            assertEquals(capture, awaitCurrentRecording(binding))
+            val nextChat = VoiceDestination(UUID.randomUUID().toString(), true)
+            runtime.configure(owner, nextChat)
+            context.startActivity(request())
+            await {
+                val state = runtime.snapshot(owner, binding)
+                !state.optBoolean("recording") && state.has("savedChat")
+            }
+            val snapshot = runtime.snapshot(owner, binding)
+            val saved = snapshot.getJSONArray("pending").getJSONObject(0)
+            assertEquals(capture.itemId, saved.getString("itemId"))
+            assertEquals(capture.itemId, snapshot.getJSONObject("savedChat").getString("itemId"))
+            assertEquals(chat.contextId, snapshot.getJSONObject("savedChat").getString("contextId"))
+            await {
+                var chatInFront = false
+                InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                    val resumed = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    chatInFront = resumed.any { it is MainActivity && it.hasWindowFocus() } &&
+                        resumed.none { it is HardwareVoiceToggleActivity }
+                }
+                chatInFront
+            }
+            runtime.signOut(setOf(capture.itemId))
+            assertFalse(runtime.handsFreeEnabled(VoiceHandsFreeSource.DUDU_BUTTON))
+        }
     }
 
     @Test fun launcherRecordsDurableAacAndSignOutRequiresCurrentInventory() {

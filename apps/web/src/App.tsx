@@ -4,7 +4,7 @@ import { useWorkspaceCommands, type WorkspaceCommandRequest } from "./workspace-
 import { SidebarResize } from "./sidebar-resize.js";
 import { AccessPage } from "./AccessPage.js";
 import { isAccessPageRequest } from "./browser-identity.js";
-import { applyLocalAccess, readLocalAccess } from "./local-access.js";
+import { applyLocalAccess, confirmOwnContexts, readLocalAccess } from "./local-access.js";
 import { createAccountSignOut, type AccountSignOut, type SignOutSummary } from "./account-signout.js";
 import { NativeSignOutReviewRequired } from "./platform.js";
 import { prepareHistory } from "./history.js";
@@ -1779,7 +1779,8 @@ export async function buildServices(session: ActiveSession, onAccessChange: () =
   }
   updateDeviceName(verifiedPolicy);
   const initialContexts = await cloud.refreshContexts();
-  await applyLocalAccess(outbox.namespace, session.device, initialContexts.records.filter(context => context.originDeviceId === device.id).map(context => context.id));
+  await applyLocalAccess(outbox.namespace, session.device, initialContexts.records.filter(context => context.syncState === "synced" && context.originDeviceId === device.id).map(context => context.id));
+  if (verifiedPolicy.mode === "own") cloud.confirmOwnContexts = ids => confirmOwnContexts(outbox.namespace, verifiedPolicy, ids);
   await outbox.recoverLegacyDeletions();
   if (session.device.mode === "own") {
     localStorage.removeItem(`mdc-confirmed:${outbox.namespace}`);

@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <permission
+        android:name="com.multidevicecontext.mobile.permission.TOGGLE_VOICE"
+        android:protectionLevel="signature" />
+    <queries>
+        <package android:name="com.multidevicecontext.mobile.voicetoggle" />
+    </queries>
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -67,6 +73,15 @@
             android:excludeFromRecents="true"
             android:launchMode="singleTop"
             android:exported="false" />
+        <activity
+            android:name=".HardwareVoiceToggleActivity"
+            android:theme="@style/AppTheme.NoActionBar"
+            android:label="@string/voice_record_note_recording"
+            android:taskAffinity="com.multidevicecontext.mobile.hardwareVoice"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:exported="true"
+            android:permission="com.multidevicecontext.mobile.permission.TOGGLE_VOICE" />
         <!-- Static launcher shortcuts clear their target task. Isolate the recorder from both app entry points. -->
         <activity
             android:name=".VoiceRecordActivity"
