@@ -12,9 +12,9 @@ export function trapFocus(event: KeyboardEvent, root: HTMLElement) {
   else if (!event.shiftKey && active === last) { event.preventDefault(); first.focus(); }
 }
 
-export function WorkspaceDialog({ title, description, viewKey, children, onClose, backgroundRef, onConfirm, busy = false }: {
+export function WorkspaceDialog({ title, description, viewKey, children, onClose, backgroundRef, initialFocusRef, onConfirm, busy = false }: {
   title: string; description?: string; viewKey: string; children: ReactNode; onClose(): void;
-  backgroundRef: RefObject<HTMLElement | null>; busy?: boolean; onConfirm?: (() => void) | undefined;
+  backgroundRef: RefObject<HTMLElement | null>; initialFocusRef?: RefObject<HTMLElement | null> | undefined; busy?: boolean; onConfirm?: (() => void) | undefined;
 }) {
   const panel = useRef<HTMLElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -24,7 +24,7 @@ export function WorkspaceDialog({ title, description, viewKey, children, onClose
     if (background) background.inert = true;
     return () => { if (background) background.inert = false; };
   }, [backgroundRef]);
-  useLayoutEffect(() => { titleRef.current?.focus({ preventScroll: true }); }, [viewKey]);
+  useLayoutEffect(() => { (initialFocusRef?.current ?? titleRef.current)?.focus({ preventScroll: true }); }, [viewKey, initialFocusRef]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => { if (panel.current) trapFocus(event, panel.current); };
     window.addEventListener("keydown", key);

@@ -9,6 +9,7 @@ import type { CloudSnapshot } from "./cloud.js";
 import type { ContextRecord, ItemRecord } from "./model.js";
 import type { NativeUpdateClient } from "./updates.js";
 import type { UpdateState } from "@mdc/contracts";
+import { WebVoiceCapture } from "./voice-capture.js";
 
 const alpha = "00000000-0000-4000-8000-000000000001";
 const beta = "00000000-0000-4000-8000-000000000002";
@@ -75,6 +76,57 @@ function deferred<T>() {
   const promise = new Promise<T>(done => { resolve = done; });
   return { promise, resolve };
 }
+
+it("keeps capturing until discard is confirmed, then preserves the browser composer draft without saving audio", async () => {
+  const { value } = services([]);
+  const stopTrack = vi.fn();
+  class Recorder extends EventTarget {
+    static isTypeSupported = () => true;
+    state = "inactive";
+    start() { this.state = "recording"; }
+    stop() {
+      this.state = "inactive";
+      this.dispatchEvent(Object.assign(new Event("dataavailable"), { data: new Blob(["audio"]) }));
+      this.dispatchEvent(new Event("stop"));
+    }
+  }
+  const capture = new WebVoiceCapture(record => value.outbox.enqueue(record), {
+    Recorder: Recorder as unknown as typeof MediaRecorder,
+    open: async () => ({ getTracks: () => [{ stop: stopTrack }] }) as unknown as MediaStream,
+  });
+  value.webVoice = capture;
+  localStorage.setItem(`mdc-voice-intro:${value.outbox.namespace}:${value.device.id}`, "1");
+  render(<ContextWorkspace services={value} />);
+
+  const composer = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Message to yourself" });
+  fireEvent.change(composer, { target: { value: "Draft for later" } });
+  try {
+    await userEvent.click(screen.getByRole("button", { name: "Record voice note" }));
+    const cancel = await screen.findByRole("button", { name: "Cancel recording" });
+    const stop = screen.getByRole("button", { name: "Stop and save recording" });
+    expect(stop.title).toBe("Stop and save recording");
+    await userEvent.click(cancel);
+    const dialog = screen.getByRole("dialog", { name: "Discard this recording?" });
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Keep recording" }));
+    expect(capture.state().phase).toBe("recording");
+    expect(stopTrack).not.toHaveBeenCalled();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(document.activeElement).toBe(cancel));
+    expect(capture.state().phase).toBe("recording");
+
+    await userEvent.click(cancel);
+    await userEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(capture.state().phase).toBe("idle");
+    expect(stopTrack).toHaveBeenCalledOnce();
+    expect((await screen.findByText("Recording discarded")).getAttribute("role")).toBe("status");
+    await waitFor(() => expect(document.activeElement).toBe(composer));
+    expect(composer.value).toBe("Draft for later");
+    expect(location.pathname).toBe("/");
+    expect(value.outbox.enqueue).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Cancel recording" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Play voice note/ })).toBeNull();
+  } finally { capture.discard(); }
+});
 
 it.each([
   [1280, "light"],

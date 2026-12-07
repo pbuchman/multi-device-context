@@ -32,6 +32,7 @@ export type NativeVoiceBridge = {
   configure(options: { uid: string; deviceId: Id; contextId: Id; createsContext: boolean; originDeviceId?: Id }): Promise<unknown>;
   state(): Promise<NativeVoiceState>;
   toggle(options: Record<string, never>): Promise<unknown>;
+  cancel(options: ItemIdentity): Promise<{ cancelled: boolean }>;
   read(options: ItemIdentity & { offset: number; length: number }): Promise<{ data: string }>;
   delete(options: ItemIdentity & { forgetContext?: true }): Promise<unknown>;
   retry(options: ItemIdentity): Promise<unknown>;

@@ -6,7 +6,7 @@
     <string name="voice_recording">Nagrywanie notatki głosowej</string>
     <string name="voice_starting">Uruchamianie mikrofonu…</string>
     <string name="voice_saving">Zapisywanie notatki głosowej…</string>
-    <string name="voice_saved_duration">Notatka głosowa została zapisana po pięciu minutach.</string>
+    <string name="voice_saved_duration">Notatka głosowa została zapisana po dwóch godzinach.</string>
     <string name="voice_saved_size">Notatka głosowa została zapisana po osiągnięciu limitu rozmiaru.</string>
     <string name="voice_ready">Możesz nagrać notatkę w wybranym czacie.</string>
     <string name="voice_open_to_choose">Otwórz Multi Device Context, aby się zalogować i wybrać czat.</string>

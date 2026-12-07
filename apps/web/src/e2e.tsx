@@ -214,6 +214,7 @@ let shortcutAcknowledged: ItemIdentity | undefined;
 let shortcutReads = 0;
 const shortcutBridge: NativeVoiceBridge = {
   async configure() {}, async state() { return shortcutState; }, async toggle() {}, async retry() {}, async delete() {}, async invalidate() {},
+  async cancel() { return { cancelled: false }; },
   async acknowledgeSavedChat(identity) { shortcutAcknowledged = identity; },
   async read() { shortcutReads += 1; throw new Error("Synthetic shortcut audio should stay unloaded"); },
   async addListener(event, listener) {

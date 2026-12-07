@@ -62,7 +62,7 @@ def check_meter(browser, name, viewport, reduced_motion, color_scheme):
         page.get_by_role("button", name="Record voice note", exact=True).click()
         page.get_by_role("button", name="Continue to microphone").click()
 
-        stop = page.get_by_role("button", name="Stop recording")
+        stop = page.get_by_role("button", name="Stop and save recording")
         expect(stop).to_be_visible()
         row = page.locator(".voice-recorder-status")
         label = row.get_by_role("status")

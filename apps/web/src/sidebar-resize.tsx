@@ -36,6 +36,7 @@ function SidebarResizeController({ accountId, compact, sidebarRef }: {
   const width = Math.min(max, Math.max(MIN_WIDTH, preferred));
   const clamp = (value: number) => Math.min(max, Math.max(MIN_WIDTH, Math.round(value)));
   useLayoutEffect(() => {
+    if (compact) return;
     const container = sidebarRef.current?.parentElement;
     const measure = () => {
       const style = container ? getComputedStyle(container) : undefined;
@@ -46,7 +47,7 @@ function SidebarResizeController({ accountId, compact, sidebarRef }: {
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
     if (container) observer?.observe(container);
     return () => { window.removeEventListener("resize", measure); observer?.disconnect(); };
-  }, [sidebarRef]);
+  }, [compact, sidebarRef]);
   useLayoutEffect(() => {
     const sidebar = sidebarRef.current;
     if (sidebar) sidebar.style.width = compact ? "" : `${width}px`;
