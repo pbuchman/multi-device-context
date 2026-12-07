@@ -173,6 +173,7 @@ export class FirebaseCloud {
   readonly #confirmedPins = new Map<Id, number | null>();
   #networkEnabled = true;
   #networkTransition: Promise<void> = Promise.resolve();
+  confirmOwnContexts?: (ids: Id[]) => Promise<void>;
 
   constructor(
     app: FirebaseApp,
@@ -233,11 +234,27 @@ export class FirebaseCloud {
     fail: (error: Error) => void,
   ): Unsubscribe {
     const live = this.#contexts();
-    return onSnapshot(live, { includeMetadataChanges: true }, (snapshot) => {
+    let active = true;
+    let delivery = Promise.resolve();
+    const stop = onSnapshot(live, { includeMetadataChanges: true }, (snapshot) => {
       const records = this.#preserveConfirmedPins(snapshot.docs.map(contextFromDocument).filter((value): value is ContextRecord => Boolean(value)));
       records.sort((left, right) => right.updatedAt - left.updatedAt || left.id.localeCompare(right.id));
-      emit({ records, fromCache: snapshot.metadata.fromCache, hasPendingWrites: snapshot.metadata.hasPendingWrites });
+      const value = { records, fromCache: snapshot.metadata.fromCache, hasPendingWrites: snapshot.metadata.hasPendingWrites };
+      if (!this.confirmOwnContexts) { emit(value); return; }
+      // Keep successive Firestore snapshots in order while the local policy is written.
+      delivery = delivery.then(async () => {
+        if (!active || !this.#active) return;
+        await this.#confirmSnapshot(value);
+        if (active && this.#active) emit(value);
+      }).catch(error => { if (active && this.#active) fail(error); });
     }, (error) => fail(error));
+    return () => { active = false; stop(); };
+  }
+
+  #confirmSnapshot(snapshot: CloudSnapshot<ContextRecord>) {
+    if (snapshot.fromCache) return;
+    const ids = snapshot.records.filter(record => record.syncState === "synced" && record.originDeviceId === this.device.id).map(record => record.id);
+    if (ids.length) return this.confirmOwnContexts?.(ids);
   }
 
   async refreshContexts(): Promise<CloudSnapshot<ContextRecord>> {
@@ -247,7 +264,10 @@ export class FirebaseCloud {
     this.#current();
     const records = this.#preserveConfirmedPins(snapshot.docs.map(contextFromDocument).filter((value): value is ContextRecord => Boolean(value)));
     records.sort((left, right) => right.updatedAt - left.updatedAt || left.id.localeCompare(right.id));
-    return { records, fromCache: false, hasPendingWrites: snapshot.metadata.hasPendingWrites };
+    const value = { records, fromCache: false, hasPendingWrites: snapshot.metadata.hasPendingWrites };
+    await this.#confirmSnapshot(value);
+    this.#current();
+    return value;
   }
 
   subscribeItems(

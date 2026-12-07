@@ -48,6 +48,17 @@ class UpdatePolicyTest {
   assertNull(UpdatePolicy.parseCatalog(catalog().replace("v10-release","v9-release").replace("\"versionCode\":10","\"versionCode\":9"),"0.5.4",9))
  }
 
+ @Test fun supportsTheLocalDuduBuildAsAnInstalledVersionOnly() {
+  val preview = catalog("0.10.1", 40)
+  assertEquals("0.10.1", UpdatePolicy.parseCatalog(preview, "0.10.0", 37)?.version)
+  assertEquals(40L, UpdatePolicy.parseCatalog(preview, "0.10.0-dudu.2", 39)?.versionCode)
+  assertNull(UpdatePolicy.parseCatalog(preview, "0.10.1-dudu.2", 39))
+  assertNull(UpdatePolicy.parseCatalog(preview, "0.10.0-dudu.2", 40))
+  assertThrows(IllegalArgumentException::class.java) {
+   UpdatePolicy.parseCatalog(catalog("0.10.1-dudu.2", 40), "0.10.0-dudu.2", 39)
+  }
+ }
+
  @Test fun permitsOnlyExpectedHttpsRedirectTargets() {
   assertEquals("https://pbuchman.github.io/multi-device-context/updates/preview.json",UpdatePolicy.CATALOG_URL)
   assertEquals(21_600_000L,UpdatePolicy.CHECK_INTERVAL_MS)
@@ -135,8 +146,7 @@ class UpdatePolicyTest {
   assertThrows(IllegalArgumentException::class.java) {ApkIdentityPolicy.validate(update.copy(signerDigests=setOf("attacker")),installed,offer,36)}
  }
 
- private fun catalog():String {
-  val version="0.5.5";val code=10
+ private fun catalog(version:String="0.5.5",code:Int=10):String {
   fun artifact(platform:String,arch:String,format:String,name:String,minimum:String)=
    "{\"platform\":\"$platform\",\"arch\":\"$arch\",\"format\":\"$format\",\"name\":\"$name\",\"url\":\"https://github.com/pbuchman/multi-device-context/releases/download/v$version/$name\",\"size\":${apk.size},\"sha256\":\"$sha256\",\"sha512\":\"$sha512\",$minimum}"
   val mac="Multi-Device-Context-$version-mac-arm64.dmg"

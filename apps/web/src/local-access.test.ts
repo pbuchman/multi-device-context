@@ -1,11 +1,20 @@
 import { expect, it } from "vitest";
 import { DurableOutbox } from "./outbox.js";
 import { DraftStore } from "./drafts.js";
-import { applyLocalAccess } from "./local-access.js";
+import { applyLocalAccess, confirmOwnContexts, readLocalAccess } from "./local-access.js";
 const ownDevice = { id: "11111111-1111-4111-8111-111111111111", name: "Phone" };
 const policy = (mode: "own" | "all", version: number) => ({ ...ownDevice, mode, version });
 function fixture() { const outbox = new DurableOutbox({ projectId: "access", uid: crypto.randomUUID() }); return { outbox, drafts: new DraftStore(outbox.namespace) }; }
 const draft = (contextId: string, createsContext = false) => ({ contextId, itemId: crypto.randomUUID(), title: "Draft", content: { kind: "text" as const, text: "unsent" }, device: ownDevice, createsContext });
+it("fences an old workspace when a delayed ownership confirmation arrives after a device or policy change", async () => {
+ const { outbox } = fixture(), unknown = crypto.randomUUID(), initial = policy("own", 1);
+ for (const installed of [policy("all", 2), { ...initial, id: crypto.randomUUID() }]) {
+   await applyLocalAccess(outbox.namespace, installed, []);
+   await expect(confirmOwnContexts(outbox.namespace, initial, [unknown])).rejects.toThrow(/access/i);
+   expect((await readLocalAccess(outbox.namespace))?.own).toEqual([]);
+ }
+ outbox.close();
+});
 it("prunes foreign work atomically without marking live contexts deleted, preserving own and newly created work", async () => {
  const { outbox, drafts } = fixture(); const own = crypto.randomUUID(), foreign = crypto.randomUUID(), fresh = crypto.randomUUID();
  await applyLocalAccess(outbox.namespace, policy("all", 1), [own]);

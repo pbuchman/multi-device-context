@@ -42,6 +42,30 @@ export async function applyLocalAccess(namespace: string, policy: LocalPolicy, o
  changed();
 }
 
+/** A native uploader can create an owned context after this workspace was opened. */
+export async function confirmOwnContexts(namespace: string, expected: LocalPolicy, ids: readonly string[]): Promise<void> {
+ if (!ids.length) return;
+ const db = await openLocalDatabase();
+ let updated = false;
+ try {
+  const tx = db.transaction("records", "readwrite"), complete = done(tx);
+  const records = tx.objectStore("records");
+  const policy = await transactionAccess(records, namespace);
+  if (!policy || policy.deviceId !== expected.id || policy.version !== expected.version || policy.mode !== expected.mode) {
+   await complete;
+   throw new Error("Device access changed. Refresh to continue.");
+  }
+  const own = new Set(policy.own);
+  for (const id of ids) own.add(id);
+  if (own.size !== policy.own.length) {
+   records.put({ ...policy, own: [...own] } satisfies AccessRow);
+   updated = true;
+  }
+  await complete;
+ } finally { db.close(); }
+ if (updated) changed();
+}
+
 export function allowedByLocalPolicy(policy: AccessRow | undefined, contextId: string): boolean {
  return !policy || policy.mode === "all" || policy.own.includes(contextId);
 }

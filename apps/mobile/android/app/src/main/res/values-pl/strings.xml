@@ -13,10 +13,12 @@
     <string name="voice_open_to_choose">Otwórz Multi Device Context, aby się zalogować i wybrać czat.</string>
     <string name="voice_open_mdc">Otwórz Multi Device Context</string>
     <string name="voice_hands_free">Zezwalaj na nagrywanie bez użycia rąk z przypiętego skrótu</string>
+    <string name="voice_dudu_hands_free">Zezwalaj na nagrywanie bez użycia rąk przyciskiem DUDU</string>
     <string name="voice_pin_shortcut">Przypnij skrót do nagrywania</string>
     <string name="voice_toggle_shortcut">Rozpocznij lub zatrzymaj nagrywanie</string>
     <string name="voice_microphone_denied">Zezwól na dostęp do mikrofonu, aby nagrywać notatki głosowe.</string>
     <string name="voice_grant_before_shortcut">Aby włączyć skrót, nagraj notatkę i zezwól na dostęp do mikrofonu.</string>
+    <string name="voice_grant_before_dudu">Aby włączyć przycisk DUDU, nagraj notatkę i zezwól na dostęp do mikrofonu.</string>
     <string name="voice_pin_unavailable">Nie udało się przypiąć skrótu na ekranie głównym.</string>
     <string name="voice_allow_notification">Zezwól na powiadomienia o nagrywaniu</string>
     <plurals name="voice_waiting_to_sync">

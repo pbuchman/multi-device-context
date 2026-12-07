@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### 0.10.1 — DUDU voice shortcut and chat access
+
+- On compatible DUDU head units, the optional **MDC Voice Toggle** companion lets APP1 start and stop a voice note in the selected chat. After saving, the main app immediately opens that chat.
+- Devices limited to their own chats can edit chats created by the native voice recorder as soon as the server confirms ownership.
+
 ### 0.10.0 — Desktop, Android and server runtime update
 
 - Desktop uses Electron 45.6.1. Android uses Capacitor 9 and targets Android 17. Existing Android 8 and newer devices can update in place.

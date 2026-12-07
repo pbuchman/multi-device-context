@@ -30,6 +30,7 @@ private const val SAVED_CHAT_COUNTDOWN_MS = 3_000L
 
 internal class VoiceRecordRequest : ViewModel() {
     var pendingStart = false
+    var hardwareRequestAt: Long? = null
     var pendingPermission: VoiceRuntime.NewChatPermit? = null
     var grantedPermission: VoiceRuntime.NewChatPermit? = null
     var itemId: String? = null
@@ -37,10 +38,10 @@ internal class VoiceRecordRequest : ViewModel() {
     var savedTimeLeft = SAVED_CHAT_COUNTDOWN_MS
 }
 
-/** A foreground-only launcher entry point for recording one voice note in a new chat. */
-class VoiceRecordActivity : AppCompatActivity() {
-    private val runtime by lazy { VoiceRuntime.get(this) }
-    private val request by lazy { ViewModelProvider(this)[VoiceRecordRequest::class.java] }
+/** Shared recording screen. The ordinary launcher shortcut records into a new chat. */
+open class VoiceRecordActivity : AppCompatActivity() {
+    internal val runtime by lazy { VoiceRuntime.get(this) }
+    internal val request by lazy { ViewModelProvider(this)[VoiceRecordRequest::class.java] }
     private lateinit var screen: ScrollView
     private lateinit var recordContent: View
     private lateinit var savedContent: View
@@ -167,7 +168,7 @@ class VoiceRecordActivity : AppCompatActivity() {
         }
     }
 
-    private fun acceptShortcut(intent: Intent) {
+    internal open fun acceptShortcut(intent: Intent) {
         if (intent.action == "com.multidevicecontext.mobile.voice.RECORD_NOTE_NEW" && request.pendingPermission == null) {
             pauseCountdown()
             request.itemId = null
@@ -180,7 +181,11 @@ class VoiceRecordActivity : AppCompatActivity() {
         ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     private fun startWhenFocused() {
-        if (!resumed || !hasWindowFocus() || (!request.pendingStart && request.grantedPermission == null)) return
+        if (resumed && hasWindowFocus() && !isFinishing) handleFocusedRequest()
+    }
+
+    internal open fun handleFocusedRequest() {
+        if (!request.pendingStart && request.grantedPermission == null) return
         val granted = request.grantedPermission
         request.pendingStart = false
         request.grantedPermission = null
@@ -201,7 +206,9 @@ class VoiceRecordActivity : AppCompatActivity() {
     }
 
     private fun render() {
+        if (isFinishing) return
         val state = runtime.recordingScreenState()
+        if (finishIfComplete(state)) return
         val itemId = state.itemId
         if (itemId != null && itemId != request.itemId) {
             pauseCountdown()
@@ -224,7 +231,8 @@ class VoiceRecordActivity : AppCompatActivity() {
             duration.stop()
             meterItemId = null
             runtime.unobserveLevel(updateLevel)
-            if (countdownEndsAt == null) startCountdown()
+            if (openChatImmediately) openSavedChat()
+            else if (countdownEndsAt == null) startCountdown()
             return
         }
         pauseCountdown()
@@ -276,6 +284,9 @@ class VoiceRecordActivity : AppCompatActivity() {
             }
         }
     }
+
+    internal open fun finishIfComplete(state: VoiceRuntime.RecordingScreenState) = false
+    internal open val openChatImmediately = false
 
     private fun startCountdown() {
         if (resumed && hasWindowFocus() && !isFinishing) {

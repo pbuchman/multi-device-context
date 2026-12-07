@@ -33,6 +33,7 @@ open class VoiceLauncherActivity : AppCompatActivity() {
     private lateinit var meter: VoiceInputMeter
     private lateinit var status: TextView
     private lateinit var handsFree: CheckBox
+    private lateinit var duduHandsFree: CheckBox
     private lateinit var pin: Button
     private lateinit var notifications: Button
     private var unresolvedShortcut = false
@@ -100,24 +101,14 @@ open class VoiceLauncherActivity : AppCompatActivity() {
             render()
         }
         content.addView(cancel)
-        handsFree = CheckBox(this).apply {
-            setText(R.string.voice_hands_free)
-            setOnCheckedChangeListener { _, enabled ->
-                if (!updatingControls) {
-                    if (enabled && !microphoneAllowed()) {
-                        operationError = getString(R.string.voice_grant_before_shortcut)
-                        render()
-                    } else {
-                        operationError = runCatching { runtime.enableHandsFree(enabled) }
-                            .exceptionOrNull()?.let { getString(R.string.voice_open_to_choose) }
-                        render()
-                    }
-                }
-            }
-        }
+        handsFree = handsFreeControl(R.string.voice_hands_free, R.string.voice_grant_before_shortcut,
+            VoiceHandsFreeSource.PINNED_SHORTCUT)
         content.addView(handsFree)
         pin = Button(this).apply { setText(R.string.voice_pin_shortcut); setOnClickListener { pinShortcut() } }
         content.addView(pin)
+        duduHandsFree = handsFreeControl(R.string.voice_dudu_hands_free, R.string.voice_grant_before_dudu,
+            VoiceHandsFreeSource.DUDU_BUTTON)
+        content.addView(duduHandsFree)
         notifications = Button(this).apply {
             setText(R.string.voice_allow_notification)
             setOnClickListener {
@@ -146,6 +137,8 @@ open class VoiceLauncherActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        duduHandsFree.visibility = if (packageManager.checkSignatures(packageName, HardwareVoiceToggleActivity.COMPANION_PACKAGE) ==
+            PackageManager.SIGNATURE_MATCH) View.VISIBLE else View.GONE
         render()
     }
 
@@ -184,6 +177,21 @@ open class VoiceLauncherActivity : AppCompatActivity() {
 
     private fun microphoneAllowed() = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
+    private fun handsFreeControl(label: Int, permissionMessage: Int, source: VoiceHandsFreeSource) = CheckBox(this).apply {
+        setText(label)
+        setOnCheckedChangeListener { _, enabled ->
+            if (!updatingControls) {
+                operationError = if (enabled && !microphoneAllowed()) {
+                    getString(permissionMessage)
+                } else {
+                    runCatching { runtime.enableHandsFree(enabled, source) }
+                        .exceptionOrNull()?.let { getString(R.string.voice_open_to_choose) }
+                }
+                render()
+            }
+        }
+    }
+
     private fun toggle(shortcut: Boolean, permit: VoiceRuntime.CapturePermit? = null) {
         operationError = null
         try {
@@ -195,7 +203,8 @@ open class VoiceLauncherActivity : AppCompatActivity() {
                 return
             }
             finishOnChange = shortcut
-            runtime.toggle(this, null, null, fromShortcut = shortcut, permit = permit)
+            runtime.toggle(this, null, null, handsFreeSource = if (shortcut) VoiceHandsFreeSource.PINNED_SHORTCUT else null,
+                permit = permit)
             render()
         } catch (error: VoiceUnavailable) {
             finishOnChange = false
@@ -249,6 +258,8 @@ open class VoiceLauncherActivity : AppCompatActivity() {
         updatingControls = true
         handsFree.isEnabled = runtime.canRecord()
         handsFree.isChecked = runtime.handsFreeEnabled()
+        duduHandsFree.isChecked = runtime.handsFreeEnabled(VoiceHandsFreeSource.DUDU_BUTTON)
+        duduHandsFree.isEnabled = duduHandsFree.isChecked || runtime.canRecord()
         updatingControls = false
         pin.isEnabled = runtime.handsFreeEnabled() && getSystemService(ShortcutManager::class.java).isRequestPinShortcutSupported
         notifications.visibility = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&

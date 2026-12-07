@@ -83,6 +83,7 @@ object UpdatePolicy {
  const val MAX_ARTIFACT_BYTES=1_073_741_824L
  private val REPOSITORY:String=BuildConfig.MDC_UPDATE_REPOSITORY
  private val versionPattern=Regex("^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})$")
+ private val localDuduSuffix=Regex("-dudu\\.[1-9][0-9]{0,5}$")
  private val sha256Pattern=Regex("^[a-f0-9]{64}$")
  private val sha512Pattern=Regex("^[A-Za-z0-9+/]{86}==$")
  private val commitPattern=Regex("^[a-f0-9]{40}$")
@@ -112,7 +113,8 @@ object UpdatePolicy {
    }
   }
   require(seen==setOf("darwin","win32","android") && android!=null) {"Expected one artifact per platform"}
-  if(compareVersions(android!!.version,currentVersion)<=0 || android!!.versionCode<=currentVersionCode)return null
+  val installedBaseVersion=currentVersion.replace(localDuduSuffix,"")
+  if(compareVersions(android!!.version,installedBaseVersion)<=0 || android!!.versionCode<=currentVersionCode)return null
   return android
  }
 
