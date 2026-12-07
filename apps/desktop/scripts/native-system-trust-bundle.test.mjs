@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
 import * as harness from "./native-system-trust.mjs";
 
 test("finishes phase cleanup when the main process exits before stdio closes", async () => {
@@ -26,6 +27,42 @@ test("finishes phase cleanup when the main process exits before stdio closes", a
   await shutdown;
   assert.equal(finishedBeforeClose, true);
   assert.equal(child.stderr.destroyed, true);
+});
+
+test("detaches the main-process inspector before requesting ordinary Electron quit", async () => {
+  const child = Object.assign(new EventEmitter(), {
+    exitCode: null,
+    signalCode: null,
+    stderr: new PassThrough(),
+  });
+  const events = [];
+  const app = new EventEmitter();
+  app.exit = code => {
+    events.push("app.exit");
+    child.exitCode = code;
+    child.emit("exit", code, null);
+  };
+  app.quit = () => {
+    events.push("app.quit");
+    child.exitCode = 0;
+    child.emit("exit", 0, null);
+  };
+  const inspector = {
+    async send(_method, { expression }) {
+      const value = runInNewContext(expression, {
+        require: () => ({ app }),
+        process: {
+          getBuiltinModule: () => ({ close: () => events.push("inspector.close") }),
+          stderr: { write() {} },
+        },
+        setImmediate,
+      });
+      return { result: { value } };
+    },
+    close() {},
+  };
+  await harness.closeElectronApplication({ child, inspector });
+  assert.deepEqual(events, ["inspector.close", "app.quit"]);
 });
 
 test("builds an importable probe around the production network module boundary", async () => {
