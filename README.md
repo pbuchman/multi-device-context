@@ -149,6 +149,8 @@ validation, platform limitations, release procedures, and recovery.
 
 ## Development
 
+Follow the [agent verification procedure](AGENTS.md) before pushing and when checking a PR.
+
 Use Node.js 22.12 or newer, pnpm 10.29.3, and Java 21 for Firebase rules tests.
 The local UI fixture uses synthetic data and does not require cloud credentials.
 
