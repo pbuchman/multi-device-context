@@ -97,7 +97,7 @@ application ID and signing key unchanged. Version 0.9.6 uses code 35, above 0.9.
 for an in-place upgrade with the same key; do not reuse a published code.
 
 ```sh
-export MDC_ANDROID_VERSION_CODE=34
+export MDC_ANDROID_VERSION_CODE=35
 pnpm --filter @mdc/mobile android:release
 ```
 
