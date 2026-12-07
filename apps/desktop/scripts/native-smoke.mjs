@@ -5,6 +5,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { mkdirSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createInterface } from "node:readline";
 const executablePath = process.env.MDC_NATIVE_EXECUTABLE;
 assert.ok(
   executablePath,
@@ -398,7 +399,12 @@ let pasteboard = NSPasteboard.general
     await app.close();
     app = await electron.launch({ executablePath, timeout: 60000 });
     const reopened = await app.firstWindow({ timeout: 60000 });
-    await reopened.waitForLoadState("domcontentloaded");
+    report.reopenedWindowWasBlank = reopened.url() === "about:blank";
+    step("Wait for the reopened application document");
+    await reopened.waitForURL(url => url.protocol === "file:" || url.origin === process.env.MDC_APP_ORIGIN, {
+      timeout: 60_000,
+      waitUntil: "load",
+    });
     const login = await app.evaluate(({ app }) =>
       app.getLoginItemSettings({
         path: `"${process.execPath}"`,
@@ -440,12 +446,34 @@ let pasteboard = NSPasteboard.general
     }
     assert.equal(await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById("delete-chat").enabled), true);
   }
-  step("Quit the installed application");
   const child = app.process();
+  const lifecyclePrefix = "Native smoke lifecycle: ";
+  report.quitLifecycle = [];
+  const stderr = createInterface({ input: child.stderr });
+  stderr.on("line", line => {
+    if (!line.startsWith(lifecyclePrefix) && line !== "Waiting for the debugger to disconnect...") return;
+    report.quitLifecycle.push(line.replace(lifecyclePrefix, ""));
+    console.log(line);
+    saveProgress();
+  });
+  step("Inspect readiness before native Quit");
+  report.quitWindow = await app.evaluate(({ app, BrowserWindow }, prefix) => {
+    const window = BrowserWindow.getAllWindows()[0];
+    const record = message => process.stderr.write(`${prefix}${message}\n`);
+    app.on("before-quit", event => record(`before-quit prevented=${event.defaultPrevented}`));
+    app.on("will-quit", event => record(`will-quit prevented=${event.defaultPrevented}`));
+    app.on("quit", (_event, code) => record(`quit code=${code}`));
+    window.on("close", event => record(`window close prevented=${event.defaultPrevented}`));
+    window.on("closed", () => record("window closed"));
+    return { visible: window.isVisible(), loading: window.webContents.isLoadingMainFrame() };
+  }, lifecyclePrefix);
+  step("Quit the installed application");
   // Playwright's close calls native app.quit() and disconnects the inspector
   // so Electron can exit while still exercising the renderer acknowledgement.
   await app.close();
+  stderr.close();
   app = undefined;
+  report.quitExitCode = child.exitCode;
   assert.equal(child.exitCode, 0, "Native Quit must exit with code 0");
   checkpoint("Installed application exits through native Quit and the workspace acknowledgement path when available");
   report.passed = true;
