@@ -23,6 +23,6 @@
     "@mdc/contracts": "workspace:*"
   },
   "devDependencies": {
-    "@capacitor/cli": "8.5.2"
+    "@capacitor/cli": "9.0.0"
   }
 }
