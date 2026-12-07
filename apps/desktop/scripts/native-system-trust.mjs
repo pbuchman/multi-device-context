@@ -28,6 +28,7 @@ const FETCH_DEADLINE_MS = 10_000;
 const ELECTRON_DEADLINE_MS = 45_000;
 const BUILD_DEADLINE_MS = 30_000;
 const AUTHORIZATION = "Bearer native-system-trust-fixture";
+const SHUTDOWN_MARKER = "MDC native trust shutdown";
 export const expectedElectronVersion = pinnedElectronVersion(
   JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")),
 );
@@ -397,12 +398,32 @@ export async function closeElectronApplication(application) {
     });
   };
   try {
+    let acknowledgement = "inspector unavailable";
     if (inspector) {
-      await inspector.send("Runtime.evaluate", {
-        expression: "require('electron').app.exit(0)",
-        includeCommandLineAPI: true,
-      }, 5_000).catch(() => {});
-      inspector.close();
+      try {
+        // Let Runtime.evaluate finish, then shut down the main-process inspector
+        // before entering Electron's shutdown, which can wait for the inspector.
+        const reply = await inspector.send("Runtime.evaluate", {
+          expression: `(() => {
+            const { app } = require("electron");
+            const inspector = process.getBuiltinModule("inspector");
+            setImmediate(() => {
+              process.stderr.write(${JSON.stringify(SHUTDOWN_MARKER + ": closing inspector\n")});
+              inspector.close();
+              process.stderr.write(${JSON.stringify(SHUTDOWN_MARKER + ": calling app.exit\n")});
+              app.exit(0);
+            });
+            return true;
+          })()`,
+          includeCommandLineAPI: true,
+          returnByValue: true,
+        }, 5_000);
+        acknowledgement = reply.result?.value === true ? "scheduled" : "evaluation failed";
+      } catch {
+        acknowledgement = "no inspector reply";
+      } finally {
+        inspector.close();
+      }
     }
     if (await waitForExit(10_000)) {
       assert.equal(child.exitCode, 0, `The packaged Electron phase exited unexpectedly (${child.signalCode ?? child.exitCode})`);
@@ -410,9 +431,10 @@ export async function closeElectronApplication(application) {
     }
     terminateProcessTree(child);
     const terminated = await waitForExit(5_000);
-    throw new Error(terminated
+    const failure = terminated
       ? "The packaged Electron phase required forced termination"
-      : "The packaged Electron phase could not be terminated");
+      : "The packaged Electron phase could not be terminated";
+    throw new Error(`${failure} (request: ${acknowledgement}, main process: ${application.shutdownStage?.() ?? "callback not observed"})`);
   } finally {
     child.stderr.destroy();
   }
@@ -434,6 +456,8 @@ function launchPackagedElectron(electronPath, userDataPath) {
     });
     let stderr = "";
     let stderrBytes = 0;
+    let stderrTail = "";
+    let shutdownStage = "callback not observed";
     let settled = false;
     const cleanup = () => {
       clearTimeout(deadline);
@@ -465,7 +489,11 @@ function launchPackagedElectron(electronPath, userDataPath) {
       stderrBytes += value.length;
       if (stderr.length < 2_000) stderr += value.toString("utf8").slice(0, 2_000 - stderr.length);
       const match = stderr.match(/Debugger listening on (ws:\/\/[^\s]+)/u);
-      if (match) finish(() => resolvePromise({ child, inspectorUrl: match[1] }));
+      if (match) finish(() => resolvePromise({ child, inspectorUrl: match[1], shutdownStage: () => shutdownStage }));
+      const recent = stderrTail + value.toString("utf8");
+      if (recent.includes(`${SHUTDOWN_MARKER}: closing inspector`)) shutdownStage = "closing inspector";
+      if (recent.includes(`${SHUTDOWN_MARKER}: calling app.exit`)) shutdownStage = "calling app.exit";
+      stderrTail = recent.slice(-80);
     });
   });
 }
