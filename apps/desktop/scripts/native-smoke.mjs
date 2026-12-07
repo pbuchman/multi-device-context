@@ -446,6 +446,29 @@ let pasteboard = NSPasteboard.general
     }
     assert.equal(await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById("delete-chat").enabled), true);
   }
+  if (process.platform === "win32") {
+    step("Wait for the reopened application window");
+    // Playwright can report a loaded document before the native window finishes starting.
+    await app.evaluate(async ({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0];
+      const contents = window.webContents;
+      const { promise, resolve, reject } = Promise.withResolvers();
+      const ready = () => {
+        if (window.isVisible() && !contents.isLoadingMainFrame()) resolve();
+      };
+      const timeout = setTimeout(() => reject(new Error("Reopened window did not finish starting")), 30_000);
+      window.on("show", ready);
+      contents.on("did-stop-loading", ready);
+      try {
+        ready();
+        await promise;
+      } finally {
+        clearTimeout(timeout);
+        window.off("show", ready);
+        contents.off("did-stop-loading", ready);
+      }
+    });
+  }
   const child = app.process();
   const lifecyclePrefix = "Native smoke lifecycle: ";
   report.quitLifecycle = [];
