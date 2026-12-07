@@ -64,10 +64,19 @@ export function useTimelineScroll(contextId: Id, itemIds: readonly Id[]) {
       capture(active.current);
     };
     element.addEventListener("scroll", scroll, { passive: true });
-    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(apply);
+    let resizeFrame: number | undefined;
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => {
+      if (resizeFrame !== undefined) return;
+      // Restoring scroll can force layout. Keep it outside resize notification delivery.
+      resizeFrame = window.requestAnimationFrame(() => { resizeFrame = undefined; apply(); });
+    });
     observer?.observe(element);
     if (content.current) observer?.observe(content.current);
-    return () => { element.removeEventListener("scroll", scroll); observer?.disconnect(); };
+    return () => {
+      element.removeEventListener("scroll", scroll);
+      observer?.disconnect();
+      if (resizeFrame !== undefined) window.cancelAnimationFrame(resizeFrame);
+    };
   }, [apply, capture]);
   const scrollToBottom = useCallback((target: Id = active.current) => {
     if (active.current !== target) return;

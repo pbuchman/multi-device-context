@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { useTimelineScroll } from "./use-timeline-scroll.js";
 const alpha = "00000000-0000-4000-8000-000000000001", beta = "00000000-0000-4000-8000-000000000002";
 const ids = Array.from({ length: 10 }, (_, i) => `00000000-0000-4000-8000-${String(i + 10).padStart(12, "0")}`);
@@ -17,7 +17,7 @@ function Timeline({ id, items }: { id: string; items: string[] }) {
     if (element) element.getBoundingClientRect = () => ({ top: index * 100 - (scroll.viewport.current?.scrollTop ?? 0), bottom: (index + 1) * 100 - (scroll.viewport.current?.scrollTop ?? 0) } as DOMRect);
   }}>{item}</article>)}</div><button hidden={!scroll.newMessages} onClick={() => scroll.scrollToBottom()}>New messages</button></section>;
 }
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 it("preserves a history anchor across a returning chat's temporarily empty listener snapshot and collapse scroll event", () => {
   const view = render(<Timeline id={alpha} items={ids} />);
   const element = view.getByTestId("timeline");
@@ -28,4 +28,31 @@ it("preserves a history anchor across a returning chat's temporarily empty liste
   element.scrollTop = 0; fireEvent.scroll(element);
   view.rerender(<Timeline id={alpha} items={ids} />);
   expect(element.scrollTop).toBe(200);
+});
+
+it("keeps following the bottom after a resize without writing scroll position during observer delivery", () => {
+  let resize!: () => void;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(notify: () => void) { resize = notify; }
+    observe() {}
+    disconnect() {}
+  });
+  let frame!: FrameRequestCallback;
+  const schedule = vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => { frame = callback; return 0; });
+  const cancel = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+  const view = render(<Timeline id={alpha} items={ids} />);
+  const element = view.getByTestId("timeline");
+  expect(element.scrollTop).toBe(900);
+
+  Object.defineProperty(element, "clientHeight", { configurable: true, value: 200 });
+  resize();
+  resize();
+  expect(element.scrollTop).toBe(900);
+  expect(schedule).toHaveBeenCalledOnce();
+  frame(0);
+  expect(element.scrollTop).toBe(800);
+
+  resize();
+  view.unmount();
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(0);
 });
