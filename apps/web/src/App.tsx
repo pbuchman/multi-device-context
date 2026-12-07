@@ -1601,6 +1601,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
   return <>
     {lifecycleSaving ? <div className="toast" role="status" aria-live="polite">Saving local work…</div> : null}
     <div style={{ display: "contents" }} inert={lifecycleSaving} onClickCapture={blockLifecycleInput} onPointerDownCapture={blockLifecycleInput} onKeyDownCapture={blockLifecycleInput} onChangeCapture={blockLifecycleInput} onInputCapture={blockLifecycleInput} onPasteCapture={blockLifecycleInput} onContextMenuCapture={blockLifecycleInput}>
+    <div className={visibleToast ? "toast" : "voice-sr-only"} role={visibleToast ? "status" : undefined} aria-live="polite">{visibleToast}</div>
     <div ref={backgroundRef} className={`app-shell ${compact && drawerOpen ? "drawer-open" : ""}`}>
       {compact && drawerOpen ? <button className="drawer-backdrop" type="button" tabIndex={-1} aria-label="Close chats menu backdrop" onClick={() => closeDrawer()} /> : null}
       <ChatSidebar elementRef={sidebarRef} compact={compact} open={drawerOpen} contexts={visibleContexts} origins={origins} selectedId={selectedId} search={search} onSearch={setSearch}
@@ -1653,7 +1654,6 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
       </main>
     </div>
     {chatMenu && menuContext && chatMenu.owner === services && !panel && !accountBlocked && !lifecycleSaving ? <ChatContextMenu key={menuContext.id} sourceLabel={contextSourceLabel(menuContext, origins)} context={menuContext} anchor={chatMenu.anchor} opener={chatMenu.opener} onClose={() => setChatMenu(undefined)} onRename={renameChat} onPin={canPin(menuContext) ? context => void changePin(context) : undefined} pinned={menuContext.pinnedAt != null} pinDisabled={!!pinDescription(menuContext)} pinDescription={pinDescription(menuContext)} onDelete={context => openPanel({ kind: "delete-context", context })} onCopy={navigation.selectedRef.current.drafts[chatMenu.context.id]?.local ? undefined : copyChatLink} /> : null}
-    <div className={visibleToast ? "toast" : "voice-sr-only"} role={visibleToast ? "status" : undefined} aria-live="polite">{visibleToast}</div>
     {panel ? <WorkspaceDialog title={panelTitle} viewKey={panel.kind} backgroundRef={backgroundRef} busy={dialogBusy || accountBlocked}
       {...(cancellation ? { description: "Recording continues while you decide. If you discard it, the audio will be lost.", initialFocusRef: keepRecordingRef } : {})}
       onClose={() => closePanel()} onConfirm={panel.kind === "clipboard" ? () => { void confirmClipboard(panel.snapshot); } : undefined}>
