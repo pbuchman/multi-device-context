@@ -29,12 +29,14 @@ export default defineConfig(async ({ command }) => {
     build: {
       target: "es2022",
       sourcemap: false,
-      rollupOptions: {
+      rolldownOptions: {
         output: {
-          manualChunks: {
-            "vendor-react": ["react", "react-dom"],
-            "vendor-auth": ["@auth0/auth0-spa-js"],
-            "vendor-firebase": ["firebase/app", "firebase/auth", "firebase/firestore", "firebase/storage"],
+          codeSplitting: {
+            groups: [
+              { name: "vendor-react", test: /\/node_modules\/(react|react-dom)\// },
+              { name: "vendor-auth", test: /\/node_modules\/@auth0\/auth0-spa-js\// },
+              { name: "vendor-firebase", test: /\/node_modules\/(firebase|@firebase)\// },
+            ],
           },
         },
       },
