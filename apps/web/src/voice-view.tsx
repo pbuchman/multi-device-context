@@ -49,7 +49,14 @@ function VoiceRecorderMeter({ itemId, subscribe, icon }: Meter & { itemId: Id })
   </>;
 }
 
-export function VoiceRecorderStatus({ state, onRetry, onDiscard, target, meter }: { state: CaptureState; onRetry(): void; onDiscard?: (() => void) | undefined; target?: { title: string; open(): void } | undefined; meter?: Meter | undefined }) {
+export function VoiceRecorderStatus({ state, onRetry, onDiscard, cancel, target, meter }: {
+  state: CaptureState;
+  onRetry(): void;
+  onDiscard?: (() => void) | undefined;
+  cancel?: { open(opener: HTMLButtonElement): void; disabled: boolean } | undefined;
+  target?: { title: string; open(): void } | undefined;
+  meter?: Meter | undefined;
+}) {
   const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
     if (state.phase !== "recording" || !state.createdAt) return;
@@ -64,6 +71,7 @@ export function VoiceRecorderStatus({ state, onRetry, onDiscard, target, meter }
       <span role="status">{label}</span>
       {state.phase === "recording" && state.itemId && meter ? <VoiceRecorderMeter key={state.itemId} itemId={state.itemId} {...meter} /> : null}
       {state.phase === "recording" && state.createdAt ? <time aria-hidden="true">{formatAudioTime(elapsed)}</time> : null}
+      {state.phase === "recording" && cancel ? <button className="voice-action" type="button" aria-haspopup="dialog" disabled={cancel.disabled} onClick={event => cancel.open(event.currentTarget)}>Cancel recording</button> : null}
       {target ? <button className="voice-action" type="button" onClick={target.open}>Go to {target.title}</button> : null}
     </div>
     {state.error ? <div className="voice-recorder-error">

@@ -242,7 +242,8 @@ export function ChatComposer({ text, code, android, nativeClipboard, blocked, se
   text: string; code: boolean; android: boolean; nativeClipboard: boolean; blocked: boolean; sending: boolean; textareaRef: RefObject<HTMLTextAreaElement | null>;
   onText(value: string): void; onPaste(event: ClipboardEvent<HTMLTextAreaElement>): void; onKey(event: KeyboardEvent<HTMLTextAreaElement>): void;
   onAdd(): void; onCodeOff(): void; onFastPaste(): void; onSend(): void;
-  voice?: { state: CaptureState; disabled: boolean; subscribeLevel?: SubscribeVoiceLevel | undefined; toggle(): void; retry(): void; discard?: () => void; target?: { title: string; open(): void } } | undefined;
+  voice?: { state: CaptureState; disabled: boolean; subscribeLevel?: SubscribeVoiceLevel | undefined; toggle(): void; retry(): void;
+    cancel?: (opener: HTMLButtonElement) => void; discard?: () => void; target?: { title: string; open(): void } } | undefined;
 }) {
   useLayoutEffect(() => {
     const element = textareaRef.current; if (!element) return;
@@ -250,6 +251,7 @@ export function ChatComposer({ text, code, android, nativeClipboard, blocked, se
     grow(); window.addEventListener("resize", grow); return () => window.removeEventListener("resize", grow);
   }, [text, code, textareaRef]);
   const recording = voice?.state.phase === "recording";
+  const voiceLabel = recording ? "Stop and save recording" : "Record voice note";
   return <div className="composer-wrap"><div className={`composer ${code ? "code-mode" : ""}`}>
     {code ? <div className="code-indicator"><span>Code mode</span><button type="button" className="icon-button" aria-label="Turn off code mode" disabled={blocked} onClick={onCodeOff}><WorkspaceIcon name="close" /></button></div> : null}
     <textarea ref={textareaRef} rows={2} value={text} aria-label="Message to yourself" placeholder={code ? "Write or paste code…" : "Message yourself…"} disabled={blocked} onPointerDown={event => {
@@ -262,10 +264,11 @@ export function ChatComposer({ text, code, android, nativeClipboard, blocked, se
       field.setSelectionRange(field.value.length, field.value.length);
     }} onChange={event => onText(event.target.value)} onPaste={onPaste} onKeyDown={onKey} />
     {voice ? <VoiceRecorderStatus state={voice.state} onRetry={voice.retry} onDiscard={voice.discard} target={voice.target}
+      cancel={voice.cancel ? { open: voice.cancel, disabled: blocked || voice.disabled } : undefined}
       meter={!blocked && !voice.disabled && voice.subscribeLevel ? { subscribe: voice.subscribeLevel, icon: <WorkspaceIcon name="mic" /> } : undefined} /> : null}
     <div className="composer-tools"><button type="button" className="icon-button" aria-label="Add files or code" aria-haspopup="dialog" disabled={blocked} onClick={onAdd}><WorkspaceIcon name="plus" /></button>
       {nativeClipboard ? <button type="button" className="paste-send" disabled={blocked} onClick={onFastPaste}><WorkspaceIcon name="paste" />Paste and send</button> : null}
-      {voice ? <button type="button" className={`icon-button voice-mic${recording ? " voice-mic-recording" : ""}`} aria-label={recording ? "Stop recording" : "Record voice note"} title={recording ? "Stop recording" : "Record voice note (up to 2 hours)"}
+      {voice ? <button type="button" className={`icon-button voice-mic${recording ? " voice-mic-recording" : ""}`} aria-label={voiceLabel} title={recording ? voiceLabel : "Record voice note (up to 2 hours)"}
         aria-describedby={recording ? undefined : "voice-recording-description"} disabled={blocked || voice.disabled} onClick={voice.toggle}><WorkspaceIcon name={recording ? "stop" : "mic"} /></button> : null}
       <button type="button" className="send" aria-label="Send" title="Send message" disabled={blocked || sending || !text.length} onClick={onSend}><WorkspaceIcon name="send" /></button>
     </div>

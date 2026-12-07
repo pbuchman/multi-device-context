@@ -88,6 +88,22 @@ describe("web voice capture", () => {
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ durationMs: 9305 }));
   });
 
+  it("rejects stale cancellation and lets an in-progress save finish", async () => {
+    const { capture, save, stopTrack } = fixture();
+    await capture.start(target);
+    const identity = { contextId: target.contextId, itemId: capture.state().itemId! };
+    expect(capture.cancel({ ...identity, itemId: crypto.randomUUID() })).toBe(false);
+    expect(capture.cancel({ ...identity, contextId: crypto.randomUUID() })).toBe(false);
+    expect(capture.state().phase).toBe("recording");
+    expect(stopTrack).not.toHaveBeenCalled();
+
+    const stopping = capture.stop();
+    expect(capture.state().phase).toBe("saving");
+    expect(capture.cancel(identity)).toBe(false);
+    await stopping;
+    expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(identity));
+  });
+
   it("releases a microphone permission result arriving after the account loses access", async () => {
     const { capture, save, open, stopTrack } = fixture();
     let grant!: (stream: MediaStream) => void;

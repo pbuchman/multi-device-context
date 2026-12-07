@@ -36,12 +36,22 @@ function renderAndroidRecorder(contexts: ContextRecord[] = []) {
   });
   const read = vi.fn(async () => ({ data: "AAA=" }));
   const acknowledgeSavedChat = vi.fn(async () => {});
+  const cancel = vi.fn(async ({ contextId, itemId }: { contextId: string; itemId: string }) => {
+    if (!state.recording || state.contextId !== contextId || state.itemId !== itemId) return { cancelled: false };
+    state = { recording: false, pending: state.pending };
+    emit?.();
+    return { cancelled: true };
+  });
+  const finish = () => {
+    state = { recording: false, pending: [...state.pending, { ...audio, contextId: state.contextId!, itemId: state.itemId!, createsContext: true, originDeviceId: device.id }] };
+    emit?.();
+  };
   const voice: NativeVoiceBridge = {
-    acknowledgeSavedChat,
+    acknowledgeSavedChat, cancel,
     configure: async options => { destination = options; }, state: async () => state,
     toggle: async () => {
-      if (!state.recording) state = { ...state, recording: true, contextId: destination.contextId, itemId: crypto.randomUUID() };
-      else state = { recording: false, pending: [...state.pending, { ...audio, contextId: state.contextId!, itemId: state.itemId!, createsContext: true, originDeviceId: device.id }] };
+      if (state.recording) { finish(); return; }
+      state = { ...state, recording: true, contextId: destination.contextId, itemId: crypto.randomUUID() };
       emit?.();
     }, read, delete: remove,
     retry: async ({ contextId, itemId }) => {
@@ -71,8 +81,8 @@ function renderAndroidRecorder(contexts: ContextRecord[] = []) {
   const { container } = render(<ContextWorkspace services={services} />);
   const start = async () => {
     fireEvent.click(await screen.findByRole("button", { name: "Record voice note" }));
-    const stop = await screen.findByRole("button", { name: "Stop recording" });
-    return { itemId: state.itemId!, stop };
+    const stop = await screen.findByRole("button", { name: "Stop and save recording" });
+    return { itemId: state.itemId!, contextId: state.contextId!, stop };
   };
   const capture = async () => {
     const { stop } = await start();
@@ -91,9 +101,64 @@ function renderAndroidRecorder(contexts: ContextRecord[] = []) {
       savedChat: { contextId, itemId } };
     emit?.();
   });
-  return { start, capture, container, outbox, read, remove, setOnline, syncVoice, rename, setMeterVisible, savedShortcut, acknowledgeSavedChat,
+  return { start, capture, container, outbox, read, remove, setOnline, syncVoice, rename, setMeterVisible, savedShortcut, acknowledgeSavedChat, cancel, finish,
     sendLevel: (itemId: string, level: number) => act(() => emitLevel?.({ itemId, level })) };
 }
+
+it("keeps Android recording when dismissed, then cancels the exact active take without creating a message or deletion", async () => {
+  const { start, outbox, remove, cancel, container } = renderAndroidRecorder();
+  try {
+    const { contextId, itemId, stop } = await start();
+    const cancelButton = screen.getByRole("button", { name: "Cancel recording" });
+    fireEvent.click(cancelButton);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(cancelButton));
+    expect(screen.getByRole("button", { name: "Stop and save recording" })).toBe(stop);
+
+    fireEvent.click(cancelButton);
+    fireEvent.mouseDown(container.querySelector(".modal-backdrop")!);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(cancel).not.toHaveBeenCalled();
+
+    fireEvent.click(cancelButton);
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Discard this recording?" })).getByRole("button", { name: "Discard" }));
+    await screen.findByText("Recording discarded");
+    await screen.findByRole("button", { name: "Record voice note" });
+    expect(cancel).toHaveBeenCalledExactlyOnceWith({ contextId, itemId });
+    expect(remove).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Options for Voice note.m4a" })).toBeNull();
+    expect(await outbox.list()).toEqual([]);
+    expect(await outbox.deletions()).toEqual([]);
+  } finally { outbox.close(); }
+});
+
+it("dismisses the discard confirmation when an external Android stop saves the take first", async () => {
+  const { start, outbox, cancel, finish } = renderAndroidRecorder();
+  try {
+    await start();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel recording" }));
+    expect(screen.getByRole("dialog", { name: "Discard this recording?" })).toBeTruthy();
+    await act(async () => { finish(); });
+    await screen.findByRole("button", { name: "Options for Voice note.m4a" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(cancel).not.toHaveBeenCalled();
+    expect(screen.queryByText("Recording discarded")).toBeNull();
+  } finally { outbox.close(); }
+});
+
+it("does not announce success when the native recorder reports that a save won the race", async () => {
+  const { start, outbox, cancel, finish } = renderAndroidRecorder();
+  try {
+    const identity = await start();
+    cancel.mockImplementationOnce(async () => { finish(); return { cancelled: false }; });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel recording" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Discard" }));
+    await screen.findByRole("button", { name: "Options for Voice note.m4a" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(cancel).toHaveBeenCalledExactlyOnceWith({ contextId: identity.contextId, itemId: identity.itemId });
+    expect(screen.queryByText("Recording discarded")).toBeNull();
+  } finally { outbox.close(); }
+});
 
 it("updates the inline waveform only for the active Android recording", async () => {
   const { start, container, outbox, sendLevel, setMeterVisible } = renderAndroidRecorder();

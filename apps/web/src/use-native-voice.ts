@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ItemIdentity } from "./model.js";
 import type { SubscribeVoiceLevel } from "./voice-capture.js";
 import { emptyNativeVoiceState, type NativeVoiceBridge, type NativeVoiceState } from "./voice-native.js";
 
@@ -11,7 +12,7 @@ export function useNativeVoice(bridge: NativeVoiceBridge | undefined, binding: B
   const scope = useRef({ bridge, binding, enabled }); scope.current = { bridge, binding, enabled };
   const reads = useRef(0);
   const configuring = useRef(Promise.resolve());
-  const toggling = useRef(false);
+  const changingRecording = useRef(false);
   const mounted = useRef(false);
   useLayoutEffect(() => {
     mounted.current = true;
@@ -80,8 +81,8 @@ export function useNativeVoice(bridge: NativeVoiceBridge | undefined, binding: B
   }, [binding.uid, binding.deviceId, binding.contextId, binding.createsContext, binding.originDeviceId, bridge, configure, enabled, refresh]);
 
   const toggle = async (target: Binding = binding, reconfigure = true) => {
-    if (!bridge || !enabled || toggling.current) return;
-    toggling.current = true; setBusy(true); setError(undefined);
+    if (!bridge || !enabled || changingRecording.current) return;
+    changingRecording.current = true; setBusy(true); setError(undefined);
     try {
       if ((!reconfigure && current(bridge, target.uid)) || await configure(bridge, target)) await bridge.toggle({});
     } catch (cause) {
@@ -91,9 +92,21 @@ export function useNativeVoice(bridge: NativeVoiceBridge | undefined, binding: B
           : "Could not change the recording. Check microphone permissions and try again.");
       }
     } finally {
-      toggling.current = false; if (mounted.current) setBusy(false); await refresh();
+      changingRecording.current = false; if (mounted.current) setBusy(false); await refresh();
+    }
+  };
+  const cancel = async (identity: ItemIdentity) => {
+    if (!bridge || !current(bridge, binding.uid) || changingRecording.current) return false;
+    changingRecording.current = true; setBusy(true); setError(undefined);
+    try { return (await bridge.cancel(identity)).cancelled; }
+    catch {
+      if (current(bridge, binding.uid)) setError("Could not discard the recording. Try again.");
+      return false;
+    } finally {
+      await refresh();
+      changingRecording.current = false; if (mounted.current) setBusy(false);
     }
   };
   const state = snapshot && snapshot.bridge === bridge && snapshot.uid === binding.uid ? snapshot.value : emptyNativeVoiceState;
-  return { state, error, busy, toggle, refresh, subscribeLevel };
+  return { state, error, busy, toggle, cancel, refresh, subscribeLevel };
 }

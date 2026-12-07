@@ -200,6 +200,10 @@ class MdcVoicePlugin : Plugin() {
         call.resolve(JSObject().put("data", Base64.encodeToString(bytes, Base64.NO_WRAP)))
     }
 
+    @PluginMethod fun cancel(call: PluginCall) = withItem(call) { user, contextId, itemId ->
+        call.resolve(JSObject().put("cancelled", runtime.cancel(user, binding, contextId, itemId)))
+    }
+
     @PluginMethod fun delete(call: PluginCall) = withItem(call) { user, contextId, itemId ->
         runtime.delete(user, binding, contextId, itemId, call.getBoolean("forgetContext") == true)
         call.resolve()

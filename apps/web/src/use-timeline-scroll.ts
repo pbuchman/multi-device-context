@@ -13,6 +13,7 @@ export function useTimelineScroll(contextId: Id, itemIds: readonly Id[]) {
   const [newMessages, setNewMessages] = useState(false);
   const [forceTick, setForceTick] = useState(0);
   const applying = useRef(false);
+  const hasItems = itemIds.length > 0;
   const signature = itemIds.join(":");
 
   const capture = useCallback((id: Id) => {
@@ -42,7 +43,7 @@ export function useTimelineScroll(contextId: Id, itemIds: readonly Id[]) {
     if (!state) {
       state = { top: 0, follow: true, ids: new Set(itemIds), unread: false };
       positions.current.set(contextId, state);
-    } else if (itemIds.length) {
+    } else if (hasItems) {
       if (!state.follow && itemIds.some(id => !state!.ids.has(id))) state.unread = true;
       state.ids = new Set(itemIds);
     }
@@ -50,11 +51,11 @@ export function useTimelineScroll(contextId: Id, itemIds: readonly Id[]) {
     setNewMessages(state.unread);
     // A returning context can briefly have no rendered items while its listener
     // reconnects. Keep its previous anchor until those items arrive.
-    if (itemIds.length || state.follow) apply();
-  }, [contextId, signature, forceTick, apply]);
+    if (hasItems) apply();
+  }, [contextId, hasItems, signature, forceTick, apply]);
   useLayoutEffect(() => {
     const element = viewport.current;
-    if (!element) return;
+    if (!hasItems || !element) return;
     const scroll = () => {
       if (applying.current) return;
       const state = positions.current.get(active.current);
@@ -64,11 +65,20 @@ export function useTimelineScroll(contextId: Id, itemIds: readonly Id[]) {
       capture(active.current);
     };
     element.addEventListener("scroll", scroll, { passive: true });
-    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(apply);
+    let resizeFrame: number | undefined;
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => {
+      if (resizeFrame !== undefined) return;
+      // Restoring scroll can force layout. Keep it outside resize notification delivery.
+      resizeFrame = window.requestAnimationFrame(() => { resizeFrame = undefined; apply(); });
+    });
     observer?.observe(element);
     if (content.current) observer?.observe(content.current);
-    return () => { element.removeEventListener("scroll", scroll); observer?.disconnect(); };
-  }, [apply, capture]);
+    return () => {
+      element.removeEventListener("scroll", scroll);
+      observer?.disconnect();
+      if (resizeFrame !== undefined) window.cancelAnimationFrame(resizeFrame);
+    };
+  }, [hasItems, apply, capture]);
   const scrollToBottom = useCallback((target: Id = active.current) => {
     if (active.current !== target) return;
     const state = positions.current.get(target);

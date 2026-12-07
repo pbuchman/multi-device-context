@@ -40,7 +40,7 @@ def check_compact_voice_layout(browser):
             context.set_offline(True)
             record.tap()
             page.get_by_role("button", name="Continue to microphone").tap()
-            stop = page.get_by_role("button", name="Stop recording")
+            stop = page.get_by_role("button", name="Stop and save recording")
             expect(stop).to_be_visible()
             expect(page.get_by_text("Recording voice note", exact=True)).to_be_visible()
             expect(page.locator(".voice-recorder-status time")).to_have_text(re.compile(r"^(?!0:00$)\d:\d{2}$"))
@@ -155,6 +155,24 @@ def check_saved_shortcut(browser):
             assert not errors, errors
 
 
+def check_time_limit_during_discard_confirmation(browser):
+    with browser.new_context(permissions=["microphone"]) as context:
+        page = context.new_page()
+        page.goto(BASE_URL, wait_until="networkidle")
+        context.set_offline(True)
+        page.clock.install()
+        page.get_by_role("button", name="Record voice note", exact=True).click()
+        page.get_by_role("button", name="Continue to microphone").click()
+        page.get_by_role("button", name="Cancel recording").click()
+        expect(page.get_by_role("button", name="Keep recording")).to_be_focused()
+        page.clock.fast_forward(2 * 60 * 60 * 1000)
+        expect(page.get_by_role("dialog", name="Discard this recording?")).to_have_count(0)
+        expect(page.get_by_text("Saved on this device · waiting for a connection")).to_be_visible()
+        saved = page.evaluate("window.mdcVoiceTest.pending()")
+        assert len(saved) == 1 and saved[0]["size"] > 0
+        expect(page.get_by_text("Recording discarded", exact=True)).to_have_count(0)
+
+
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
     context = browser.new_context(viewport={"width": 1200, "height": 760}, permissions=["microphone"])
@@ -203,9 +221,27 @@ with sync_playwright() as playwright:
     context.set_offline(True)
     page.get_by_role("button", name="Record voice note", exact=True).press("Enter")
     page.get_by_role("button", name="Continue to microphone").press("Enter")
-    stop = page.get_by_role("button", name="Stop recording")
+    stop = page.get_by_role("button", name="Stop and save recording")
     expect(stop).to_be_visible()
     expect(page.get_by_text("Recording voice note", exact=True)).to_be_visible()
+    cancel = page.get_by_role("button", name="Cancel recording", exact=True)
+    cancel.click()
+    keep = page.get_by_role("button", name="Keep recording", exact=True)
+    expect(keep).to_be_focused()
+    keep.press("Escape")
+    expect(stop).to_be_visible()
+    cancel.click()
+    keep.click()
+    expect(stop).to_be_visible()
+    cancel.click()
+    page.get_by_role("button", name="Discard", exact=True).click()
+    expect(page.get_by_role("button", name="Record voice note", exact=True)).to_be_visible()
+    expect(textbox).to_have_value("Keep my separate draft")
+    expect(textbox).to_be_focused()
+    assert page.evaluate("window.mdcVoiceTest.pending()") == []
+    assert not uploads
+    page.get_by_role("button", name="Record voice note", exact=True).click()
+    expect(stop).to_be_visible()
     other_chat = page.get_by_role("button", name="Website handoff", exact=True)
     expect(other_chat).to_have_attribute("aria-disabled", "true")
     other_chat.press("Enter")
@@ -347,6 +383,7 @@ with sync_playwright() as playwright:
     page.wait_for_function("window.mdcSavedAudio?.size > 0")
     assert page.evaluate("window.mdcSavedAudio.size") == len(uploads[key])
     assert not errors, errors
+    check_time_limit_during_discard_confirmation(browser)
     check_compact_voice_layout(browser)
     check_saved_shortcut(browser)
     browser.close()

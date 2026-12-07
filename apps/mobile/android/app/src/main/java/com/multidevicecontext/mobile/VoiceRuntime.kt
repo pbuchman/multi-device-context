@@ -50,6 +50,7 @@ internal class VoiceRuntime private constructor(private val context: Context) {
         val saving: Boolean,
         val needsLogin: Boolean,
         val lastSavedItemId: String?,
+        val lastDiscardedItemId: String?,
         val failed: Boolean,
     )
     internal data class ReviewPermit(val owner: VoiceOwner, val generation: Long, val token: String)
@@ -83,6 +84,7 @@ internal class VoiceRuntime private constructor(private val context: Context) {
     private var phase = Phase.IDLE
     private var startedAt: Long? = null
     private var lastSaved: VoiceCapture? = null
+    private var lastDiscardedItemId: String? = null
     private var stagedSavedChat: SavedChatLaunch? = null
     private var pendingSavedChat: VoiceCapture? = null
     private var lastShortcutAt: Long? = null
@@ -100,7 +102,7 @@ internal class VoiceRuntime private constructor(private val context: Context) {
     @Synchronized fun observeLevel(itemId: String, owner: VoiceOwner?, binding: Long?, listener: (String, Float) -> Unit) {
         val observer = LevelObserver(itemId, owner, binding, listener)
         val current = capture
-        if (current == null || !canMeter(current) || !canReceiveLevel(current, observer)) {
+        if (current == null || !isCurrentRecording(current) || !canReceiveLevel(current, observer)) {
             unobserveLevel(listener)
         } else if (levelSubscriptions[listener] != observer) {
             levelSubscriptions[listener] = observer
@@ -113,12 +115,12 @@ internal class VoiceRuntime private constructor(private val context: Context) {
     }
 
     @Synchronized fun levelObservers(current: VoiceCapture): List<LevelObserver> {
-        if (!canMeter(current)) return emptyList()
+        if (!isCurrentRecording(current)) return emptyList()
         return levelSubscriptions.values.filter { canReceiveLevel(current, it) }
     }
 
     @Synchronized fun deliverLevel(current: VoiceCapture, observers: List<LevelObserver>, level: Float) {
-        if (!canMeter(current)) return
+        if (!isCurrentRecording(current)) return
         for (observer in observers) {
             // A paused or reloaded surface may have subscribed again since the sample was taken.
             if (levelSubscriptions[observer.listener] === observer && canReceiveLevel(current, observer)) {
@@ -127,7 +129,7 @@ internal class VoiceRuntime private constructor(private val context: Context) {
         }
     }
 
-    private fun canMeter(current: VoiceCapture) = capture === current && phase == Phase.RECORDING &&
+    private fun isCurrentRecording(current: VoiceCapture) = capture === current && phase == Phase.RECORDING &&
         scope?.let { !it.paused && it.owner == current.owner && it.permits(current.destination) } == true
 
     private fun canReceiveLevel(current: VoiceCapture, observer: LevelObserver) = observer.itemId == current.itemId &&
@@ -279,6 +281,7 @@ internal class VoiceRuntime private constructor(private val context: Context) {
         receipts.clear()
         error = null
         notice = null
+        lastDiscardedItemId = null
         oldCapture?.let(::discardCapture)
     }
 
@@ -337,7 +340,7 @@ internal class VoiceRuntime private constructor(private val context: Context) {
 
     @Synchronized fun recordingScreenState() = RecordingScreenState(
         capture?.itemId, startedAt.takeIf { capture != null }, phase == Phase.SAVING,
-        scope?.paused != false, lastSaved?.itemId, error != null,
+        scope?.paused != false, lastSaved?.itemId, lastDiscardedItemId, error != null,
     )
 
     private fun canOpenSavedChat(saved: VoiceCapture) = scope?.let {
@@ -398,6 +401,7 @@ internal class VoiceRuntime private constructor(private val context: Context) {
         capture = next
         phase = Phase.STARTING
         startedAt = null
+        lastDiscardedItemId = null
         error = null
         notice = null
         try {
@@ -411,10 +415,42 @@ internal class VoiceRuntime private constructor(private val context: Context) {
 
     @Synchronized fun requestStop(itemId: String) {
         if (capture?.itemId != itemId || phase == Phase.SAVING) return
-        val stillStarting = phase == Phase.STARTING
-        phase = Phase.SAVING
-        if (!stillStarting) VoiceRecorderService.stop(itemId)
+        val recording = phase == Phase.RECORDING
+        beginSaving(itemId)
+        if (recording) VoiceRecorderService.stop(itemId)
+    }
+
+    @Synchronized fun beginSaving(itemId: String): Boolean {
+        if (capture?.itemId != itemId) return false
+        if (phase != Phase.SAVING) {
+            phase = Phase.SAVING
+            changed()
+        }
+        return true
+    }
+
+    @Synchronized fun cancel(owner: VoiceOwner, binding: Long?, contextId: String, itemId: String): Boolean {
+        if (!visible(owner, binding)) return false
+        val active = capture?.takeIf {
+            it.owner == owner && it.itemId == itemId && it.destination.contextId == contextId
+        } ?: return false
+        return cancelRecording(active)
+    }
+
+    @Synchronized fun cancelFromLauncher(itemId: String): Boolean {
+        val active = capture?.takeIf { it.itemId == itemId } ?: return false
+        return cancelRecording(active)
+    }
+
+    private fun cancelRecording(active: VoiceCapture): Boolean {
+        if (!isCurrentRecording(active)) return false
+        capture = null
+        phase = Phase.IDLE
+        startedAt = null
+        lastDiscardedItemId = active.itemId
+        discardCapture(active)
         changed()
+        return true
     }
 
     @Synchronized fun active(itemId: String): VoiceCapture? = capture?.takeIf { it.itemId == itemId }
@@ -486,6 +522,7 @@ internal class VoiceRuntime private constructor(private val context: Context) {
             value.put("starting", phase == Phase.STARTING).put("saving", phase == Phase.SAVING)
         }
         value.put("needsLogin", current.paused).put("handsFreeEnabled", handsFreeEnabled())
+        if (nativeControl) value.put("discarded", lastDiscardedItemId != null)
         error?.let { value.put("error", it) }
         notice?.let { value.put("notice", it) }
         val pending = JSONArray()
@@ -617,6 +654,7 @@ internal class VoiceRuntime private constructor(private val context: Context) {
         selectionRevision++
         persistScope(value.copy(paused = true))
         clearSavedChat()
+        lastDiscardedItemId = null
         capture?.let(::discardCapture)
         capture = null
         phase = Phase.IDLE

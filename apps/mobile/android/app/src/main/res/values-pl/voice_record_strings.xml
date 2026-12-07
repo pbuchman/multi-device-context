@@ -6,6 +6,12 @@
     <string name="voice_record_note_recording">Nagrywanie</string>
     <string name="voice_record_note_saving">Zapisywanie…</string>
     <string name="voice_record_note_stop">Zatrzymaj i zapisz</string>
+    <string name="voice_record_note_cancel">Anuluj nagrywanie</string>
+    <string name="voice_record_note_discard_title">Odrzucić to nagranie?</string>
+    <string name="voice_record_note_discard_message">Nagrywanie trwa podczas podejmowania decyzji. Odrzucenie zakończy nagrywanie bez zapisywania.</string>
+    <string name="voice_record_note_keep_recording">Kontynuuj nagrywanie</string>
+    <string name="voice_record_note_discard">Odrzuć</string>
+    <string name="voice_record_note_discarded">Nagranie odrzucone.</string>
     <string name="voice_record_note_saved">Notatka zapisana</string>
     <string name="voice_record_note_countdown">Otwarcie czatu za %1$d s</string>
     <string name="voice_record_note_open_chat">Otwórz czat teraz</string>

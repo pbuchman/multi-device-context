@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 0.9.7 — Cancel a voice recording
+
+- In a chat or the Android shortcut recorder, choose **Cancel recording**, then **Discard** to drop the current take. **Keep recording** returns to the running microphone.
+
 ### 0.9.6 — Two-hour voice notes
 
 - Record a single voice note for up to two hours on Android, desktop and web. The recorder saves automatically at the limit.
