@@ -441,14 +441,12 @@ let pasteboard = NSPasteboard.general
     assert.equal(await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById("delete-chat").enabled), true);
   }
   step("Quit the installed application");
-  const exited = app.waitForEvent("close", { timeout: 60_000 });
-  const quitScheduled = await app.evaluate(({ app }) => {
-    setTimeout(() => app.quit(), 0);
-    return true;
-  });
-  assert.equal(quitScheduled, true);
-  await exited;
+  const child = app.process();
+  // Playwright's close calls native app.quit() and disconnects the inspector
+  // so Electron can exit while still exercising the renderer acknowledgement.
+  await app.close();
   app = undefined;
+  assert.equal(child.exitCode, 0, "Native Quit must exit with code 0");
   checkpoint("Installed application exits through native Quit and the workspace acknowledgement path when available");
   report.passed = true;
 } catch (error) {
