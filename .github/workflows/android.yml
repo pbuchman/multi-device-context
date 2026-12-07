@@ -75,6 +75,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          cache: gradle
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            apps/mobile/android/**/*.gradle
+            apps/mobile/android/gradle.properties
+            apps/mobile/android/gradle/wrapper/gradle-wrapper.properties
       - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           cmdline-tools-version: '15859902'
@@ -91,7 +97,18 @@ jobs:
       - name: Verify fixture cannot use private signing
         run: test ! -e "$MDC_ANDROID_SIGNING_CONFIG"
       - name: Build debug APK with explicit synthetic configuration
-        run: pnpm --filter @mdc/mobile android:debug
+        run: |
+          set -o pipefail
+          build_log="$RUNNER_TEMP/mdc-android-debug-build.log"
+          for delay in 30 90; do
+            if pnpm --filter @mdc/mobile android:debug 2>&1 | tee "$build_log"; then
+              exit 0
+            fi
+            grep -Fq 'https://repo.maven.apache.org/maven2/' "$build_log"
+            grep -Fq 'Received status code 429 from server' "$build_log"
+            sleep "$delay"
+          done
+          pnpm --filter @mdc/mobile android:debug
       - name: Check that the public APK omits local network permission
         run: |
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/mdc-public-permissions.txt"
