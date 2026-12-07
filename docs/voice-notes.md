@@ -17,7 +17,7 @@ whose notes include voice recording.
    the bars settle to dots while the recording timer continues.
 2. Select the red square (**Stop recording**) to save an audio message in that
    chat. Your text draft stays in place. The app stops and saves automatically at
-   five minutes.
+   two hours.
 3. Use **Play recording** to listen. A saved recording is playable on the device
    that made it while it is waiting to upload. On Android, a pending voice chat
    is listed below pinned chats. When online, select **Retry upload** on the

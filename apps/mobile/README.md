@@ -39,7 +39,7 @@ APK.
 Sign in and select a chat in Multi Device Context to set the destination for
 the separate **Voice notes** launcher. The launcher can start or stop recording
 while offline for the last verified account and selected chat. The microphone
-requires permission. Recordings save automatically at five minutes. A recording in
+requires permission. Recordings save automatically at two hours. A recording in
 progress also has a Stop action in its notification when Android allows
 recording notifications.
 

@@ -4,7 +4,9 @@ import { WebVoiceCapture, type VoiceTarget } from "./voice-capture.js";
 const target: VoiceTarget = { contextId: "00000000-0000-4000-8000-000000000001", createsContext: true, device: { id: "00000000-0000-4000-8000-000000000002", name: "Web" } };
 function fixture() {
   const stopTrack = vi.fn();
+  const recorderOptions = vi.fn();
   class Recorder extends EventTarget {
+    constructor(_stream: MediaStream, options: MediaRecorderOptions) { super(); recorderOptions(options); }
     static isTypeSupported = () => true;
     state = "inactive";
     mimeType = "audio/webm;codecs=opus";
@@ -18,7 +20,7 @@ function fixture() {
   const save = vi.fn(async () => {});
   const open = vi.fn(async () => ({ getTracks: () => [{ stop: stopTrack }] }) as unknown as MediaStream);
   const capture = new WebVoiceCapture(save, { open, Recorder: Recorder as unknown as typeof MediaRecorder });
-  return { capture, save, open, stopTrack };
+  return { capture, save, open, stopTrack, recorderOptions };
 }
 
 function audioMeterFixture() {
@@ -46,6 +48,22 @@ function audioMeterFixture() {
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("web voice capture", () => {
+  it("records past five minutes and saves once at two hours", async () => {
+    vi.useFakeTimers();
+    const { capture, save, recorderOptions } = fixture();
+    await capture.start(target);
+    expect(recorderOptions).toHaveBeenCalledWith(expect.objectContaining({ audioBitsPerSecond: 64_000 }));
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(capture.state().phase).toBe("recording");
+    await vi.advanceTimersByTimeAsync(7_199_000 - 300_000);
+    expect(capture.state().phase).toBe("recording");
+    expect(save).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+    await capture.settle();
+    expect(capture.state()).toMatchObject({ phase: "idle", notice: expect.stringContaining("two-hour recording limit") });
+    expect(save).toHaveBeenCalledOnce();
+  });
+
   it("keeps the original chat and audio bytes through a failed durable save", async () => {
     const { capture, save, stopTrack } = fixture();
     save.mockRejectedValueOnce(new Error("quota"));
