@@ -8,6 +8,10 @@ updates:
       time: '06:00'
       timezone: Europe/Warsaw
     open-pull-requests-limit: 10
+    ignore:
+      # Keep direct Node types aligned with the workspace runtime.
+      - dependency-name: '@types/node'
+        versions: ['>=25.0.0']
     groups:
       npm-security:
         applies-to: security-updates

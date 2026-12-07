@@ -5,9 +5,9 @@ prerequisites, verification, and device-support guidance is in
 [the Android guide](../../docs/android.md). This file only lists the common
 developer commands.
 
-Use Node.js 22.12+, pnpm 10.29.3, JDK 21, Android SDK platform 36, and Build Tools
-36. Set `JAVA_HOME`, `ANDROID_HOME`, and the trusted HTTPS `MDC_APP_ORIGIN`
-outside Git.
+Use the Node.js 24 release pinned in [`.node-version`](../../.node-version),
+pnpm 10.29.3, JDK 21, Android SDK platform 36, and Build Tools 36. Set
+`JAVA_HOME`, `ANDROID_HOME`, and the trusted HTTPS `MDC_APP_ORIGIN` outside Git.
 
 ```sh
 pnpm install --frozen-lockfile

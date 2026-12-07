@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
-// Match pinned Node 22.12 behavior even when the local runtime auto-strips TypeScript.
+// Exercise Vite's bundled config loader with Node's native TypeScript loading disabled.
 it.each(["build", "serve"] as const)("loads Vite config for %s without native TypeScript loading", command => {
  const script = `
   import { loadConfigFromFile } from "vite";

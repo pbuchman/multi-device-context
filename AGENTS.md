@@ -2,7 +2,7 @@
 
 ## Before pushing
 
-1. Use the Node version from the `quality` job in `.github/workflows/quality.yml` and the pnpm version from the root `package.json` (`packageManager`). On a fresh checkout or after changing dependencies, run `pnpm install --frozen-lockfile` from the repository root.
+1. Use the Node version pinned in `.node-version` and the pnpm version from the root `package.json` (`packageManager`). On a fresh checkout or after changing dependencies, run `pnpm install --frozen-lockfile` from the repository root.
 2. Compare the entire branch with the current PR base. For a PR targeting main, run `git fetch origin main` and `git diff --name-status origin/main...HEAD`. Include both paths of a rename. If any path matches `on.pull_request.paths` in [.github/workflows/android.yml](.github/workflows/android.yml), run `pnpm check:fast:android`. It starts the installed Capacitor CLI and then checks workspace types. For other changes run `pnpm check:fast`.
 3. For behavior changes, also run the affected module's tests, for example `pnpm test:web` for web logic. Fix failures and repeat the applicable checks on the final revision before pushing.
 

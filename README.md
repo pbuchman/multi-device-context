@@ -151,7 +151,8 @@ validation, platform limitations, release procedures, and recovery.
 
 Follow the [agent verification procedure](AGENTS.md) before pushing and when checking a PR.
 
-Use Node.js 22.12 or newer, pnpm 10.29.3, and Java 21 for Firebase rules tests.
+Use the Node.js 24 release pinned in [`.node-version`](.node-version) and pnpm 10.29.3.
+Firebase rules tests also require Java 21.
 The local UI fixture uses synthetic data and does not require cloud credentials.
 
 ```sh

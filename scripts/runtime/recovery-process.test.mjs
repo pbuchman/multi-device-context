@@ -15,7 +15,7 @@ const { build } = require('esbuild');
 const lifecycle = JSON.stringify(join(root, 'apps/server/src/lifecycle.ts'));
 const watchdog = JSON.stringify(join(root, 'apps/server/src/io-watchdog.ts'));
 async function bundle(path, contents) {
-  await build({ stdin: { contents, resolveDir: root, sourcefile: 'recovery-fixture.ts' }, bundle: true, platform: 'node', target: 'node22', format: 'esm', outfile: path, logLevel: 'silent' });
+  await build({ stdin: { contents, resolveDir: root, sourcefile: 'recovery-fixture.ts' }, bundle: true, platform: 'node', target: 'node24', format: 'esm', outfile: path, logLevel: 'silent' });
 }
 
 test('a real startup child without keepalive reaches watchdog recovery exit instead of silently exiting zero', { timeout: 4000 }, async t => {

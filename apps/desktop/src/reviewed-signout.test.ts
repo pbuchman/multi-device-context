@@ -96,7 +96,7 @@ it("keeps a late tray share and the old session until reconfirmation, then fence
     vi.stubGlobal("mdcSignOutTestElectron", electron);
     const bundle = join(home, "main.cjs");
     await build({ absWorkingDir: source, entryPoints: ["apps/desktop/src/main.ts"], outfile: bundle,
-      bundle: true, platform: "node", target: "node22", format: "cjs", define: { MDC_APP_ORIGIN: JSON.stringify(config.appOrigin) },
+      bundle: true, platform: "node", target: "node24", format: "cjs", define: { MDC_APP_ORIGIN: JSON.stringify(config.appOrigin) },
       plugins: [{ name: "test-electron", setup(builder) {
         builder.onResolve({ filter: /^(electron|electron-updater)$/ }, ({ path }) => ({ path, namespace: "test-electron" }));
         builder.onLoad({ filter: /.*/, namespace: "test-electron" }, ({ path }) => ({ contents: path === "electron"

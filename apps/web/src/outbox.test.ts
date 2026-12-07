@@ -232,7 +232,9 @@ describe("DurableOutbox", () => {
     reopened.close();
   });
 
-  it("drains work enqueued while another publish is in flight", async () => {
+  it("drains work enqueued while another publish is in flight", async ({ onTestFinished }) => {
+    vi.stubGlobal("navigator", { locks: undefined });
+    onTestFinished(() => { vi.unstubAllGlobals(); });
     const outbox = new DurableOutbox(namespaceA);
     await outbox.enqueue(draft());
     let release!: () => void;

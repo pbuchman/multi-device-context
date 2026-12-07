@@ -56,7 +56,9 @@ it("records a failed preparation as a retryable deletion failure before HTTP att
   expect(await outbox.deletions()).toEqual([expect.objectContaining({ attempts: 1, paused: false })]);
   expect(remote.deleteContext).not.toHaveBeenCalled(); outbox.close();
 });
-it("keeps a newly queued deletion pending while another drain is running without Web Locks", async () => {
+it("keeps a newly queued deletion pending while another drain is running without Web Locks", async ({ onTestFinished }) => {
+  vi.stubGlobal("navigator", { locks: undefined });
+  onTestFinished(() => { vi.unstubAllGlobals(); });
   const outbox = new DurableOutbox({ projectId: "test", uid: "overlap" }), remote = cloud();
   let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
   remote.deletionMarkers.mockImplementationOnce(async () => { await gate; return { contexts: [], items: [] }; });
