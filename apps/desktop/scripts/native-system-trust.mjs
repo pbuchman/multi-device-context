@@ -378,33 +378,44 @@ export function parseElectronPhaseArguments(arguments_) {
   return result;
 }
 
-async function closeElectronApplication(application) {
+export async function closeElectronApplication(application) {
   const { child, inspector } = application;
-  if (inspector) {
-    await inspector.send("Runtime.evaluate", {
-      expression: "require('electron').app.exit(0)",
-      includeCommandLineAPI: true,
-    }, 5_000).catch(() => {});
-    inspector.close();
+  // Electron helpers can inherit stderr. Observe the main process independently
+  // of those handles and release our end of the pipe when the phase is over.
+  const waitForExit = deadlineMs => {
+    if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true);
+    return new Promise(resolvePromise => {
+      const onExit = () => {
+        clearTimeout(timer);
+        resolvePromise(true);
+      };
+      const timer = setTimeout(() => {
+        child.off("exit", onExit);
+        resolvePromise(false);
+      }, deadlineMs);
+      child.once("exit", onExit);
+    });
+  };
+  try {
+    if (inspector) {
+      await inspector.send("Runtime.evaluate", {
+        expression: "require('electron').app.exit(0)",
+        includeCommandLineAPI: true,
+      }, 5_000).catch(() => {});
+      inspector.close();
+    }
+    if (await waitForExit(10_000)) {
+      assert.equal(child.exitCode, 0, `The packaged Electron phase exited unexpectedly (${child.signalCode ?? child.exitCode})`);
+      return;
+    }
+    terminateProcessTree(child);
+    const terminated = await waitForExit(5_000);
+    throw new Error(terminated
+      ? "The packaged Electron phase required forced termination"
+      : "The packaged Electron phase could not be terminated");
+  } finally {
+    child.stderr.destroy();
   }
-  if (child.exitCode !== null) return;
-  let closeTimer;
-  const closed = await Promise.race([
-    new Promise(resolvePromise => child.once("close", () => resolvePromise(true))),
-    new Promise(resolvePromise => { closeTimer = setTimeout(() => resolvePromise(false), 10_000); }),
-  ]);
-  clearTimeout(closeTimer);
-  if (closed) return;
-  terminateProcessTree(child);
-  let terminateTimer;
-  const terminated = child.exitCode !== null || await Promise.race([
-    new Promise(resolvePromise => child.once("close", () => resolvePromise(true))),
-    new Promise(resolvePromise => { terminateTimer = setTimeout(() => resolvePromise(false), 5_000); }),
-  ]);
-  clearTimeout(terminateTimer);
-  throw new Error(terminated
-    ? "The packaged Electron phase required forced termination"
-    : "The packaged Electron phase could not be terminated");
 }
 
 function launchPackagedElectron(electronPath, userDataPath) {
