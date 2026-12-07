@@ -32,16 +32,21 @@ it("preserves a history anchor across a returning chat's temporarily empty liste
 
 it("keeps following the bottom after a resize without writing scroll position during observer delivery", () => {
   let resize!: () => void;
+  const observe = vi.fn();
+  const disconnect = vi.fn();
   vi.stubGlobal("ResizeObserver", class {
     constructor(notify: () => void) { resize = notify; }
-    observe() {}
-    disconnect() {}
+    observe = observe;
+    disconnect = disconnect;
   });
   let frame!: FrameRequestCallback;
   const schedule = vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => { frame = callback; return 0; });
   const cancel = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
-  const view = render(<Timeline id={alpha} items={ids} />);
+  const view = render(<Timeline id={alpha} items={[]} />);
   const element = view.getByTestId("timeline");
+  expect(observe).not.toHaveBeenCalled();
+  view.rerender(<Timeline id={alpha} items={ids} />);
+  expect(observe).toHaveBeenCalledWith(element);
   expect(element.scrollTop).toBe(900);
 
   Object.defineProperty(element, "clientHeight", { configurable: true, value: 200 });
@@ -53,6 +58,7 @@ it("keeps following the bottom after a resize without writing scroll position du
   expect(element.scrollTop).toBe(800);
 
   resize();
-  view.unmount();
+  view.rerender(<Timeline id={alpha} items={[]} />);
+  expect(disconnect).toHaveBeenCalledOnce();
   expect(cancel).toHaveBeenCalledExactlyOnceWith(0);
 });

@@ -20,12 +20,25 @@ it("supports keyboard bounds, default reset and persistence per account", () => 
   view.unmount(); render(<Fixture />); expect(screen.getByTestId("sidebar").style.width).toBe("274px");
 });
 it("clamps a smaller container without overwriting the saved preference and hides in compact layout", () => {
-  const view = render(<Fixture />); fireEvent.keyDown(screen.getByRole("separator"), { key: "End" });
+  const observe = vi.fn();
+  const disconnect = vi.fn();
+  vi.stubGlobal("ResizeObserver", class { observe = observe; disconnect = disconnect; });
+  const view = render(<Fixture compact />);
+  const sidebar = screen.getByTestId("sidebar");
+  expect(observe).not.toHaveBeenCalled();
+  view.rerender(<Fixture />);
+  expect(observe).toHaveBeenCalledExactlyOnceWith(sidebar.parentElement);
+  fireEvent.keyDown(screen.getByRole("separator"), { key: "End" });
   Object.defineProperty(window, "innerWidth", { value: 800, configurable: true }); fireEvent(window, new Event("resize"));
-  expect(screen.getByTestId("sidebar").style.width).toBe("440px");
-  view.rerender(<Fixture compact />); expect(screen.queryByRole("separator")).toBeNull(); expect(screen.getByTestId("sidebar").style.width).toBe("");
-  Object.defineProperty(window, "innerWidth", { value: 1024, configurable: true }); fireEvent(window, new Event("resize")); view.rerender(<Fixture />);
-  expect(screen.getByTestId("sidebar").style.width).toBe("480px");
+  expect(sidebar.style.width).toBe("440px");
+  view.rerender(<Fixture compact />);
+  expect(disconnect).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("separator")).toBeNull();
+  expect(sidebar.style.width).toBe("");
+  Object.defineProperty(window, "innerWidth", { value: 1024, configurable: true });
+  view.rerender(<Fixture />);
+  expect(observe).toHaveBeenCalledTimes(2);
+  expect(sidebar.style.width).toBe("480px");
 });
 it("keeps resize working when browser storage is blocked", () => {
   vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("denied"); });
