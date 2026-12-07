@@ -1,33 +1,31 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
+import { EventEmitter } from "node:events";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { PassThrough } from "node:stream";
 import test from "node:test";
 import * as harness from "./native-system-trust.mjs";
 
-test("finishes phase cleanup when the main process exits with stderr still inherited by a helper", async () => {
-  const child = spawn(process.execPath, ["-e", `
-    const { spawn } = require("node:child_process");
-    spawn(process.execPath, ["-e", "setTimeout(() => {}, 1500)"], {
-      stdio: ["ignore", "ignore", 2], windowsHide: true,
-    }).unref();
-    process.stdin.resume();
-    process.stdin.on("end", () => process.exit(0));
-    process.stdout.write("ready\\n");
-  `], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
-  try {
-    await once(child.stdout, "data");
-    const shutdown = harness.closeElectronApplication({ child });
-    child.stdin.end();
-    await shutdown;
-    assert.equal(child.exitCode, 0);
-    assert.equal(child.stderr.readableEnded, false, "cleanup waited for the inherited stderr pipe to end");
-  } finally {
-    child.kill();
-    child.stderr.destroy();
-  }
+test("finishes phase cleanup when the main process exits before stdio closes", async () => {
+  // Model the Node ChildProcess sequence without depending on the host's
+  // treatment of inherited OS handles.
+  const child = Object.assign(new EventEmitter(), {
+    exitCode: null,
+    signalCode: null,
+    stderr: new PassThrough(),
+  });
+  const shutdown = harness.closeElectronApplication({ child });
+  child.exitCode = 0;
+  child.emit("exit", 0, null);
+  const finishedBeforeClose = await Promise.race([
+    shutdown.then(() => true),
+    new Promise(resolvePromise => setImmediate(resolvePromise, false)),
+  ]);
+  child.emit("close", 0, null);
+  await shutdown;
+  assert.equal(finishedBeforeClose, true);
+  assert.equal(child.stderr.destroyed, true);
 });
 
 test("builds an importable probe around the production network module boundary", async () => {
