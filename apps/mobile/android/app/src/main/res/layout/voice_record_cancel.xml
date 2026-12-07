@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Button xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/record_cancel"
+    style="?attr/borderlessButtonStyle"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_gravity="center_horizontal"
+    android:layout_marginTop="4dp"
+    android:minHeight="48dp"
+    android:minWidth="48dp"
+    android:text="@string/voice_record_note_cancel"
+    android:textAllCaps="false"
+    android:textColor="@color/voice_record_status"
+    android:visibility="gone" />

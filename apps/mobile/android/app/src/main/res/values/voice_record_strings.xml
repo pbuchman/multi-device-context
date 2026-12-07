@@ -6,6 +6,12 @@
     <string name="voice_record_note_recording">Recording</string>
     <string name="voice_record_note_saving">Saving…</string>
     <string name="voice_record_note_stop">Stop and save</string>
+    <string name="voice_record_note_cancel">Cancel recording</string>
+    <string name="voice_record_note_discard_title">Discard this recording?</string>
+    <string name="voice_record_note_discard_message">Recording continues while you decide. Discarding ends the recording without saving it.</string>
+    <string name="voice_record_note_keep_recording">Keep recording</string>
+    <string name="voice_record_note_discard">Discard</string>
+    <string name="voice_record_note_discarded">Recording discarded.</string>
     <string name="voice_record_note_saved">Note saved</string>
     <string name="voice_record_note_countdown">Opening chat in %1$d s</string>
     <string name="voice_record_note_open_chat">Open chat now</string>

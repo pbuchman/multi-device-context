@@ -180,6 +180,7 @@ type WorkspacePanel =
   | { kind: "clipboard"; snapshot: ClipboardConfirmation }
   | { kind: "add"; contextId: Id; title: string }
   | { kind: "voice-intro"; target: VoiceTarget }
+  | { kind: "voice-cancel"; identity: ItemIdentity; owner: WorkspaceServices }
   | { kind: "settings" | "signout" | "dictionary" };
 
 export function ContextWorkspace({ services }: { services: WorkspaceServices }) {
@@ -248,6 +249,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
   const sidebarRef = useRef<HTMLElement>(null);
   const menuRef = useRef<HTMLButtonElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const keepRecordingRef = useRef<HTMLButtonElement>(null);
   const panelOpener = useRef<HTMLElement | null>(null);
   const panelRef = useRef(panel); panelRef.current = panel;
   const pendingPublishes = useRef(new Set<Promise<unknown>>());
@@ -351,23 +353,24 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
   const { origins, refresh: refreshOrigins } = useContextOrigins({ owner: services, contexts, confirmedIds: confirmedContextIds,
     enabled: !accountBlocked, active, deviceName, accessMode: services.accessMode, accessActive: services.accessActive,
     load: services.cloud.getContextOrigins ? loadOrigins : undefined });
-  const restorePanelFocus = useCallback(() => {
+  const restorePanelFocus = useCallback((preferred?: HTMLElement | null) => {
+    const opener = preferred ?? panelOpener.current;
     window.setTimeout(() => {
-      const opener = panelOpener.current;
-      if (opener?.isConnected && !opener.closest("[inert]")) opener.focus({ preventScroll: true });
+      if (panelRef.current || !live.current.mounted) return;
+      if (opener?.isConnected && !opener.matches(":disabled") && !opener.closest("[inert]")) opener.focus({ preventScroll: true });
       else {
         const row = sidebarRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
         (row && !row.closest("[inert]") ? row : menuRef.current)?.focus({ preventScroll: true });
       }
     }, 0);
   }, []);
-  const closePanel = useCallback((force = false) => {
+  const closePanel = useCallback((force = false, focus?: HTMLElement | null) => {
     if (!force && (dialogBusy || accountBlocked)) return;
-    setPanel(undefined); setDialogError(undefined); restorePanelFocus();
+    setPanel(undefined); setDialogError(undefined); restorePanelFocus(focus);
   }, [accountBlocked, dialogBusy, restorePanelFocus]);
-  const openPanel = (next: WorkspacePanel) => {
+  const openPanel = (next: WorkspacePanel, opener = document.activeElement as HTMLElement | null) => {
     if (accountBlocked) return;
-    if (!panelRef.current) panelOpener.current = document.activeElement as HTMLElement;
+    if (!panelRef.current) panelOpener.current = opener;
     setDialogError(undefined); setPanel(next);
   };
   const closeDrawer = useCallback((restore = true) => {
@@ -610,6 +613,16 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
     ...(nativeState.error || nativeRecorder.error ? { error: (nativeState.error || nativeRecorder.error)! } : {}),
     ...(nativeState.needsLogin ? { notice: "Sign in again to sync recordings saved on this device." } : nativeState.notice ? { notice: nativeState.notice } : {}),
   } : localCapture;
+  const cancellableRecording = voiceStatus.phase === "recording" && recordingTarget && voiceStatus.itemId
+    && !accountBlocked && !lifecycleSaving && isLive()
+    && !deleted.current.has(recordingTarget) && !deletedItems.current.has(itemKey(recordingTarget, voiceStatus.itemId))
+    ? { contextId: recordingTarget, itemId: voiceStatus.itemId } : undefined;
+  const cancellation = panel?.kind === "voice-cancel" ? panel : undefined;
+  const cancellationIsCurrent = !!(cancellableRecording && cancellation?.owner === services
+    && cancellation.identity.contextId === cancellableRecording.contextId && cancellation.identity.itemId === cancellableRecording.itemId);
+  useLayoutEffect(() => {
+    if (cancellation && !cancellationIsCurrent && !dialogBusy) closePanel(true);
+  }, [cancellation, cancellationIsCurrent, dialogBusy, closePanel]);
   const nativePending = useMemo(() => nativeState.pending.filter(item => nativeVoiceVisible(item, services.accessMode ?? "all", services.device.id)),
     [nativeState, services.accessMode, services.device.id]);
   nativeVoiceContexts.current = new Set([...nativePending, ...retainedNativeVoice].map(record => record.contextId));
@@ -1434,6 +1447,20 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
     if (!introSeen) openPanel({ kind: "voice-intro", target });
     else startVoiceNote(target);
   };
+  const requestVoiceCancellation = (opener: HTMLButtonElement) => {
+    if (!cancellableRecording || nativeRecorder.busy || !isLive() || lifecycleLocked.current || panelRef.current) return;
+    openPanel({ kind: "voice-cancel", identity: cancellableRecording, owner: services }, opener);
+  };
+  const confirmVoiceCancellation = async () => {
+    if (!cancellation || !cancellationIsCurrent || dialogBusy || nativeRecorder.busy || !isLive() || lifecycleLocked.current) return;
+    setDialogBusy(true);
+    try {
+      const discarded = services.nativeVoice ? await nativeRecorder.cancel(cancellation.identity) : services.webVoice?.cancel(cancellation.identity);
+      if (!isLive() || panelRef.current !== cancellation) return;
+      closePanel(true, discarded ? textareaRef.current : undefined);
+      if (discarded) showToast("Recording discarded");
+    } finally { if (live.current.mounted) setDialogBusy(false); }
+  };
   const retry = async () => {
     setError(undefined); navigation.retry();
     nativeReconcile.current?.();
@@ -1555,7 +1582,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
       if (isLive()) setPinRevision(value => value + 1);
     }
   };
-  const panelTitle = panel?.kind === "context" ? "Chat options" : panel?.kind === "rename" ? "Rename chat" : panel?.kind === "delete-context" ? "Delete chat?" : panel?.kind === "item" ? "Message options" : panel?.kind === "delete-item" ? "Delete message?" : panel?.kind === "clipboard" ? (panel.snapshot.source === "drop" ? "Send dropped files?" : "Send pasted files?") : panel?.kind === "add" ? "Add to this chat" : panel?.kind === "signout" ? "Sign out?" : panel?.kind === "dictionary" ? "My voice dictionary" : panel?.kind === "voice-intro" ? "Record a voice note" : "Settings";
+  const panelTitle = panel?.kind === "context" ? "Chat options" : panel?.kind === "rename" ? "Rename chat" : panel?.kind === "delete-context" ? "Delete chat?" : panel?.kind === "item" ? "Message options" : panel?.kind === "delete-item" ? "Delete message?" : panel?.kind === "clipboard" ? (panel.snapshot.source === "drop" ? "Send dropped files?" : "Send pasted files?") : panel?.kind === "add" ? "Add to this chat" : panel?.kind === "signout" ? "Sign out?" : panel?.kind === "dictionary" ? "My voice dictionary" : panel?.kind === "voice-intro" ? "Record a voice note" : panel?.kind === "voice-cancel" ? "Discard this recording?" : "Settings";
   const option = (icon: Parameters<typeof WorkspaceIcon>[0]["name"], label: string, action: () => void, disabled = false, description?: string) => <button type="button" className={`dialog-action ${icon === "trash" ? "danger" : ""}`} onClick={action} disabled={disabled || dialogBusy}><WorkspaceIcon name={icon} /><span>{label}{description ? <small>{description}</small> : null}</span></button>;
   const confirmDelete = async () => {
     if (!panel || dialogBusy) return;
@@ -1570,6 +1597,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
   const blockLifecycleInput = (event: SyntheticEvent) => {
     if (lifecycleLocked.current) { event.preventDefault(); event.stopPropagation(); }
   };
+  const visibleToast = lifecycleSaving ? undefined : toast;
   return <>
     {lifecycleSaving ? <div className="toast" role="status" aria-live="polite">Saving local work…</div> : null}
     <div style={{ display: "contents" }} inert={lifecycleSaving} onClickCapture={blockLifecycleInput} onPointerDownCapture={blockLifecycleInput} onKeyDownCapture={blockLifecycleInput} onChangeCapture={blockLifecycleInput} onInputCapture={blockLifecycleInput} onPasteCapture={blockLifecycleInput} onContextMenuCapture={blockLifecycleInput}>
@@ -1612,9 +1640,10 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
         </div>
         <HostedUpdateNotice updates={updateController} />
         <ChatComposer text={text} code={codeMode} android={services.platformKind === "android"} nativeClipboard={!!services.readClipboard} blocked={accountBlocked || lifecycleSaving} sending={sendsInFlight.current.has(`${selectedId}:${navigation.revisionRef.current}`)} textareaRef={textareaRef} voice={services.webVoice || services.nativeVoice ? { state: voiceStatus,
-            disabled: voiceStatus.phase === "starting" || voiceStatus.phase === "saving" || voiceStatus.phase === "failed" || (!allowedVoiceTarget && voiceStatus.phase !== "recording"),
+            disabled: nativeRecorder.busy || voiceStatus.phase === "starting" || voiceStatus.phase === "saving" || voiceStatus.phase === "failed" || (!allowedVoiceTarget && voiceStatus.phase !== "recording"),
             subscribeLevel: services.nativeVoice ? nativeRecorder.subscribeLevel : services.webVoice?.subscribeLevel,
             toggle: toggleVoiceNote, retry: () => void services.webVoice?.retrySave(),
+            ...(cancellableRecording ? { cancel: requestVoiceCancellation } : {}),
             ...(busyRecording && recordingTarget && recordingTarget !== selectedId ? { target: { title: displayTitle(allContexts.find(context => context.id === recordingTarget)?.title), open: () => setSelectedId(recordingTarget) } } : {}),
             ...(services.webVoice ? { discard: () => services.webVoice!.discard() } : {}) } : undefined}
           onText={value => { if (!accountBlocked && !lifecycleLocked.current) setText(value); }} onPaste={event => { trackLocalInput(receivePaste(event)); }} onKey={event => {
@@ -1624,8 +1653,10 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
       </main>
     </div>
     {chatMenu && menuContext && chatMenu.owner === services && !panel && !accountBlocked && !lifecycleSaving ? <ChatContextMenu key={menuContext.id} sourceLabel={contextSourceLabel(menuContext, origins)} context={menuContext} anchor={chatMenu.anchor} opener={chatMenu.opener} onClose={() => setChatMenu(undefined)} onRename={renameChat} onPin={canPin(menuContext) ? context => void changePin(context) : undefined} pinned={menuContext.pinnedAt != null} pinDisabled={!!pinDescription(menuContext)} pinDescription={pinDescription(menuContext)} onDelete={context => openPanel({ kind: "delete-context", context })} onCopy={navigation.selectedRef.current.drafts[chatMenu.context.id]?.local ? undefined : copyChatLink} /> : null}
-    {toast && !lifecycleSaving ? <div className="toast" role="status" aria-live="polite">{toast}</div> : null}
-    {panel ? <WorkspaceDialog title={panelTitle} viewKey={panel.kind} backgroundRef={backgroundRef} busy={dialogBusy || accountBlocked} onClose={() => closePanel()} onConfirm={panel.kind === "clipboard" ? () => { void confirmClipboard(panel.snapshot); } : undefined}>
+    <div className={visibleToast ? "toast" : "voice-sr-only"} role={visibleToast ? "status" : undefined} aria-live="polite">{visibleToast}</div>
+    {panel ? <WorkspaceDialog title={panelTitle} viewKey={panel.kind} backgroundRef={backgroundRef} busy={dialogBusy || accountBlocked}
+      {...(cancellation ? { description: "Recording continues while you decide. If you discard it, the audio will be lost.", initialFocusRef: keepRecordingRef } : {})}
+      onClose={() => closePanel()} onConfirm={panel.kind === "clipboard" ? () => { void confirmClipboard(panel.snapshot); } : undefined}>
       {panel.kind === "context" ? <>
         <p className="dialog-description">{displayTitle(panel.context.title)}</p>
         <p className="context-source-metadata">{contextSourceLabel(panel.context, origins)}</p>
@@ -1643,6 +1674,10 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
         <div className="dialog-divider" />{option("trash", "Delete message…", () => setPanel({ kind: "delete-item", item: panel.item }))}
       </> : null}
       {panel.kind === "delete-context" || panel.kind === "delete-item" ? <><p className="dialog-description">{panel.kind === "delete-context" ? `“${displayTitle(panel.context.title)}” and all its messages will be permanently deleted from your devices.` : `${panel.item.content.kind === "attachment" ? `“${panel.item.content.name}”` : "This message"} will be permanently deleted from this chat on your devices.`} There is no undo.</p><div className="dialog-buttons"><button type="button" disabled={dialogBusy} onClick={() => closePanel()}>Cancel</button><button type="button" className="destructive" disabled={dialogBusy} onClick={() => void confirmDelete()}>{panel.kind === "delete-context" ? "Delete chat" : "Delete message"}</button></div></> : null}
+      {cancellation ? <div className="dialog-buttons">
+        <button ref={keepRecordingRef} type="button" disabled={dialogBusy || accountBlocked} onClick={() => closePanel()}>Keep recording</button>
+        <button type="button" className="destructive" disabled={dialogBusy || nativeRecorder.busy || !cancellationIsCurrent} onClick={() => void confirmVoiceCancellation()}>Discard</button>
+      </div> : null}
       {panel.kind === "clipboard" ? <>
         <p className="dialog-description">Send {panel.snapshot.source === "drop" ? "these dropped files" : "this captured clipboard content"} to <strong>{panel.snapshot.title}</strong>? Your typed draft stays unchanged.</p>
         <p className="dialog-description">Press Enter to send, or Escape to cancel.</p>

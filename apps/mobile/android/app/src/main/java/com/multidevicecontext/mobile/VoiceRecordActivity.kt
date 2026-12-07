@@ -53,6 +53,7 @@ class VoiceRecordActivity : AppCompatActivity() {
     private lateinit var meterFrame: FrameLayout
     private lateinit var meter: VoiceInputMeter
     private lateinit var action: Button
+    private lateinit var discard: VoiceRecordingDiscard
     private var resumed = false
     private var meterItemId: String? = null
     private var countdownEndsAt: Long? = null
@@ -112,6 +113,10 @@ class VoiceRecordActivity : AppCompatActivity() {
         meter = VoiceInputMeter(this, getColor(R.color.voice_record_level)).apply { id = R.id.voice_input_level }
         meterFrame.addView(meter, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         action = findViewById(R.id.record_action)
+        discard = VoiceRecordingDiscard(this, findViewById(R.id.record_cancel)) { itemId ->
+            runtime.cancelFromLauncher(itemId)
+            render()
+        }
         if (savedInstanceState == null) acceptShortcut(intent)
         render()
     }
@@ -124,6 +129,7 @@ class VoiceRecordActivity : AppCompatActivity() {
 
     override fun onStop() {
         runtime.unobserve(update)
+        discard.update(null)
         super.onStop()
     }
 
@@ -197,7 +203,14 @@ class VoiceRecordActivity : AppCompatActivity() {
     private fun render() {
         val state = runtime.recordingScreenState()
         val itemId = state.itemId
-        if (request.itemId == null && itemId != null) request.itemId = itemId
+        if (itemId != null && itemId != request.itemId) {
+            pauseCountdown()
+            request.itemId = itemId
+            request.savedTimeLeft = SAVED_CHAT_COUNTDOWN_MS
+        }
+        val startedAt = state.startedAt
+        val recording = startedAt != null && !state.saving
+        discard.update(itemId.takeIf { recording })
         val waiting = request.pendingStart || request.pendingPermission != null || request.grantedPermission != null
         val saved = !state.needsLogin && !waiting && request.itemId != null && request.itemId == state.lastSavedItemId
         if (savedContent.isVisible != saved) {
@@ -215,8 +228,6 @@ class VoiceRecordActivity : AppCompatActivity() {
             return
         }
         pauseCountdown()
-        val startedAt = state.startedAt
-        val recording = startedAt != null && !state.saving
         val titleText = if (recording) R.string.voice_record_note_recording else R.string.voice_record_note_title
         if (title.text != getText(titleText)) title.setText(titleText)
         val error = request.error
@@ -225,6 +236,7 @@ class VoiceRecordActivity : AppCompatActivity() {
             state.saving -> R.string.voice_record_note_saving
             recording -> 0
             itemId != null || waiting -> R.string.voice_record_note_starting
+            state.lastDiscardedItemId != null && request.itemId == state.lastDiscardedItemId -> R.string.voice_record_note_discarded
             error == R.string.voice_record_note_microphone && microphoneAllowed() -> 0
             error != null -> error
             request.itemId != null && state.failed -> R.string.voice_record_note_failed

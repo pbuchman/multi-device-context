@@ -91,6 +91,8 @@
                 android:textAllCaps="false"
                 android:textColor="@color/voice_record_on_button"
                 android:textSize="17sp" />
+
+            <include layout="@layout/voice_record_cancel" />
         </LinearLayout>
 
         <include layout="@layout/voice_record_saved" />

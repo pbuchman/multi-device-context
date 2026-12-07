@@ -19,6 +19,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.Espresso.pressBackUnconditionally
 import androidx.test.espresso.action.ViewActions.click
+import androidx.test.espresso.assertion.ViewAssertions.doesNotExist
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.ViewMatchers.Visibility.GONE
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
@@ -31,6 +32,7 @@ import androidx.test.rule.GrantPermissionRule
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import androidx.work.testing.WorkManagerTestInitHelper
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -273,6 +275,130 @@ class VoiceCaptureTest {
                 SystemClock.sleep(3200)
                 assertFalse(runtime.snapshot(owner, binding).has("savedChat"))
                 assertEquals(0, runtime.snapshot(owner, binding).getJSONArray("pending").length())
+            }
+        }
+    }
+
+    @Test fun shortcutCanKeepRecordingOrDismissTheDiscardConfirmationWithBack() {
+        withShortcutAccount { binding ->
+            ActivityScenario.launch<Activity>(recordShortcutIntent()).use {
+                val capture = awaitCurrentRecording(binding)
+                onView(withText(R.string.voice_record_note_cancel)).perform(click())
+                onView(withText(R.string.voice_record_note_keep_recording)).perform(click())
+                assertEquals(capture, awaitCurrentRecording(binding))
+
+                onView(withText(R.string.voice_record_note_cancel)).perform(click())
+                pressBackUnconditionally()
+                onView(withText(R.string.voice_record_note_stop)).check(matches(isDisplayed()))
+                assertEquals(capture, awaitCurrentRecording(binding))
+                assertEquals(0, runtime.snapshot(owner, binding).getJSONArray("pending").length())
+            }
+        }
+    }
+
+    @Test fun launcherDismissesStaleConfirmationWhenAnotherSurfaceDiscards() {
+        withShortcutAccount { binding ->
+            ActivityScenario.launch(VoiceLauncherActivity::class.java).use {
+                onView(withId(R.id.record_cancel)).check(matches(withEffectiveVisibility(GONE)))
+                onView(withText(R.string.voice_record)).perform(click())
+                val capture = awaitCurrentRecording(binding)
+                onView(withText(R.string.voice_record_note_cancel)).perform(click())
+                assertTrue(runtime.cancel(owner, binding, capture.destination.contextId, capture.itemId))
+
+                onView(withText(R.string.voice_record_note_discard_title)).check(doesNotExist())
+                onView(withText(R.string.voice_record_note_discarded)).check(matches(isDisplayed()))
+                onView(withText(R.string.voice_record)).perform(click())
+                val next = awaitCurrentRecording(binding)
+                assertNotEquals(capture.itemId, next.itemId)
+                onView(withText(R.string.voice_record_note_cancel)).perform(click())
+                onView(withText(R.string.voice_record_note_discard)).perform(click())
+                await { !runtime.isRecording() }
+                assertEquals(0, runtime.snapshot(owner, binding).getJSONArray("pending").length())
+            }
+        }
+    }
+
+    @Test fun shortcutDiscardReleasesTheRecorderAndPreservesSavedAudio() {
+        withShortcutAccount { binding ->
+            val savedItemId = recordToQueue(binding)
+            ActivityScenario.launch<Activity>(recordShortcutIntent()).use {
+                val capture = awaitCurrentRecording(binding)
+                val staged = File(context.noBackupFilesDir, "voice/${capture.itemId}.partial")
+                assertTrue(staged.isDirectory)
+                onView(withText(R.string.voice_record_note_cancel)).perform(click())
+                onView(withText(R.string.voice_record_note_discard)).perform(click())
+
+                onView(withText(R.string.voice_record_note_discarded)).check(matches(isDisplayed()))
+                onView(withId(R.id.record_cancel)).check(matches(withEffectiveVisibility(GONE)))
+                onView(withId(R.id.saved_note_content)).check(matches(withEffectiveVisibility(GONE)))
+                assertFalse(runtime.isRecording())
+                assertFalse(staged.exists())
+                val state = runtime.snapshot(owner, binding)
+                assertFalse(state.has("savedChat"))
+                val pending = state.getJSONArray("pending")
+                assertEquals(1, pending.length())
+                assertEquals(savedItemId, pending.getJSONObject(0).getString("itemId"))
+                assertTrue(runtime.read(owner, binding, chat.contextId, savedItemId, 0, 32).isNotEmpty())
+
+                onView(withText(R.string.voice_record_note_shortcut)).perform(click())
+                assertNotEquals(capture.itemId, awaitCurrentRecording(binding).itemId)
+                assertFalse(runtime.cancel(owner, binding, capture.destination.contextId, capture.itemId))
+            }
+        }
+    }
+
+    @Test fun notificationStopDismissesAnOpenDiscardConfirmationAndSaves() {
+        withShortcutAccount { binding ->
+            ActivityScenario.launch<Activity>(recordShortcutIntent()).use { scenario ->
+                val capture = awaitCurrentRecording(binding)
+                SystemClock.sleep(1200)
+                onView(withText(R.string.voice_record_note_cancel)).perform(click())
+                onView(withText(R.string.voice_record_note_discard_title)).check(matches(isDisplayed()))
+                scenario.onActivity { it.startService(VoiceRecorderService.stopIntent(it, capture.itemId)) }
+
+                await { runtime.snapshot(owner, binding).getJSONArray("pending").length() == 1 }
+                onView(withText(R.string.voice_record_note_discard_title)).check(doesNotExist())
+                onView(withText(R.string.voice_record_note_saved)).check(matches(isDisplayed()))
+                assertFalse(runtime.cancel(owner, binding, capture.destination.contextId, capture.itemId))
+                assertEquals(capture.itemId, runtime.snapshot(owner, binding).getJSONArray("pending")
+                    .getJSONObject(0).getString("itemId"))
+            }
+        }
+    }
+
+    @Test fun rendererCancellationRequiresTheCurrentOwnerBindingDestinationAndPhase() {
+        withShortcutAccount { binding ->
+            ActivityScenario.launch<Activity>(recordShortcutIntent()).use { scenario ->
+                val capture = awaitCurrentRecording(binding)
+                val contextId = capture.destination.contextId
+                val itemId = capture.itemId
+                val otherOwner = VoiceOwner(owner.uid, UUID.randomUUID().toString())
+                assertFalse(runtime.cancel(otherOwner, binding, contextId, itemId))
+                assertFalse(runtime.cancel(owner, binding + 1, contextId, itemId))
+                assertFalse(runtime.cancel(owner, binding, chat.contextId, itemId))
+                assertFalse(runtime.cancel(owner, binding, contextId, UUID.randomUUID().toString()))
+                assertEquals(capture, awaitCurrentRecording(binding))
+                assertTrue(runtime.cancel(owner, binding, contextId, itemId))
+                assertFalse(runtime.cancel(owner, binding, contextId, itemId))
+
+                onView(withText(R.string.voice_record_note_shortcut)).check(matches(isDisplayed()))
+                scenario.onActivity { activity ->
+                    synchronized(runtime) {
+                        runtime.toggle(activity, owner, binding)
+                        val starting = runtime.snapshot(owner, binding)
+                        assertTrue(starting.getBoolean("starting"))
+                        assertFalse(runtime.cancel(owner, binding, starting.getString("contextId"), starting.getString("itemId")))
+                    }
+                }
+                val next = awaitCurrentRecording(binding)
+                assertFalse(runtime.cancel(owner, binding, contextId, itemId))
+                SystemClock.sleep(1200)
+                synchronized(runtime) {
+                    runtime.requestStop(next.itemId)
+                    assertTrue(runtime.snapshot(owner, binding).getBoolean("saving"))
+                    assertFalse(runtime.cancel(owner, binding, next.destination.contextId, next.itemId))
+                }
+                await { runtime.snapshot(owner, binding).getJSONArray("pending").length() == 1 }
             }
         }
     }

@@ -49,6 +49,9 @@ internal class VoiceRecorderService : Service() {
         fun startIntent(context: Context, itemId: String) =
             Intent(context, VoiceRecorderService::class.java).setAction(START).putExtra(ITEM, itemId)
 
+        fun stopIntent(context: Context, itemId: String) =
+            Intent(context, VoiceRecorderService::class.java).setAction(STOP).setData(Uri.parse("mdc-recording:$itemId")).putExtra(ITEM, itemId)
+
         fun stop(itemId: String) {
             running?.let { service -> service.operations.post { service.finish(itemId, true) } }
         }
@@ -123,7 +126,12 @@ internal class VoiceRecorderService : Service() {
             return START_NOT_STICKY
         }
         if (intent.action == STOP) {
-            operations.post { finish(itemId, true, startId) }
+            runtime.beginSaving(itemId)
+            operations.post {
+                // A notification action advances the service start ID even if its recording has gone.
+                activeStartId = startId
+                finish(itemId, true)
+            }
             return START_NOT_STICKY
         }
         val capture = runtime.active(itemId)
@@ -188,13 +196,14 @@ internal class VoiceRecorderService : Service() {
         }
     }
 
-    private fun finish(itemId: String, save: Boolean, requestedStartId: Int = activeStartId,
-        failure: Boolean = false, limitReason: Int? = null) {
+    private fun finish(itemId: String, save: Boolean, failure: Boolean = false, limitReason: Int? = null) {
+        val requestedStartId = activeStartId
         val capture = recording?.takeIf { it.itemId == itemId }
         if (capture == null) {
             if (recording == null && requestedStartId != 0) main.post { stopSelf(requestedStartId) }
             return
         }
+        val shouldSave = save && runtime.beginSaving(itemId)
         recording = null
         operations.removeCallbacks(sampleLevel)
         val media = recorder
@@ -202,7 +211,7 @@ internal class VoiceRecorderService : Service() {
         val path = stagedAudio
         stagedAudio = null
         val stoppingAt = SystemClock.elapsedRealtime()
-        val stopped = save && media != null && runCatching { media.stop() }.isSuccess
+        val stopped = shouldSave && media != null && runCatching { media.stop() }.isSuccess
         runCatching { media?.release() }
         val current = runtime.active(itemId) == capture
         // Android may already have finalized the container by the time it reports an encoder limit.
@@ -231,8 +240,7 @@ internal class VoiceRecorderService : Service() {
     private fun notification(itemId: String): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.voice_recording), NotificationManager.IMPORTANCE_LOW))
-        val stop = Intent(this, VoiceRecorderService::class.java).setAction(STOP).setData(Uri.parse("mdc-recording:$itemId")).putExtra(ITEM, itemId)
-        val stopAction = PendingIntent.getService(this, 0, stop, PendingIntent.FLAG_IMMUTABLE)
+        val stopAction = PendingIntent.getService(this, 0, stopIntent(this, itemId), PendingIntent.FLAG_IMMUTABLE)
         val open = PendingIntent.getActivity(this, 0, Intent(this, VoiceLauncherActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_voice_mic)

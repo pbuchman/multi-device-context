@@ -1,5 +1,5 @@
 import { MAX_ATTACHMENT_BYTES, type Device, type Id } from "@mdc/contracts";
-import type { ShareDraft } from "./model.js";
+import type { ItemIdentity, ShareDraft } from "./model.js";
 
 export const VOICE_LIMIT_SECONDS = 2 * 60 * 60;
 const formats = [
@@ -208,6 +208,14 @@ export class WebVoiceCapture {
     this.#set({ phase: "saving", itemId: take.itemId, contextId: take.target.contextId, createsContext: take.target.createsContext });
     this.#saving = this.#persist(take);
     return this.#saving;
+  }
+
+  cancel({ contextId, itemId }: ItemIdentity): boolean {
+    const take = this.#take;
+    if (this.#state.phase !== "recording" || take?.recorder?.state !== "recording"
+      || take.itemId !== itemId || take.target.contextId !== contextId) return false;
+    this.discard();
+    return true;
   }
 
   /** Release capture authority. A previously committed outbox entry stays durable. */

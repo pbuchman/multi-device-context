@@ -17,6 +17,7 @@ import android.view.View
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -28,6 +29,7 @@ open class VoiceLauncherActivity : AppCompatActivity() {
     protected open val pinnedAction = false
     private val runtime by lazy { VoiceRuntime.get(this) }
     private lateinit var record: Button
+    private lateinit var discard: VoiceRecordingDiscard
     private lateinit var meter: VoiceInputMeter
     private lateinit var status: TextView
     private lateinit var handsFree: CheckBox
@@ -92,6 +94,12 @@ open class VoiceLauncherActivity : AppCompatActivity() {
                 marginStart = (12 * density).toInt()
             })
         })
+        val cancel = layoutInflater.inflate(R.layout.voice_record_cancel, content, false) as Button
+        discard = VoiceRecordingDiscard(this, cancel) { itemId ->
+            if (runtime.cancelFromLauncher(itemId)) operationError = null
+            render()
+        }
+        content.addView(cancel)
         handsFree = CheckBox(this).apply {
             setText(R.string.voice_hands_free)
             setOnCheckedChangeListener { _, enabled ->
@@ -121,12 +129,19 @@ open class VoiceLauncherActivity : AppCompatActivity() {
             setText(R.string.voice_open_mdc)
             setOnClickListener { startActivity(Intent(this@VoiceLauncherActivity, MainActivity::class.java)) }
         })
-        setContentView(content)
+        setContentView(ScrollView(this).apply {
+            isFillViewport = true
+            addView(content)
+        })
         render()
     }
 
     override fun onStart() { super.onStart(); runtime.observe(update); render() }
-    override fun onStop() { runtime.unobserve(update); super.onStop() }
+    override fun onStop() {
+        runtime.unobserve(update)
+        discard.update(null)
+        super.onStop()
+    }
 
     override fun onResume() {
         super.onResume()
@@ -217,6 +232,7 @@ open class VoiceLauncherActivity : AppCompatActivity() {
             starting -> getString(R.string.voice_starting)
             saving -> getString(R.string.voice_saving)
             recording -> getString(R.string.voice_recording)
+            snapshot.optBoolean("discarded") -> getString(R.string.voice_record_note_discarded)
             !runtime.canRecord() -> getString(R.string.voice_open_to_choose)
             pending > 0 -> resources.getQuantityString(R.plurals.voice_waiting_to_sync, pending, pending)
             else -> getString(R.string.voice_ready)
@@ -224,6 +240,7 @@ open class VoiceLauncherActivity : AppCompatActivity() {
         record.isEnabled = !starting && !saving && (recording || runtime.canRecord())
         record.setText(if (recording) R.string.voice_stop else R.string.voice_record)
         val activeMeter = snapshot.optString("itemId").takeIf { recording && !starting && !saving && it.isNotEmpty() }
+        discard.update(activeMeter.takeUnless { pinnedAction })
         if (activeMeter != meterItemId) meter.update(0f)
         meterItemId = activeMeter
         meter.visibility = if (activeMeter == null) View.GONE else View.VISIBLE
