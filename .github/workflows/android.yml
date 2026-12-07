@@ -57,6 +57,8 @@ jobs:
           # Optional Firebase CLI native tooling requires Node 22.22.2 or newer.
           node-version: "22.23.3"
           cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check:fast:android
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
@@ -66,10 +68,8 @@ jobs:
           packages: platform-tools
       - name: Install Android SDK components
         run: sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
-      - run: pnpm install --frozen-lockfile
       - name: Shared, server, runtime and mobile configuration tests
         run: pnpm test
-      - run: pnpm typecheck
       - run: pnpm build:web
       - run: pnpm --filter @mdc/server build
       - name: Verify fixture cannot use private signing
@@ -83,6 +83,7 @@ jobs:
       - name: Android lint
         run: pnpm --filter @mdc/mobile android:lint
       - name: Start isolated Android update-test emulator
+        id: emulator
         run: |
           trap 'code=$?; if [ "$code" -ne 0 ]; then tail -150 "$RUNNER_TEMP/mdc-update-emulator.log" 2>/dev/null || true; fi; exit "$code"' EXIT
           sdkmanager "emulator" "system-images;android-36;google_apis;x86_64"
@@ -112,7 +113,7 @@ jobs:
           apps/mobile/android/gradlew -p apps/mobile/android connectedDebugAndroidTest \
             -Pandroid.testInstrumentationRunnerArguments.class=com.multidevicecontext.mobile.VoiceBackgroundSyncTest
       - name: Capture failed synthetic Android test diagnostics
-        if: failure()
+        if: failure() && (steps.emulator.outcome == 'success' || steps.emulator.outcome == 'failure')
         run: |
           umask 077
           timeout 10 adb -s emulator-5554 shell dumpsys window policy > "$RUNNER_TEMP/mdc-window-after-tests.txt" 2>&1 || true
@@ -135,7 +136,7 @@ jobs:
           MDC_ANDROID_ACCEPTANCE_REPORT: ${{ runner.temp }}/android-update-acceptance.json
         run: pnpm --filter @mdc/mobile android:update-acceptance
       - name: Preserve Android emulator diagnostics
-        if: always()
+        if: always() && steps.emulator.outcome != '' && steps.emulator.outcome != 'skipped'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v4
         with:
           name: android-emulator-diagnostics

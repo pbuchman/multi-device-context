@@ -11,6 +11,8 @@
     "build:web": "pnpm --filter @mdc/web build",
     "test:web": "vitest run apps/web/src",
     "test:rules": "firebase emulators:exec --project demo-mdc --only firestore,storage \"pnpm vitest run --config vitest.rules.config.ts\"",
+    "check:fast": "pnpm typecheck",
+    "check:fast:android": "pnpm --filter @mdc/mobile exec cap --version && pnpm check:fast",
     "typecheck": "pnpm -r --if-present typecheck",
     "test:runtime": "node --test scripts/runtime/*.test.mjs",
     "test:mobile": "pnpm --filter @mdc/mobile test",
