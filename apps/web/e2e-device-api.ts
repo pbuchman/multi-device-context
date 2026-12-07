@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
-// Relative source import lets Vite bundle TypeScript for the Node 22.12 config runtime.
+// The relative source import lets Vite bundle the contracts with the dev config.
 import { AccessActionSchema, DeviceRenameSchema, type AccessDevice, type AccessAction } from "../../packages/contracts/src/index.ts";
 
 /** Dev-server-only synthetic HTTP state. Never installed on production API paths. */

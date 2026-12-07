@@ -4,7 +4,7 @@
   "type": "module",
   "packageManager": "pnpm@10.29.3",
   "engines": {
-    "node": ">=22.12.0"
+    "node": "^24.23.0"
   },
   "scripts": {
     "test": "pnpm test:dependencies && pnpm test:security && vitest run && pnpm test:runtime && pnpm test:mobile && pnpm test:operations && pnpm test:updates && pnpm test:agent && pnpm --filter @mdc/desktop test:update-harness",

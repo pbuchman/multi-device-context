@@ -41,7 +41,8 @@ CI debug APKs use synthetic configuration and a generic test key. Use the signed
 Preview APK for a personal installation or upgrade. See
 [Device support boundaries](#device-support-boundaries) for physical-device checks.
 
-Use Node.js 22.12+ and pnpm 10.29.3. Install JDK 21 and the Android command-line
+Use the Node.js 24 release pinned in [`.node-version`](../.node-version) and
+pnpm 10.29.3. Install JDK 21 and the Android command-line
 tools from the [Android SDK tools distribution](https://developer.android.com/studio#command-tools).
 Place the tools under `SDK/cmdline-tools/latest`, then set the local paths:
 

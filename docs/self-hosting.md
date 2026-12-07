@@ -6,7 +6,8 @@ The repository can remain private; installing MIT does not change its visibility
 
 ## Local demonstration without cloud credentials
 
-Prerequisites: Git, Node 22.12+, pnpm 10.29.3 and Java 21. From a clean checkout:
+Use Git, the Node.js 24 release pinned in [`.node-version`](../.node-version),
+pnpm 10.29.3, and Java 21. From a clean checkout:
 
 ```sh
 pnpm install --frozen-lockfile

@@ -178,8 +178,9 @@ unchanged.
 
 ## Build and preflight
 
-Use Node.js 22.12 or newer, pnpm 10.29.3, Java 21 for rules tests, the Google
-Cloud CLI for explicit cloud provisioning, and a clean deployment checkout.
+Use the Node.js 24 release pinned in [`.node-version`](../../.node-version),
+pnpm 10.29.3, Java 21 for rules tests, and the Google Cloud CLI for explicit
+cloud provisioning. Build from a clean deployment checkout.
 Record the currently deployed source revision and pinned secret version before
 an update. Do not reset, overwrite, or
 deploy from a dirty checkout.
