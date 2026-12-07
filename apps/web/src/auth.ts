@@ -183,8 +183,11 @@ export class SessionManager {
   }
 
   async #prepare(): Promise<RuntimeConfig> {
+    const mobile = this.options.mobile ?? mobileBuild;
+    const loadPlatform = this.options.platformFactory ?? (() => createPlatformAdapter({ mobile }));
+    if (mobile) this.#platform ??= await loadPlatform();
     this.#config ??= await loadRuntimeConfig(this.fetcher, this.options);
-    this.#platform ??= await (this.options.platformFactory ?? (() => createPlatformAdapter({ mobile: this.options.mobile ?? mobileBuild })))();
+    this.#platform ??= await loadPlatform();
     if (this.#disposed) { this.#platform.dispose(); throw new Error("Session manager was disposed"); }
     if (this.#platform.kind !== "browser" && !this.#platform.native) throw new Error("The native platform is unavailable");
     if (!this.#platform.native) {

@@ -33,6 +33,7 @@ export function acceptanceEnvironment(repository, source, versionName, versionCo
     CI: 'true',
     MDC_APP_ORIGIN: FIXTURE_APP_ORIGIN,
     MDC_MOBILE_CONFIG_FIXTURE: join(repository, 'apps/mobile/tests/fixtures/runtime-config.json'),
+    MDC_ANDROID_LOCAL_NETWORK: 'false',
     MDC_ANDROID_SIGNING_CONFIG: NO_SIGNING,
     MDC_ANDROID_ACCEPTANCE_VERSION_NAME: versionName,
     MDC_ANDROID_ACCEPTANCE_VERSION_CODE: String(versionCode),

@@ -4,6 +4,7 @@
     <string name="title_activity_main" translatable="false">Multi Device Context</string>
     <string name="package_name" translatable="false">com.multidevicecontext.mobile</string>
     <string name="custom_url_scheme" translatable="false">com.multidevicecontext.mobile</string>
+    <string name="local_network_denied">To connect to your server, allow Local network access for Multi Device Context in Android settings, then retry.</string>
     <string name="voice_title">Voice notes</string>
     <string name="voice_record">Record voice note</string>
     <string name="voice_stop">Stop recording</string>

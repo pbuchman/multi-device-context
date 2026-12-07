@@ -43,6 +43,19 @@ it("restores Android through native auth and uses Firebase memory persistence", 
   expect(sdk.signOut).toHaveBeenCalledTimes(1);
   await expect(session!.accessToken()).rejects.toThrow("expired");
 });
+it("waits for Android local network access before fetching configuration and can retry a denial", async () => {
+  const { platform, fetcher } = fixture();
+  const platformFactory = vi.fn(async () => platform).mockRejectedValueOnce(new Error("Local network access denied"));
+  const manager = new SessionManager(fetcher, { platformFactory, mobile: true, appOrigin: config.appOrigin });
+  try {
+    await expect(manager.prepare()).rejects.toThrow("Local network access denied");
+    expect(fetcher).not.toHaveBeenCalled();
+    await expect(manager.prepare()).resolves.toEqual(config);
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(["/mobile-config.json", `${config.appOrigin}/api/config`]);
+  } finally {
+    manager.dispose();
+  }
+});
 it.each(["restore", "login"] as const)("loads the Android profile through %s without rebinding the default browser fetch", async method => {
   const f = fixture();
   vi.stubGlobal("fetch", async function(this: unknown, input: RequestInfo | URL, init?: RequestInit) {

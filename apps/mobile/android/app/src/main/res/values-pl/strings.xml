@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="local_network_denied">Aby połączyć się z serwerem, zezwól aplikacji Multi Device Context na dostęp do sieci lokalnej w ustawieniach Androida i spróbuj ponownie.</string>
     <string name="voice_title">Notatki głosowe</string>
     <string name="voice_record">Nagraj notatkę głosową</string>
     <string name="voice_stop">Zatrzymaj nagrywanie</string>

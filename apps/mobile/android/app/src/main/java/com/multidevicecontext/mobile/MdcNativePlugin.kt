@@ -20,13 +20,18 @@ import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
+import com.getcapacitor.annotation.Permission
+import com.getcapacitor.annotation.PermissionCallback
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
 
-@CapacitorPlugin(name="MdcNative")
+@CapacitorPlugin(
+ name="MdcNative",
+ permissions=[Permission(alias="localNetwork", strings=[LocalNetworkAccess.PERMISSION])],
+)
 class MdcNativePlugin:Plugin() {
  private val worker=NativeRuntime.worker
  private lateinit var inbox:ShareInbox
@@ -54,6 +59,14 @@ class MdcNativePlugin:Plugin() {
   super.handleOnDestroy()
  }
  private fun background(call:PluginCall,block:()->Unit) { worker.execute { try { block() } catch(_:Exception) { call.reject("Native operation failed or exceeds limits") } } }
+ @PluginMethod fun requestLocalNetworkAccess(call:PluginCall) {
+  if (LocalNetworkAccess.allowed(context)) call.resolve()
+  else requestPermissionForAlias("localNetwork",call,"localNetworkPermissionResult")
+ }
+ @PermissionCallback private fun localNetworkPermissionResult(call:PluginCall) {
+  if (LocalNetworkAccess.allowed(context)) call.resolve()
+  else call.reject(context.getString(R.string.local_network_denied),"LOCAL_NETWORK_DENIED")
+ }
  @PluginMethod fun exchangeInstallationSession(call:PluginCall) = background(call) {
   val result=NativeRuntime.installation.session.exchange(requireNotNull(call.getString("accessToken")), VoiceRuntime.get(context)::verifySession)
   call.resolve(JSObject(result.toString()))

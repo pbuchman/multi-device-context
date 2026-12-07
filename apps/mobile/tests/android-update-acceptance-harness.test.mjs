@@ -16,6 +16,7 @@ import {
 test('acceptance environment always forces the fixture and strips private signing configuration', () => {
   const env = acceptanceEnvironment('/repo', {
     PATH: '/bin',
+    MDC_ANDROID_LOCAL_NETWORK: 'true',
     MDC_ANDROID_KEYSTORE: '/private/release.jks',
     MDC_ANDROID_KEY_ALIAS: 'private',
     MDC_ANDROID_STORE_PASSWORD: 'private',
@@ -24,6 +25,7 @@ test('acceptance environment always forces the fixture and strips private signin
   assert.equal(env.CI, 'true');
   assert.equal(env.MDC_APP_ORIGIN, 'https://context.example.com');
   assert.equal(env.MDC_MOBILE_CONFIG_FIXTURE, '/repo/apps/mobile/tests/fixtures/runtime-config.json');
+  assert.equal(env.MDC_ANDROID_LOCAL_NETWORK, 'false');
   assert.equal(env.MDC_ANDROID_SIGNING_CONFIG, '/tmp/mdc-android-acceptance-no-signing.json');
   assert.equal(env.MDC_ANDROID_ACCEPTANCE_VERSION_NAME, '90.0.1');
   assert.equal(env.MDC_ANDROID_ACCEPTANCE_VERSION_CODE, '10001');

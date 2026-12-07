@@ -78,6 +78,14 @@ secret belongs in the APK. Google login uses the existing public native Auth0
 client, system browser and PKCE. Secure native storage holds credentials; the
 JavaScript interface receives an access token rather than a refresh token.
 
+For a trusted HTTPS server reachable only on the local network, set
+`MDC_ANDROID_LOCAL_NETWORK=true` when building the APK. This includes Android's
+Local network permission in that APK. On Android 17 and later, open the app and
+allow access before it connects to the configured server. If access is denied,
+enable it in Android's app settings and tap **Retry**. Public builds omit the
+permission when the variable is unset or `false`. Android 16 and earlier can
+connect to the configured origin without this prompt.
+
 The local Gradle build automatically reads
 `~/.config/multi-device-context/android-signing.json`. The JSON object contains
 `keystore` (absolute path), `alias`, `storePassword` and `keyPassword`.

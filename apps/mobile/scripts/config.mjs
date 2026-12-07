@@ -1,5 +1,5 @@
 import { RuntimeConfigSchema } from '../../../packages/contracts/src/index.ts';
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 export function validateOrigin(origin) {
  const parsed=new URL(origin);
@@ -14,6 +14,8 @@ export function validateConfig(value, origin) {
 const escapeXml=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;').replaceAll("'",'&apos;');
 export async function generateConfig({release=false}={}) {
  const fixture=process.env.MDC_MOBILE_CONFIG_FIXTURE;
+ const localNetwork=process.env.MDC_ANDROID_LOCAL_NETWORK;
+ if(localNetwork!==undefined && localNetwork!=='true' && localNetwork!=='false') throw new Error('MDC_ANDROID_LOCAL_NETWORK must be true or false');
  if(release && fixture) throw new Error('Release refuses fixture configuration');
  if(fixture && process.env.CI!=='true') throw new Error('Fixture config is only allowed with CI=true');
  const origin=process.env.MDC_APP_ORIGIN;
@@ -21,11 +23,21 @@ export async function generateConfig({release=false}={}) {
  validateOrigin(origin);
  const response=fixture ? JSON.parse(await readFile(fixture,'utf8')) : await fetch(new URL('/api/config',origin),{redirect:'error',signal:AbortSignal.timeout(15000)}).then(r=>{if(!r.ok)throw new Error(`Config fetch failed: ${r.status}`);return r.json();});
  const config=validateConfig(response,origin);
+ const mainDir=new URL('../android/app/src/main/',import.meta.url);
+ const localManifest=new URL('local-network-AndroidManifest.xml',mainDir);
+ if (localNetwork === 'true') {
+  const manifest=await readFile(new URL('AndroidManifest.xml',mainDir),'utf8');
+  const permission='    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />\n';
+  if (!manifest.includes('    <application')) throw new Error('Android manifest application is missing');
+  await writeFile(localManifest,manifest.replace('    <application',`${permission}    <application`));
+ } else {
+  await rm(localManifest,{force:true});
+ }
  const publicDir=new URL('../../web/public/',import.meta.url); await mkdir(publicDir,{recursive:true});
  await writeFile(new URL('mobile-config.json',publicDir),JSON.stringify(config));
  const dir=new URL('../android/app/src/main/res/values/',import.meta.url); await mkdir(dir,{recursive:true});
  const values={mdc_app_origin:origin,com_auth0_domain:config.auth0.domain,com_auth0_client_id:config.auth0.nativeClientId,mdc_audience:config.auth0.audience,mdc_connection:config.auth0.connection,mdc_fixture:fixture?'true':'false'};
- await writeFile(new URL('mobile_config.xml',dir),`<resources>\n${Object.entries(values).map(([k,v])=>`<string name="${k}" translatable="false">${escapeXml(v)}</string>`).join('\n')}\n</resources>\n`);
+ await writeFile(new URL('mobile_config.xml',dir),`<resources>\n${Object.entries(values).map(([k,v])=>`<string name="${k}" translatable="false">${escapeXml(v)}</string>`).join('\n')}\n<bool name="mdc_local_network">${localNetwork==='true'}</bool>\n</resources>\n`);
  return config;
 }
 if(process.argv[1]===fileURLToPath(import.meta.url)) await generateConfig({release:process.argv.includes('--release')});
