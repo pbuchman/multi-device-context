@@ -54,8 +54,8 @@ android {
     defaultConfig {
         applicationId = "com.multidevicecontext.mobile"
         minSdk = rootProject.ext.minSdkVersion
-        versionCode = Integer.parseInt(System.getenv("MDC_ANDROID_VERSION_CODE") ?: "36")
-        versionName = "0.9.7"
+        versionCode = Integer.parseInt(System.getenv("MDC_ANDROID_VERSION_CODE") ?: "37")
+        versionName = "0.10.0"
         manifestPlaceholders = [auth0Domain: authDomain, auth0Scheme: "com.multidevicecontext.mobile"]
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
