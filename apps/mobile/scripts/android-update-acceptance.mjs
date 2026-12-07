@@ -142,8 +142,8 @@ async function main() {
     adb = join(process.env.ANDROID_HOME, 'platform-tools/adb');
     assert.equal((await command(adb, ['-s', process.env.ANDROID_SERIAL, 'get-state'])).stdout.trim(), 'device');
     assert.equal((await command(adb, ['-s', process.env.ANDROID_SERIAL, 'shell', 'getprop', 'ro.kernel.qemu'])).stdout.trim(), '1', 'Acceptance must run on an emulator');
-    assert.equal((await command(adb, ['-s', process.env.ANDROID_SERIAL, 'shell', 'getprop', 'ro.build.version.sdk'])).stdout.trim(), '36', 'Acceptance requires API 36');
-    stage('api36-emulator-preflight');
+    assert.equal((await command(adb, ['-s', process.env.ANDROID_SERIAL, 'shell', 'getprop', 'ro.build.version.sdk'])).stdout.trim(), '37', 'Acceptance requires API 37');
+    stage('api37-emulator-preflight');
     temporary = await mkdtemp(join(tmpdir(), 'mdc-android-update-acceptance-'));
     const key = join(temporary, 'server-key.pem'); const certificate = join(temporary, 'server-certificate.pem');
     await mkdir(dirname(CA_RESOURCE), { recursive: true });
