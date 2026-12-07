@@ -106,13 +106,13 @@ importers:
     dependencies:
       '@capacitor/android':
         specifier: 8.5.2
-        version: 8.5.2(@capacitor/core@8.5.2)
+        version: 8.5.2(@capacitor/core@9.0.0)
       '@capacitor/app':
         specifier: 8.1.1
-        version: 8.1.1(@capacitor/core@8.5.2)
+        version: 8.1.1(@capacitor/core@9.0.0)
       '@capacitor/core':
-        specifier: 8.5.2
-        version: 8.5.2
+        specifier: 9.0.0
+        version: 9.0.0
       '@mdc/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -165,10 +165,10 @@ importers:
         version: 2.31.0
       '@capacitor/app':
         specifier: 8.1.1
-        version: 8.1.1(@capacitor/core@8.5.2)
+        version: 8.1.1(@capacitor/core@9.0.0)
       '@capacitor/core':
-        specifier: 8.5.2
-        version: 8.5.2
+        specifier: 9.0.0
+        version: 9.0.0
       '@mdc/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -346,8 +346,8 @@ packages:
     engines: {node: '>=22.0.0'}
     hasBin: true
 
-  '@capacitor/core@8.5.2':
-    resolution: {integrity: sha512-agnQbGdhGw/KZFuLf7H9SY2o+oE7upkr/WPQsYaokXP6f9chaE8iVmbKkfN6SVl4w3pmz7oZ3Ur1hbkmy1hx+w==}
+  '@capacitor/core@9.0.0':
+    resolution: {integrity: sha512-LbXWyB/KpqpKUxabIkhEK7KRjkNXaX8IBwm5zQyCpDbL2FAS6XNGmfyoSl+X6Mg4+z5XUYJXWYO3GAVx5QZRMQ==}
 
   '@colors/colors@1.5.0':
     resolution: {integrity: sha512-ooWCrlZP11i8GImSjTHYHLkvFDP48nS4+204nGb1RiX/WXYHmJA2III9/e2DWVabCESdW7hBAEzHRqUn9OUVvQ==}
@@ -5008,13 +5008,13 @@ snapshots:
       '@babel/helper-string-parser': 7.29.7
       '@babel/helper-validator-identifier': 7.29.17
 
-  '@capacitor/android@8.5.2(@capacitor/core@8.5.2)':
+  '@capacitor/android@8.5.2(@capacitor/core@9.0.0)':
     dependencies:
-      '@capacitor/core': 8.5.2
+      '@capacitor/core': 9.0.0
 
-  '@capacitor/app@8.1.1(@capacitor/core@8.5.2)':
+  '@capacitor/app@8.1.1(@capacitor/core@9.0.0)':
     dependencies:
-      '@capacitor/core': 8.5.2
+      '@capacitor/core': 9.0.0
 
   '@capacitor/cli@8.5.2':
     dependencies:
@@ -5039,9 +5039,9 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@capacitor/core@8.5.2':
+  '@capacitor/core@9.0.0':
     dependencies:
-      tslib: 2.8.1
+      tslib: 2.9.1
 
   '@colors/colors@1.5.0':
     optional: true
@@ -5908,7 +5908,7 @@ snapshots:
     dependencies:
       '@ionic/utils-terminal': 2.3.5
       debug: 4.4.3
-      tslib: 2.8.1
+      tslib: 2.9.1
     transitivePeerDependencies:
       - supports-color
 
@@ -5962,7 +5962,7 @@ snapshots:
       '@ionic/utils-terminal': 2.3.5
       cross-spawn: 7.1.1
       debug: 4.4.3
-      tslib: 2.8.1
+      tslib: 2.9.1
     transitivePeerDependencies:
       - supports-color
 
@@ -5974,7 +5974,7 @@ snapshots:
       slice-ansi: 4.0.0
       string-width: 4.2.3
       strip-ansi: 6.0.1
-      tslib: 2.8.1
+      tslib: 2.9.1
       untildify: 4.0.0
       wrap-ansi: 7.0.0
     transitivePeerDependencies:
@@ -8698,7 +8698,7 @@ snapshots:
       plist: 3.1.0
       split2: 4.2.0
       through2: 4.0.2
-      tslib: 2.8.1
+      tslib: 2.9.1
       yauzl: 2.10.0
     transitivePeerDependencies:
       - supports-color
