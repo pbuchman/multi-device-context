@@ -1,5 +1,6 @@
 node_modules/
 android/app/src/main/res/values/mobile_config.xml
+android/app/src/main/local-network-AndroidManifest.xml
 *.jks
 *.keystore
 *.p12

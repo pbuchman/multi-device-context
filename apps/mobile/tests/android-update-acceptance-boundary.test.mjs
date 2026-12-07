@@ -16,7 +16,7 @@ test('Android acceptance feed and controller exist only in the guarded acceptanc
   assert.match(gradle, /MDC_ANDROID_ACCEPTANCE_VERSION_NAME/);
   assert.match(gradle, /MDC_ANDROID_ACCEPTANCE_VERSION_CODE/);
   assert.doesNotMatch(gradle, /startParameter\.taskNames/);
-  assert.match(gradle, /signingConfig signingConfigs\.debug/);
+  assert.match(gradle, /signingConfig = signingConfigs\.debug/);
   assert.match(gradle, /withBuildType\('acceptance'\)/);
   assert.match(guard, /taskGraph\.whenReady/);
   assert.match(guard, /includesAcceptance/);

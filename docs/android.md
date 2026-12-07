@@ -2,8 +2,9 @@
 
 The Android package reuses the React interface, account, contexts and attachment
 storage used by the web and desktop apps. Its application ID is
-`com.multidevicecontext.mobile`. It targets Android 8.0/API 26 or later; builds use
-API 36, JDK 21 and Capacitor 8.5.2. Preview APKs are distributed through GitHub
+`com.multidevicecontext.mobile`. It targets Android 17 (API 37) and supports
+Android 8.0 (API 26) or later. Builds use JDK 21 and Capacitor 9.1.0.
+Preview APKs are distributed through GitHub
 and installed outside an app store. The signing key and local build configuration
 remain private.
 
@@ -51,7 +52,7 @@ export JAVA_HOME=/absolute/path/to/jdk-21
 export ANDROID_HOME=/absolute/path/to/android-sdk
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;36.0.0"
 java -version
 sdkmanager --list_installed
 adb version
@@ -76,6 +77,14 @@ This generates ignored `apps/web/public/mobile-config.json` and Android
 secret belongs in the APK. Google login uses the existing public native Auth0
 client, system browser and PKCE. Secure native storage holds credentials; the
 JavaScript interface receives an access token rather than a refresh token.
+
+For a trusted HTTPS server reachable only on the local network, set
+`MDC_ANDROID_LOCAL_NETWORK=true` when building the APK. This includes Android's
+Local network permission in that APK. On Android 17 and later, open the app and
+allow access before it connects to the configured server. If access is denied,
+enable it in Android's app settings and tap **Retry**. Public builds omit the
+permission when the variable is unset or `false`. Android 16 and earlier can
+connect to the configured origin without this prompt.
 
 The local Gradle build automatically reads
 `~/.config/multi-device-context/android-signing.json`. The JSON object contains
@@ -330,7 +339,7 @@ MDC_ANDROID_SIGNING_CONFIG=/tmp/mdc-no-private-signing.json \
 pnpm --filter @mdc/mobile android:lint
 ```
 
-On a clean API 36 emulator, updater instrumentation can be run with an explicit
+On a clean API 37 emulator, updater instrumentation can be run with an explicit
 serial after the fixture debug build:
 
 ```sh
@@ -348,7 +357,7 @@ native manager through catalog download, verification, unknown-source refusal,
 system-confirmation cancellation, retry, and successful `PackageInstaller`
 replacement. It verifies the exact installed B bytes and preserved private test
 data. The command intentionally uninstalls this package first and is restricted
-to an API 36 emulator:
+to an API 37 emulator:
 
 ```sh
 CI=true \
@@ -360,10 +369,10 @@ ANDROID_HOME=/absolute/path/to/android-sdk \
 pnpm --filter @mdc/mobile android:update-acceptance
 ```
 
-The acceptance variant and its fixed loopback feed are compiled only for that
+The acceptance variant and its fixed loopback feed are compiled for this
 guarded command. Release task graphs reject the acceptance configuration. The
-test does not read a private signing configuration or contact a production
-backend.
+test uses synthetic configuration and the generic debug key. Android CI also
+smoke-tests launch, sharing, and updater instrumentation on API 36.
 
 ## Device support boundaries
 
@@ -378,7 +387,7 @@ not established by source, unit, lint, or synthetic CI checks alone:
   shortcut behavior on the intended device or head unit;
 - private-signed in-place updater handoff, unknown-source refusal,
   system-confirmation cancellation, and offline recovery on the intended
-  physical phone (the generic-debug-key API 36 emulator path is covered by the
+  physical phone (the generic-debug-key API 37 emulator path is covered by the
   synthetic acceptance above);
 - first launch, login launch, and sharing on the intended Windows and macOS
   target machines; and

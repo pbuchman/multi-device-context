@@ -41,12 +41,22 @@ jobs:
   debug:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    name: Android API ${{ matrix.api }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api: 37
+            image: system-images;android-37.0;google_apis;x86_64
+          - api: 36
+            image: system-images;android-36;google_apis;x86_64
     env:
       CI: "true"
       MDC_APP_ORIGIN: https://context.example.com
       MDC_MOBILE_CONFIG_FIXTURE: ${{ github.workspace }}/apps/mobile/tests/fixtures/runtime-config.json
       MDC_ANDROID_SIGNING_CONFIG: ${{ github.workspace }}/.local/android-ci-no-private-signing.json
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      ANDROID_SERIAL: emulator-5554
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,49 +70,92 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm check:fast:android
+        if: matrix.api == 37
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: "21"
+          cache: gradle
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            apps/mobile/android/**/*.gradle
+            apps/mobile/android/gradle.properties
+            apps/mobile/android/gradle/wrapper/gradle-wrapper.properties
       - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
+          cmdline-tools-version: '15859902'
           packages: platform-tools
       - name: Install Android SDK components
-        run: sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+        run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
       - name: Shared, server, runtime and mobile configuration tests
+        if: matrix.api == 37
         run: pnpm test
       - run: pnpm build:web
+        if: matrix.api == 37
       - run: pnpm --filter @mdc/server build
+        if: matrix.api == 37
       - name: Verify fixture cannot use private signing
         run: test ! -e "$MDC_ANDROID_SIGNING_CONFIG"
       - name: Build debug APK with explicit synthetic configuration
-        run: pnpm --filter @mdc/mobile android:debug
+        run: |
+          set -o pipefail
+          build_log="$RUNNER_TEMP/mdc-android-debug-build.log"
+          for delay in 30 90; do
+            if pnpm --filter @mdc/mobile android:debug 2>&1 | tee "$build_log"; then
+              exit 0
+            fi
+            grep -Fq 'https://repo.maven.apache.org/maven2/' "$build_log"
+            grep -Fq 'Received status code 429 from server' "$build_log"
+            sleep "$delay"
+          done
+          pnpm --filter @mdc/mobile android:debug
+      - name: Check that the public APK omits local network permission
+        run: |
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/mdc-public-permissions.txt"
+          ! grep -Fq android.permission.ACCESS_LOCAL_NETWORK "$RUNNER_TEMP/mdc-public-permissions.txt"
       - name: Android unit tests
+        if: matrix.api == 37
         run: pnpm --filter @mdc/mobile android:test
       - name: Android release policy guards
+        if: matrix.api == 37
         run: pnpm --filter @mdc/mobile android:guards
       - name: Android lint
+        if: matrix.api == 37
         run: pnpm --filter @mdc/mobile android:lint
       - name: Start isolated Android update-test emulator
         id: emulator
+        env:
+          SYSTEM_IMAGE: ${{ matrix.image }}
+          ANDROID_API: ${{ matrix.api }}
         run: |
           trap 'code=$?; if [ "$code" -ne 0 ]; then tail -150 "$RUNNER_TEMP/mdc-update-emulator.log" 2>/dev/null || true; fi; exit "$code"' EXIT
-          sdkmanager "emulator" "system-images;android-36;google_apis;x86_64"
+          df -h "$ANDROID_HOME" "$RUNNER_TEMP"
+          sdkmanager "emulator"
+          image_dir="$ANDROID_HOME/${SYSTEM_IMAGE//;/\/}"
+          for attempt in 1 2 3; do
+            test -f "$image_dir/system.img" && break
+            sdkmanager "$SYSTEM_IMAGE" || true
+          done
+          test -f "$image_dir/system.img"
           export ANDROID_AVD_HOME="$RUNNER_TEMP/mdc-update-avds"
           mkdir -p "$ANDROID_AVD_HOME"
-          printf 'no\n' | avdmanager create avd --force --name mdc_update_ci --path "$ANDROID_AVD_HOME/mdc_update_ci.avd" --package "system-images;android-36;google_apis;x86_64"
+          printf 'no\n' | avdmanager create avd --force --name mdc_update_ci --path "$ANDROID_AVD_HOME/mdc_update_ci.avd" --package "$SYSTEM_IMAGE"
+          image_target="${SYSTEM_IMAGE#system-images;}"
+          grep -Fx "target=${image_target%%;*}" "$ANDROID_AVD_HOME/mdc_update_ci.ini"
           "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx mdc_update_ci
           sudo chmod a+rw /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
           "$ANDROID_HOME/emulator/emulator" -avd mdc_update_ci -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader > "$RUNNER_TEMP/mdc-update-emulator.log" 2>&1 &
           timeout 180 adb wait-for-device
           timeout 180 bash -c 'until adb shell getprop sys.boot_completed | tr -d "\r" | grep -q "^1$"; do sleep 2; done'
-          adb shell settings put global window_animation_scale 0
+          test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$ANDROID_API"
+          timeout 90 bash -c 'until adb shell pm path android | grep -q "^package:" && adb shell settings put global window_animation_scale 0; do sleep 2; done'
           adb shell settings put global transition_animation_scale 0
           adb shell settings put global animator_duration_scale 0
           timeout 10 adb -s emulator-5554 shell input keyevent KEYCODE_WAKEUP
           timeout 10 adb -s emulator-5554 shell wm dismiss-keyguard
       - name: Verify Android updater and voice capture on the emulator
+        if: matrix.api == 37
         run: |
           umask 077
           timeout 10 adb -s emulator-5554 shell dumpsys window policy > "$RUNNER_TEMP/mdc-window-before-tests.txt" 2>&1 || true
@@ -110,9 +163,32 @@ jobs:
           apps/mobile/android/gradlew -p apps/mobile/android connectedDebugAndroidTest \
             -Pandroid.testInstrumentationRunnerArguments.class=com.multidevicecontext.mobile.UpdateSecurityTest,com.multidevicecontext.mobile.NativeShellTest,com.multidevicecontext.mobile.VoiceCaptureTest
       - name: Verify native voice upload after the launcher closes
+        if: matrix.api == 37
         run: |
           apps/mobile/android/gradlew -p apps/mobile/android connectedDebugAndroidTest \
             -Pandroid.testInstrumentationRunnerArguments.class=com.multidevicecontext.mobile.VoiceBackgroundSyncTest
+      - name: Smoke-test app launch, sharing and updater on Android 16
+        if: matrix.api == 36
+        run: |
+          apps/mobile/android/gradlew -p apps/mobile/android connectedDebugAndroidTest \
+            -Pandroid.testInstrumentationRunnerArguments.class=com.multidevicecontext.mobile.NativeShellTest,com.multidevicecontext.mobile.UpdateSecurityTest
+      - name: Exercise Android manager A to B update
+        if: matrix.api == 37
+        env:
+          MDC_ANDROID_ACCEPTANCE_REPORT: ${{ runner.temp }}/android-update-acceptance.json
+        run: pnpm --filter @mdc/mobile android:update-acceptance
+      - name: Verify the opt-in LAN build
+        env:
+          MDC_ANDROID_LOCAL_NETWORK: 'true'
+        run: |
+          if adb shell pm path com.multidevicecontext.mobile | grep -q '^package:'; then
+            adb uninstall com.multidevicecontext.mobile
+          fi
+          pnpm --filter @mdc/mobile android:debug
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk > "$RUNNER_TEMP/mdc-lan-permissions.txt"
+          grep -Fq android.permission.ACCESS_LOCAL_NETWORK "$RUNNER_TEMP/mdc-lan-permissions.txt"
+          apps/mobile/android/gradlew -p apps/mobile/android connectedDebugAndroidTest \
+            -Pandroid.testInstrumentationRunnerArguments.class=com.multidevicecontext.mobile.LocalNetworkPermissionTest
       - name: Capture failed synthetic Android test diagnostics
         if: failure() && (steps.emulator.outcome == 'success' || steps.emulator.outcome == 'failure')
         run: |
@@ -131,16 +207,11 @@ jobs:
           text = re.sub(r'(?i)((?:access|refresh|id)[_-]?token["\s:=]+)[^\s,"}]+', r"\1[REDACTED]", text)
           output.write_text(text + "\n"); raw.unlink()
           PY
-      - name: Exercise Android manager A to B update
-        env:
-          ANDROID_SERIAL: emulator-5554
-          MDC_ANDROID_ACCEPTANCE_REPORT: ${{ runner.temp }}/android-update-acceptance.json
-        run: pnpm --filter @mdc/mobile android:update-acceptance
       - name: Preserve Android emulator diagnostics
         if: always() && steps.emulator.outcome != '' && steps.emulator.outcome != 'skipped'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4
         with:
-          name: android-emulator-diagnostics
+          name: android-api-${{ matrix.api }}-emulator-diagnostics
           path: |
             ${{ runner.temp }}/mdc-update-emulator.log
             ${{ runner.temp }}/android-update-acceptance.json

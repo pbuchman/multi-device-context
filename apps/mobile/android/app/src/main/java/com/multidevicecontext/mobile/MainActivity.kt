@@ -3,6 +3,7 @@ package com.multidevicecontext.mobile
 import android.content.Intent
 import android.os.Bundle
 import android.webkit.PermissionRequest
+import androidx.activity.enableEdgeToEdge
 import com.getcapacitor.BridgeActivity
 import com.getcapacitor.BridgeWebChromeClient
 import java.util.UUID
@@ -19,6 +20,7 @@ class MainActivity : BridgeActivity() {
         registerPlugin(MdcNativePlugin::class.java)
         registerPlugin(MdcVoicePlugin::class.java)
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         bridge?.let { current ->
             current.webView.webChromeClient = object : BridgeWebChromeClient(current) {
                 override fun onPermissionRequest(request: PermissionRequest) {

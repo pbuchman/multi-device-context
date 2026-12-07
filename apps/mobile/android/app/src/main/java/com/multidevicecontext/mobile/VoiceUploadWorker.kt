@@ -74,6 +74,7 @@ class VoiceUploadWorker internal constructor(
             runtime.recoverUploads()
             return Result.success()
         }
+        if (!LocalNetworkAccess.allowed(applicationContext)) return Result.retry()
         val upload = runtime.acquireUpload(itemId) ?: return Result.success()
         active = upload
         val transport = createTransport(applicationContext, runtime, upload) { isStopped }

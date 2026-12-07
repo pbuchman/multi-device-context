@@ -1,4 +1,8 @@
 # Add project specific ProGuard rules here.
+# WorkManager persists this class name across app updates and uses its public constructor.
+-keep,allowoptimization class com.multidevicecontext.mobile.VoiceUploadWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
 # You can control the set of applied configuration files using the
 # proguardFiles setting in build.gradle.
 #

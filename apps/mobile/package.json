@@ -17,12 +17,12 @@
     "android:update-acceptance": "node scripts/android-update-acceptance.mjs"
   },
   "dependencies": {
-    "@capacitor/android": "8.5.2",
-    "@capacitor/core": "8.5.2",
-    "@capacitor/app": "8.1.1",
+    "@capacitor/android": "9.1.0",
+    "@capacitor/core": "9.1.0",
+    "@capacitor/app": "9.0.2",
     "@mdc/contracts": "workspace:*"
   },
   "devDependencies": {
-    "@capacitor/cli": "8.5.2"
+    "@capacitor/cli": "9.1.0"
   }
 }

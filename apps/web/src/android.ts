@@ -78,7 +78,9 @@ function navigation(event: Navigation): Navigation | undefined {
 
 export async function createAndroidPlatform(): Promise<PlatformAdapter> {
   if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "android") throw new Error("Open this build in the Android app");
-  return createAndroidAdapter({ plugin: registerPlugin<MdcNativePlugin>("MdcNative"), voice: registerPlugin<NativeVoiceBridge>("MdcVoice"), app: App, convertFileSrc: path => Capacitor.convertFileSrc(path), fetcher: fetch });
+  const plugin = registerPlugin<MdcNativePlugin & { requestLocalNetworkAccess(): Promise<void> }>("MdcNative");
+  await plugin.requestLocalNetworkAccess();
+  return createAndroidAdapter({ plugin, voice: registerPlugin<NativeVoiceBridge>("MdcVoice"), app: App, convertFileSrc: path => Capacitor.convertFileSrc(path), fetcher: fetch });
 }
 
 export async function createAndroidAdapter({ plugin, voice, app, convertFileSrc, fetcher }: AndroidDependencies): Promise<PlatformAdapter> {
