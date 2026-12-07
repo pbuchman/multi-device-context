@@ -265,10 +265,10 @@ export function ChatComposer({ text, code, android, nativeClipboard, blocked, se
       meter={!blocked && !voice.disabled && voice.subscribeLevel ? { subscribe: voice.subscribeLevel, icon: <WorkspaceIcon name="mic" /> } : undefined} /> : null}
     <div className="composer-tools"><button type="button" className="icon-button" aria-label="Add files or code" aria-haspopup="dialog" disabled={blocked} onClick={onAdd}><WorkspaceIcon name="plus" /></button>
       {nativeClipboard ? <button type="button" className="paste-send" disabled={blocked} onClick={onFastPaste}><WorkspaceIcon name="paste" />Paste and send</button> : null}
-      {voice ? <button type="button" className={`icon-button voice-mic${recording ? " voice-mic-recording" : ""}`} aria-label={recording ? "Stop recording" : "Record voice note"} title={recording ? "Stop recording" : "Record voice note (up to 5 minutes)"}
+      {voice ? <button type="button" className={`icon-button voice-mic${recording ? " voice-mic-recording" : ""}`} aria-label={recording ? "Stop recording" : "Record voice note"} title={recording ? "Stop recording" : "Record voice note (up to 2 hours)"}
         aria-describedby={recording ? undefined : "voice-recording-description"} disabled={blocked || voice.disabled} onClick={voice.toggle}><WorkspaceIcon name={recording ? "stop" : "mic"} /></button> : null}
       <button type="button" className="send" aria-label="Send" title="Send message" disabled={blocked || sending || !text.length} onClick={onSend}><WorkspaceIcon name="send" /></button>
     </div>
-    {voice ? <span id="voice-recording-description" className="voice-sr-only">Voice notes can record up to five minutes. After syncing, audio is sent for transcription with your account’s dictionary hints.</span> : null}
+    {voice ? <span id="voice-recording-description" className="voice-sr-only">Voice notes can record up to two hours. After syncing, audio is sent for transcription with your account’s dictionary hints.</span> : null}
   </div><div className="composer-note">{android ? "Chat with yourself · Your devices" : code ? "Enter for a new line · Ctrl/⌘+Enter to send" : "Enter to send · Shift+Enter for a new line"}</div></div>;
 }

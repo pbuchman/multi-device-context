@@ -63,7 +63,7 @@ export function VoiceRecorderStatus({ state, onRetry, onDiscard, target, meter }
       {state.phase === "recording" ? <span className="status-dot" aria-hidden="true" /> : null}
       <span role="status">{label}</span>
       {state.phase === "recording" && state.itemId && meter ? <VoiceRecorderMeter key={state.itemId} itemId={state.itemId} {...meter} /> : null}
-      {state.phase === "recording" && state.createdAt ? <time aria-hidden="true">{Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, "0")}</time> : null}
+      {state.phase === "recording" && state.createdAt ? <time aria-hidden="true">{formatAudioTime(elapsed)}</time> : null}
       {target ? <button className="voice-action" type="button" onClick={target.open}>Go to {target.title}</button> : null}
     </div>
     {state.error ? <div className="voice-recorder-error">
@@ -89,9 +89,13 @@ function finiteDuration(player: HTMLAudioElement) {
   return Number.isFinite(player.duration) && player.duration > 0 ? player.duration : 0;
 }
 
-function playbackTime(seconds: number) {
+function formatAudioTime(seconds: number) {
   const whole = Math.floor(seconds);
-  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+  const hours = Math.floor(whole / 3600);
+  const minutes = Math.floor(whole / 60) % 60;
+  const secondsPart = String(whole % 60).padStart(2, "0");
+  if (hours) return `${hours}:${String(minutes).padStart(2, "0")}:${secondsPart}`;
+  return `${minutes}:${secondsPart}`;
 }
 
 export function VoicePlayback({ item, ...props }: PlaybackProps & { item: ItemRecord }) {
@@ -183,9 +187,9 @@ function VoicePlayer({ label, load, disabled, type, savedDuration }: PlaybackPro
   const duration = mediaDuration || savedDuration;
   const subsecond = duration > 0 && duration < 1;
   const playhead = Math.min(elapsed, duration);
-  const durationLabel = subsecond ? "<0:01" : duration ? playbackTime(duration) : undefined;
+  const durationLabel = subsecond ? "<0:01" : duration ? formatAudioTime(duration) : undefined;
   const durationText = subsecond ? "Duration less than one second" : durationLabel ? `Duration ${durationLabel}` : "Duration unavailable";
-  const positionLabel = durationLabel ? `${playbackTime(playhead)} / ${durationLabel}` : "—:—";
+  const positionLabel = durationLabel ? `${formatAudioTime(playhead)} / ${durationLabel}` : "—:—";
   const showDurationOnly = phase === "idle" && !mediaDuration && !elapsed;
   const timeLabel = showDurationOnly && durationLabel ? durationLabel : positionLabel;
   const progressStyle = { "--voice-progress": `${duration && !failed ? playhead / duration * 100 : 0}%` } as CSSProperties;

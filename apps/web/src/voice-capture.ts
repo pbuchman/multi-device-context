@@ -1,7 +1,7 @@
 import { MAX_ATTACHMENT_BYTES, type Device, type Id } from "@mdc/contracts";
 import type { ShareDraft } from "./model.js";
 
-export const VOICE_LIMIT_SECONDS = 300;
+export const VOICE_LIMIT_SECONDS = 2 * 60 * 60;
 const formats = [
   ["audio/webm;codecs=opus", "audio/webm", "webm"],
   ["audio/mp4", "audio/mp4", "m4a"],
@@ -127,7 +127,7 @@ export class WebVoiceCapture {
       take.stream = await media.open();
       if (this.#take !== take) { release(take); return; }
       const [mime, contentType, extension] = format;
-      const recorder = new media.Recorder(take.stream, { mimeType: mime });
+      const recorder = new media.Recorder(take.stream, { mimeType: mime, audioBitsPerSecond: 64_000 });
       take.recorder = recorder;
       const chunks: Blob[] = [];
       recorder.addEventListener("dataavailable", event => { if (this.#take === take && event.data.size) chunks.push(event.data); });
@@ -196,7 +196,7 @@ export class WebVoiceCapture {
       await this.save(take.draft!);
       if (this.#take !== take) return;
       this.#take = undefined;
-      this.#set(take.atLimit ? { phase: "idle", notice: "The five-minute recording limit was reached." } : { phase: "idle" });
+      this.#set(take.atLimit ? { phase: "idle", notice: "The two-hour recording limit was reached." } : { phase: "idle" });
     } catch {
       if (this.#take === take) this.#set({ phase: "failed", itemId: take.itemId, contextId: take.target.contextId, createsContext: take.target.createsContext, error: "Could not save this recording on this device. Keep this app open and retry." });
     }

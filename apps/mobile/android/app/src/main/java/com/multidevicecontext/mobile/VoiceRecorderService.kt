@@ -25,7 +25,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import kotlin.math.sqrt
 
-private const val MAX_DURATION_MS = 5 * 60 * 1000
+private const val MAX_DURATION_MS = 2 * 60 * 60 * 1000
 
 internal fun normalizeVoiceLevel(peak: Int): Float =
     sqrt(peak.coerceIn(0, Short.MAX_VALUE.toInt()) / Short.MAX_VALUE.toFloat())

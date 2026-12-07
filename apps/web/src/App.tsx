@@ -1655,7 +1655,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
         <button type="button" className="dialog-action" aria-label="Code mode" aria-pressed={navigation.selectedRef.current.drafts[panel.contextId]?.code ?? false} onClick={() => { if (!deleted.current.has(panel.contextId)) navigation.patchFor(panel.contextId, { code: !navigation.selectedRef.current.drafts[panel.contextId]?.code }); closePanel(); }}><WorkspaceIcon name="code" /><span>Code mode<small>{navigation.selectedRef.current.drafts[panel.contextId]?.code ? "On" : "Off"} · Applies to typed and pasted text</small></span></button>
       </> : null}
       {panel.kind === "voice-intro" ? <>
-        <p className="dialog-description">Record up to five minutes. MDC saves the audio on this device first. After it syncs, the audio and your account’s dictionary hints are sent to Speechmatics for transcription.</p>
+        <p className="dialog-description">Record up to two hours. MDC saves the audio on this device first. After it syncs, the audio and your account’s dictionary hints are sent to Speechmatics for transcription.</p>
         <div className="dialog-buttons"><button type="button" onClick={() => closePanel()}>Cancel</button><button type="button" className="primary" onClick={() => {
           try { localStorage.setItem(voiceIntroKey, "1"); } catch { /* The browser may block preferences. */ }
           closePanel(); startVoiceNote(panel.target);

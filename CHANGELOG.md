@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 0.9.6 — Two-hour voice notes
+
+- Record a single voice note for up to two hours on Android, desktop and web. The recorder saves automatically at the limit.
+
 ### 0.9.5 — Recording duration and a clearer voice recorder
 
 - The Android recorder shows a recording heading, a live level meter and a rounded Stop and save button.

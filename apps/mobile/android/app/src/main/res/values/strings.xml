@@ -10,7 +10,7 @@
     <string name="voice_recording">Recording voice note</string>
     <string name="voice_starting">Starting microphone…</string>
     <string name="voice_saving">Saving voice note…</string>
-    <string name="voice_saved_duration">Voice note saved after five minutes.</string>
+    <string name="voice_saved_duration">Voice note saved after two hours.</string>
     <string name="voice_saved_size">Voice note saved at its size limit.</string>
     <string name="voice_ready">Ready to record in your selected chat.</string>
     <string name="voice_open_to_choose">Open Multi Device Context to sign in and choose a chat.</string>
