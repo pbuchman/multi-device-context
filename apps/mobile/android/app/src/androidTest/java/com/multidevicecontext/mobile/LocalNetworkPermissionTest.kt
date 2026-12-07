@@ -51,9 +51,8 @@ class LocalNetworkPermissionTest {
     private fun clickPermissionButton(id: String) {
         waitFor(id) {
             val root = instrumentation.uiAutomation.rootInActiveWindow ?: return@waitFor false
-            val packageName = root.packageName.toString()
-            packageName.endsWith(".permissioncontroller") &&
-                root.findAccessibilityNodeInfosByViewId("$packageName:id/$id")
+            root.packageName.toString().endsWith(".permissioncontroller") &&
+                root.findAccessibilityNodeInfosByViewId("com.android.permissioncontroller:id/$id")
                     .any { it.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
         }
     }
