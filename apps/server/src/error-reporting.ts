@@ -86,13 +86,28 @@ const directHttps: HttpModule = {
     // Use the SDK's default Node serialization and request semantics, but require
     // normal TLS verification and do not route the ingest key via ambient proxies.
     if (typeof options !== "object" || options instanceof URL) throw new Error("Invalid telemetry request options");
+    let settled = false;
+    const rejectIncomplete = () => {
+      if (settled) return;
+      settled = true;
+      const failure = new Error("Telemetry HTTPS response did not complete");
+      // The SDK listens on ClientRequest, not IncomingMessage. After an
+      // interrupted response Node may have destroyed the request already.
+      // In that case destroy(error) is a no-op; notify the SDK exactly once.
+      if (outbound.destroyed) outbound.emit("error", failure);
+      else outbound.destroy(failure);
+    };
     const outbound = httpsRequest({
       ...options, agent: false, rejectUnauthorized: true, signal: AbortSignal.timeout(transportDeadlineMs),
     }, response => {
       // The SDK frees a transport slot when called back. Hold that slot until
       // the entire response closes; headers alone must not release a socket.
-      response.once("error", () => outbound.destroy(new Error("Telemetry HTTPS response failed")));
+      response.once("error", rejectIncomplete);
+      response.once("aborted", rejectIncomplete);
+      response.once("close", rejectIncomplete);
       response.once("end", () => {
+        if (settled) return;
+        settled = true;
         onResponse?.({
           headers: response.headers,
           ...(response.statusCode === undefined ? {} : { statusCode: response.statusCode }),
@@ -103,6 +118,8 @@ const directHttps: HttpModule = {
       });
       response.resume();
     });
+    outbound.once("error", () => { settled = true; });
+    outbound.once("close", rejectIncomplete);
     return outbound;
   },
 };

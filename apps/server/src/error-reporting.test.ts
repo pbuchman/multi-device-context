@@ -185,6 +185,34 @@ describe("SentryBox error envelope on the wire", () => {
     expect(count).toBe(16);
   });
 
+  it("recovers every slot after an abruptly truncated HTTPS response", async () => {
+    let count = 0;
+    let closed = 0;
+    let firstBurstClosed!: () => void;
+    const interrupted = new Promise<void>(resolve => { firstBurstClosed = resolve; });
+    let truncate = true;
+    const sink = createServer({ cert: ca, key: privateKey }, (request, response) => {
+      count++;
+      request.resume();
+      if (!truncate) { response.writeHead(200).end(); return; }
+      response.once("close", () => { if (++closed === 16) firstBurstClosed(); });
+      response.writeHead(200, { "content-length": 100 });
+      response.write(".", () => setTimeout(() => response.destroy(), 25));
+    });
+    sinks.push(sink);
+    sink.listen(0, "127.0.0.1");
+    await once(sink, "listening");
+    const origin = `https://127.0.0.1:${(sink.address() as AddressInfo).port}`;
+    const reporter = createErrorReporter(env(origin), { caCerts: ca });
+    for (let i = 0; i < 16; i++) reporter!.report("api", 500);
+    await interrupted;
+    expect(await reporter!.drain()).toBe(true);
+    truncate = false;
+    reporter!.report("api", 500);
+    expect(await reporter!.drain()).toBe(true);
+    expect(count).toBe(17);
+  });
+
   it("does not bypass normal TLS verification for an untrusted sink", async () => {
     let count = 0;
     const sink = createServer({ cert: ca, key: privateKey }, (_request, response) => {
