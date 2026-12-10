@@ -169,9 +169,9 @@ open `http://127.0.0.1:4173/e2e.html`. The [self-hosting guide](docs/self-hostin
 covers production configuration and deployment. Repository automation is visible
 on the [GitHub Actions page](https://github.com/pbuchman/multi-device-context/actions):
 the checked-in workflows run source, type, web/server, rules, security, desktop,
-and Android checks without production secrets. Dependabot patches and minor
-updates that fix a verified security advisory qualify for automatic merging
-after the required checks pass. The [dependency policy](scripts/dependencies/README.md)
+and Android checks without production secrets. Dependabot patches, minor updates, and
+verified security fixes (including major updates) qualify for automatic merging
+after the required checks pass. Other major updates require manual review. The [dependency policy](scripts/dependencies/README.md)
 describes which changes still need review.
 
 See the [security policy](SECURITY.md), [release history](CHANGELOG.md), and
