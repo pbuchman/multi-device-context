@@ -143,6 +143,7 @@ open class VoiceRecordActivity : AppCompatActivity() {
 
     override fun onPause() {
         resumed = false
+        RecordingWindowPolicy.clear(window)
         pauseCountdown()
         duration.stop()
         runtime.unobserveLevel(updateLevel)
@@ -208,6 +209,7 @@ open class VoiceRecordActivity : AppCompatActivity() {
     private fun render() {
         if (isFinishing) return
         val state = runtime.recordingScreenState()
+        RecordingWindowPolicy.apply(window, resumed, state)
         if (finishIfComplete(state)) return
         val itemId = state.itemId
         if (itemId != null && itemId != request.itemId) {

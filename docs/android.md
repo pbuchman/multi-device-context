@@ -102,13 +102,13 @@ update a privately signed installation.
 
 Set an explicit positive `MDC_ANDROID_VERSION_CODE` for every device build and
 increase it for each update. It is not automatically incremented. Keep the
-application ID and signing key unchanged. Version 0.10.1 uses code 40. It can
-update the official 0.10.0/code 37 and local DUDU builds with codes 38 or 39
+application ID and signing key unchanged. Version 0.10.2 uses code 41. It can
+update the official 0.10.1/code 40 and earlier local DUDU builds with codes 38 or 39
 in place when signed with the same key. Reserve published codes for their
 original releases.
 
 ```sh
-export MDC_ANDROID_VERSION_CODE=40
+export MDC_ANDROID_VERSION_CODE=41
 pnpm --filter @mdc/mobile android:release
 ```
 
@@ -229,6 +229,36 @@ after switching to navigation. Keep the account that made the recording signed i
    Tap **Open chat now** to skip the countdown, or use Android Back to dismiss
    the recorder and keep the saved note. The chat briefly highlights the recording
    and shows its duration before playback. Tap **Play** to listen. Audio can sync later.
+
+### Screen, background recording and notifications
+
+When a recording has started and MDC is the active app, its recording windows
+keep the screen awake. Normal screen timeout returns when you stop or leave
+MDC. The Power button still locks the phone normally. Going Home, switching to
+another app or locking the device doesn't start a new recording or stop the
+current one.
+
+Look for MDC's recording icon and ongoing notification with elapsed time and
+**Stop**. If Android and your device settings allow, the lock screen shows the
+same controls without the chat name or recording details. Some devices require
+unlocking before Stop works, hide notifications on the lock screen, or format
+them differently from their built-in recorder. Once unlocked, you can stop from
+the notification or in MDC. Tapping the notification opens controls, not a new
+recording.
+
+If notifications are disabled, go to MDC **Settings → Hands-free recording…**
+(or open **Voice notes** from the Android launcher). A warning there links to
+Android's settings for this app or for the voice-recording notification channel.
+Denying notification access or dismissing the card where Android allows it
+doesn't stop a recording. Android 13 and later may instead show the recorder
+under active apps even when normal notifications are off. Microphone permission
+is still required.
+
+You can still stop the current recording yourself. Android's system stop
+controls, force stop, reboot, an OEM killing the app after removal from Recents,
+or recording errors and the existing recording limits may end a session.
+Android may mute or redirect the microphone during a call or other competing
+audio capture. MDC doesn't override those controls or restart a killed recording.
 
 ### Use a steering-wheel button
 

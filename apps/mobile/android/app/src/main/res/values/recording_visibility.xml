@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="voice_notification_hidden_warning">The recording indicator may not be visible outside Multi Device Context.</string>
+    <string name="voice_open_app_notification_settings">Open app notification settings</string>
+    <string name="voice_open_channel_notification_settings">Open recording notification settings</string>
+    <string name="voice_notification_settings_unavailable">Open Android Settings to manage Multi Device Context notifications.</string>
+</resources>

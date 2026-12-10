@@ -2,6 +2,9 @@ package com.multidevicecontext.mobile
 
 import android.Manifest
 import android.app.Activity
+import android.app.Notification
+import android.app.NotificationManager
+import android.os.Build
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -345,6 +348,86 @@ class VoiceCaptureTest {
                 onView(withText(R.string.voice_record_note_shortcut)).perform(click())
                 assertNotEquals(capture.itemId, awaitCurrentRecording(binding).itemId)
                 assertFalse(runtime.cancel(owner, binding, capture.destination.contextId, capture.itemId))
+            }
+        }
+    }
+
+    @Test fun lockScreenCardHasOnlyNeutralContentAndChronometerOnlyAfterStart() {
+        val starting = RecordingNotification.build(context, "test-item", RecordingNotificationState.Starting)
+        val active = RecordingNotification.build(
+            context, "test-item", RecordingNotificationState.Recording(SystemClock.elapsedRealtime() - 1500L),
+        )
+        val saving = RecordingNotification.build(context, "test-item", RecordingNotificationState.Saving)
+
+        for ((notice, title) in listOf(
+            starting to R.string.voice_starting,
+            active to R.string.voice_recording,
+            saving to R.string.voice_saving,
+        )) {
+            // The one public notification is also the unlocked version.
+            assertEquals(Notification.VISIBILITY_PUBLIC, notice.visibility)
+            assertNull(notice.publicVersion)
+            assertEquals(context.getString(title), notice.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString())
+            assertNull(notice.extras.getCharSequence(Notification.EXTRA_TEXT))
+            assertNull(notice.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+            assertEquals(RecordingVisibility.CHANNEL_ID, notice.channelId)
+            assertTrue(notice.flags and Notification.FLAG_ONGOING_EVENT != 0)
+            assertTrue(notice.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+        }
+
+        assertFalse(starting.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+        assertTrue(active.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+        assertTrue(active.extras.getBoolean(Notification.EXTRA_SHOW_WHEN))
+        assertTrue(System.currentTimeMillis() - active.`when` in 1500L..3000L)
+        assertFalse(saving.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+
+        val stop = active.actions.single()
+        assertEquals(context.getString(R.string.voice_stop), stop.title.toString())
+        assertNull(saving.actions)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            assertFalse(stop.isAuthenticationRequired)
+            assertTrue(stop.actionIntent.isImmutable)
+        }
+    }
+
+    @Test fun notificationStopIsIdempotentAndCannotStopTheNextRecording() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
+                context.packageName, Manifest.permission.POST_NOTIFICATIONS,
+            )
+        }
+        val manager = context.getSystemService(NotificationManager::class.java)
+        fun postedCard() = manager.activeNotifications.singleOrNull { it.id == RecordingNotification.ID }?.notification
+
+        withShortcutAccount { binding ->
+            ActivityScenario.launch<Activity>(recordShortcutIntent()).use { scenario ->
+                val first = awaitCurrentRecording(binding)
+                await { postedCard()?.extras?.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER) == true }
+                val initialCard = requireNotNull(postedCard())
+                val staleStop = initialCard.actions.single().actionIntent
+
+                scenario.moveToState(Lifecycle.State.CREATED)
+                SystemClock.sleep(1200)
+                assertEquals(first, runtime.active(first.itemId))
+                assertEquals(initialCard.`when`, postedCard()?.`when`)
+                scenario.moveToState(Lifecycle.State.RESUMED)
+
+                scenario.onActivity {
+                    staleStop.send()
+                    staleStop.send()
+                }
+                await { runtime.snapshot(owner, binding).getJSONArray("pending").length() == 1 && postedCard() == null }
+                onView(withText(R.string.voice_record_note_saved)).check(matches(isDisplayed()))
+                onView(withText(R.string.voice_record_note_shortcut)).perform(click())
+                val second = awaitCurrentRecording(binding)
+                assertNotEquals(first.itemId, second.itemId)
+                scenario.onActivity { staleStop.send() }
+                SystemClock.sleep(1200)
+                assertEquals(second, runtime.active(second.itemId))
+                assertTrue(requireNotNull(postedCard()).extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+                assertEquals(1, runtime.snapshot(owner, binding).getJSONArray("pending").length())
+                runtime.requestStop(second.itemId)
+                await { runtime.snapshot(owner, binding).getJSONArray("pending").length() == 2 && postedCard() == null }
             }
         }
     }
