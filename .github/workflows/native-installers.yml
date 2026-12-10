@@ -1,50 +1,57 @@
+# Temporary manual verifier on the release verification branch.
+# This dispatch path is already registered by the native workflow on main.
 name: Native installers
+run-name: Published desktop upgrade from 0.10.1 to 0.10.2
 on:
-  push:
-    branches: [main]
-    paths:
-      - apps/desktop/**
-      - packages/contracts/**
-      - .node-version
-      - pnpm-lock.yaml
-      - .github/workflows/native-installers.yml
-  pull_request:
-    paths:
-      - apps/desktop/**
-      - packages/contracts/**
-      - .node-version
-      - pnpm-lock.yaml
-      - LICENSE
-      - .github/workflows/native-installers.yml
   workflow_dispatch:
     inputs:
-      require_hosted_ui:
-        description: Require the deployed UI and native bridge (mandatory before release)
+      candidate_run:
+        description: Successful Native installers run ID on main
+        type: string
+        required: true
+      candidate_commit:
+        description: Full release candidate commit
+        type: string
+        required: true
+      mac_sha256:
+        description: SHA-256 of the accepted 0.10.2 DMG
+        type: string
+        required: true
+      windows_sha256:
+        description: SHA-256 of the accepted 0.10.2 EXE
+        type: string
+        required: true
+      verify_published_feed:
+        description: Also confirm official 0.10.1 sees 0.10.2 in the public preview feed
         type: boolean
-        default: true
+        default: false
 permissions:
+  actions: read
   contents: read
 jobs:
-  native:
+  verify-published-upgrade:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: windows-2025
-            platform: win
-            architecture: x64
           - os: macos-15
-            platform: mac
-            architecture: arm64
+            name: mac-arm64
+            extension: dmg
+            previous_sha256: 0a1f6a0957ae51116df3baaa4609ba97042bba5ab1cdbc704bf6b4f5d67580c5
+          - os: windows-2025
+            name: win-x64
+            extension: exe
+            previous_sha256: be7e5185b6846579d536a77570aea453653b5d3250e299973296f52162f0a46f
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 20
     env:
-      MDC_APP_ORIGIN: ${{ github.event_name == 'pull_request' && 'https://example.invalid' || vars.MDC_APP_ORIGIN || 'https://example.invalid' }}
-      CSC_IDENTITY_AUTO_DISCOVERY: "false"
-      # identity is explicitly "-" (ad-hoc); no signing secrets enter PR jobs.
-      # electron-builder otherwise skips even the required ad-hoc macOS seal.
-      CSC_FOR_PULL_REQUEST: "true"
-      MDC_REQUIRE_HOSTED_UI: ${{ github.event_name != 'pull_request' && (inputs.require_hosted_ui || vars.MDC_REQUIRE_HOSTED_UI == 'true') }}
+      MDC_NATIVE_UPDATE_A_TO_B: "1"
+      MDC_NATIVE_UPDATE_B_VERSION: "0.10.2"
+      MDC_NATIVE_UPDATE_B_COMMIT: ${{ inputs.candidate_commit }}
+      MDC_NATIVE_UPDATE_B_RUN: ${{ inputs.candidate_run }}
+      MDC_NATIVE_UPDATE_B_SHA256: ${{ matrix.name == 'mac-arm64' && inputs.mac_sha256 || inputs.windows_sha256 }}
+      MDC_NATIVE_UPDATE_PUBLISHED_A_SHA256: ${{ matrix.previous_sha256 }}
+      MDC_NATIVE_UPDATE_VERIFY_PUBLISHED_FEED: ${{ inputs.verify_published_feed }}
       PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,128 +62,52 @@ jobs:
         with:
           node-version-file: .node-version
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Validate native sources and update harness
+      - name: Fetch the published installer and accepted candidate
         shell: bash
-        run: |
-          node --input-type=module <<'NODE'
-          import { mkdtemp, writeFile, lstat, open, rm } from 'node:fs/promises';
-          import { tmpdir } from 'node:os';
-          import { join } from 'node:path';
-          const directory = await mkdtemp(join(tmpdir(), 'mdc-native-stat-'));
-          const path = join(directory, 'synthetic.bin');
-          try {
-            await writeFile(path, 'synthetic fixture');
-            const handle = await open(path, 'r');
-            try {
-              const fields = ['dev', 'ino', 'size', 'mtimeMs', 'ctimeMs', 'mtimeNs', 'ctimeNs'];
-              const select = stat => Object.fromEntries(fields.filter(key => key in stat).map(key => [key, String(stat[key])]));
-              console.log(JSON.stringify({ platform: process.platform, node: process.version,
-                pathStat: select(await lstat(path)), handleStat: select(await handle.stat()),
-                pathBigInt: select(await lstat(path, { bigint: true })), handleBigInt: select(await handle.stat({ bigint: true })) }));
-            } finally { await handle.close(); }
-          } finally { await rm(directory, { recursive: true, force: true }); }
-          NODE
-          pnpm vitest run apps/desktop/src
-          pnpm --filter @mdc/desktop test:update-harness
-      - run: pnpm --filter @mdc/desktop typecheck
-      - name: Build platform installers
-        run: pnpm --filter @mdc/desktop package:${{ matrix.platform }}
-      - name: Verify Windows system certificate trust
-        if: runner.os == 'Windows'
         env:
-          CI: "true"
-        shell: pwsh
-        run: |
-          $report = Join-Path $env:GITHUB_WORKSPACE 'apps/desktop/release/native-system-trust.json'
-          pnpm --filter @mdc/desktop exec node scripts/native-system-trust.mjs --output $report
-      - name: Verify desktop dependency boundary
-        run: pnpm --filter @mdc/desktop exec node scripts/check-package.mjs
-      - name: Locate the exact update candidate
-        shell: bash
-        run: |
-          node --input-type=module <<'NODE'
-          import { readFileSync, appendFileSync, existsSync } from 'node:fs';
-          import { resolve } from 'node:path';
-          const { version } = JSON.parse(readFileSync('apps/desktop/package.json', 'utf8'));
-          const suffix = process.platform === 'win32' ? 'win-x64.exe' : 'mac-arm64.dmg';
-          const artifact = resolve('apps/desktop/release', `Multi-Device-Context-${version}-${suffix}`);
-          if (!existsSync(artifact)) throw new Error('The exact native update candidate is missing');
-          appendFileSync(process.env.GITHUB_ENV, `MDC_NATIVE_UPDATE_B_VERSION=${version}\nMDC_NATIVE_UPDATE_B_ARTIFACT=${artifact}\n`);
-          NODE
-      - name: Exercise isolated native A to B update
-        env:
-          CI: "true"
-          MDC_NATIVE_UPDATE_A_TO_B: "1"
-        run: pnpm --filter @mdc/desktop test:update-native
-      - name: Install Windows artifact
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $installer = @(Get-ChildItem apps/desktop/release -Filter '*.exe')
-          if ($installer.Count -ne 1) { throw 'Expected one Windows installer' }
-          # Start-Process -Wait also waits for descendants, including the tray app.
-          # Wait on the installer process itself, with a bounded failure timeout.
-          $result = Start-Process -FilePath $installer[0].FullName -ArgumentList '/S' -PassThru
-          if (-not $result.WaitForExit(180000)) { $result.Kill(); throw 'Installer timed out' }
-          if ($result.ExitCode -ne 0) { throw 'Installer failed' }
-          Get-Process -Name 'Multi Device Context' -ErrorAction SilentlyContinue | Stop-Process
-          $installed = @(Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'Multi Device Context.exe')
-          if ($installed.Count -ne 1) { throw 'Installed executable not found' }
-          "MDC_NATIVE_EXECUTABLE=$($installed[0].FullName)" >> $env:GITHUB_ENV
-          $signature = Get-AuthenticodeSignature $installed[0].FullName
-          if ($signature.Status -ne 'NotSigned') { throw 'Unexpected Windows signing status' }
-      - name: Install macOS artifact and verify ad-hoc signing
-        if: runner.os == 'macOS'
-        shell: bash
+          GH_TOKEN: ${{ github.token }}
+          MDC_INSTALLER_PLATFORM: ${{ matrix.name }}
+          MDC_INSTALLER_EXTENSION: ${{ matrix.extension }}
         run: |
           set -euo pipefail
-          test "$(uname -m)" = arm64
-          volume="$RUNNER_TEMP/mdc-volume"
-          destination="$RUNNER_TEMP/mdc-installed"
-          mkdir -p "$volume" "$destination"
-          dmg=(apps/desktop/release/*.dmg)
-          test "${#dmg[@]}" = 1
-          hdiutil attach -readonly -nobrowse -mountpoint "$volume" "${dmg[0]}"
-          ditto "$volume/Multi Device Context.app" "$destination/Multi Device Context.app"
-          hdiutil detach "$volume"
-          codesign --verify --deep --strict "$destination/Multi Device Context.app"
-          codesign -dv "$destination/Multi Device Context.app" 2> "$RUNNER_TEMP/mdc-signature.txt"
-          grep -q 'Signature=adhoc' "$RUNNER_TEMP/mdc-signature.txt"
-          echo "MDC_NATIVE_EXECUTABLE=$destination/Multi Device Context.app/Contents/MacOS/Multi Device Context" >> "$GITHUB_ENV"
-      - name: Inspect installed ASAR
-        run: pnpm --filter @mdc/desktop exec node scripts/check-installed.mjs
-      - name: Exercise installed native application
-        run: pnpm --filter @mdc/desktop exec node scripts/native-smoke.mjs
-      - name: Produce checksums
-        run: pnpm --filter @mdc/desktop exec node scripts/checksums.mjs
-      - name: Preserve native update diagnostics
+          [[ "$MDC_NATIVE_UPDATE_B_RUN" =~ ^[0-9]+$ ]]
+          [[ "$MDC_NATIVE_UPDATE_B_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$MDC_NATIVE_UPDATE_B_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$MDC_NATIVE_UPDATE_B_RUN" |
+            node --input-type=module -e '
+              import assert from "node:assert/strict";
+              import { readFileSync } from "node:fs";
+              const run = JSON.parse(readFileSync(0, "utf8"));
+              assert.equal(run.head_repository.full_name, process.env.GITHUB_REPOSITORY);
+              assert.equal(run.head_branch, "main");
+              assert.equal(run.head_sha, process.env.MDC_NATIVE_UPDATE_B_COMMIT);
+              assert.equal(run.path, ".github/workflows/native-installers.yml");
+              assert.equal(run.status, "completed");
+              assert.equal(run.conclusion, "success");
+            '
+
+          previous="$RUNNER_TEMP/published-installer"
+          candidate="$RUNNER_TEMP/candidate-installer"
+          mkdir -p "$previous" "$candidate"
+          a="Multi-Device-Context-0.10.1-$MDC_INSTALLER_PLATFORM.$MDC_INSTALLER_EXTENSION"
+          b="Multi-Device-Context-0.10.2-$MDC_INSTALLER_PLATFORM.$MDC_INSTALLER_EXTENSION"
+          gh release download v0.10.1 --repo "$GITHUB_REPOSITORY" --pattern "$a" --dir "$previous"
+          gh run download "$MDC_NATIVE_UPDATE_B_RUN" --repo "$GITHUB_REPOSITORY" \
+            --name "native-$MDC_INSTALLER_PLATFORM" --dir "$candidate"
+          test -f "$previous/$a"
+          test -f "$candidate/$b"
+          printf 'MDC_NATIVE_UPDATE_PUBLISHED_A_ARTIFACT=%s\nMDC_NATIVE_UPDATE_B_ARTIFACT=%s\n' \
+            "$previous/$a" "$candidate/$b" >> "$GITHUB_ENV"
+      - run: pnpm install --frozen-lockfile
+      - name: Verify the official installer upgrade and synthetic profile
+        env:
+          CI: "true"
+          MDC_NATIVE_UPDATE_REPORT: ${{ runner.temp }}/published-upgrade/native-update-a-to-b.json
+        run: pnpm --filter @mdc/desktop test:update-native
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: native-update-report-${{ matrix.platform }}-${{ matrix.architecture }}
+          name: published-upgrade-report-${{ matrix.name }}
           if-no-files-found: ignore
           retention-days: 7
-          path: |
-            apps/desktop/release/native-update-a-to-b.json
-            apps/desktop/release/native-update-launch.png
-            apps/desktop/release/native-update-launch-sample.txt
-            apps/desktop/release/native-smoke.json
-            apps/desktop/release/native-smoke.png
-            apps/desktop/release/native-system-trust.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        # PRs still build and test; publish only verified main installers.
-        if: success() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        with:
-          name: native-${{ matrix.platform }}-${{ matrix.architecture }}
-          if-no-files-found: error
-          retention-days: 14
-          path: |
-            apps/desktop/release/*.exe
-            apps/desktop/release/*.dmg
-            apps/desktop/release/*.zip
-            apps/desktop/release/SHA256SUMS.txt
-            apps/desktop/release/native-smoke.json
-            apps/desktop/release/native-system-trust.json
-            apps/desktop/release/native-smoke.png
-            apps/desktop/release/native-update-a-to-b.json
+          path: ${{ runner.temp }}/published-upgrade/
