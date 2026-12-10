@@ -4,7 +4,7 @@ import { stringify } from 'yaml';
 import { mergeDependencyUpdate } from './automerge.mjs';
 
 const repository = 'pbuchman/multi-device-context';
-const head = 'a'.repeat(40), base = 'b'.repeat(40), other = 'c'.repeat(40);
+const head = 'a'.repeat(40), base = 'b'.repeat(40), other = 'c'.repeat(40), majorAction = 'd'.repeat(40);
 const bot = { login: 'dependabot[bot]', id: 49699333, type: 'Bot' };
 const integrity = `sha512-${Buffer.alloc(64).toString('base64')}`;
 const beforeLock = { lockfileVersion: '9.0', importers: { '.': {} }, packages: { 'hono@4.13.12': {} }, snapshots: {} };
@@ -90,10 +90,11 @@ function fixture({ ecosystem = 'npm_and_yarn', dependencies = [dependency()], fi
       }
       if (url.pathname === '/repos/actions/checkout/tags') {
         return JSON.stringify([[{ name: 'v4.1.1', commit: { sha: base } }, { name: 'v4.1.2', commit: { sha: head } },
-          { name: 'v4.2.0', commit: { sha: other } }]]);
+          { name: 'v4.2.0', commit: { sha: other } }, { name: 'v5.0.0', commit: { sha: majorAction } }]]);
       }
       if (url.pathname === '/advisories') {
-        return JSON.stringify([url.searchParams.get('affects').endsWith('4.13.12') ? beforeAdvisories : afterAdvisories]);
+        const affected = url.searchParams.get('affects');
+        return JSON.stringify([/@(?:4\.13\.12|4\.1\.1)$/.test(affected) ? beforeAdvisories : afterAdvisories]);
       }
       if (url.pathname.endsWith('/branches/main')) {
         return JSON.stringify(branch ?? { protected: true, commit: { sha: base },
@@ -120,10 +121,8 @@ test('a successful Quality event with empty pull_requests can merge only the ver
   assert.deepEqual(merges(input), [['api', '--method', 'PUT', '-f', `sha=${head}`, '-f', 'merge_method=squash', `repos/${repository}/pulls/7/merge`]]);
 });
 
-test('ordinary minors, majors, incomplete metadata and nondependency diffs stay for review', () => {
+test('incomplete metadata and nondependency diffs stay for review', () => {
   for (const options of [
-    { dependencies: [dependency('hono', '4.14.0', 'minor')], fileContents: npmFiles([['hono', '4.14.0']]) },
-    { dependencies: [dependency('hono', '5.0.0', 'major')] },
     { dependencies: [dependency(), { 'dependency-name': 'unclassified' }] },
     { mutateFiles: report => report.files.pop() },
     { mutateFiles: report => { report.files[0].filename = 'scripts/dependencies/policy.mjs'; } },
@@ -132,16 +131,43 @@ test('ordinary minors, majors, incomplete metadata and nondependency diffs stay 
   ]) blocked(fixture(options));
 });
 
-test('every minor needs reviewed advisory evidence for the exact version change', () => {
-  const advisory = { ghsa_id: 'GHSA-abcd-efgh-2345', type: 'reviewed', withdrawn_at: null,
-    vulnerabilities: [{ package: { ecosystem: 'npm', name: 'hono' }, first_patched_version: '4.14.0' }] };
-  const options = { dependencies: [dependency('hono', '4.14.0', 'minor')], group: 'npm-security',
-    fileContents: npmFiles([['hono', '4.14.0']]), beforeAdvisories: [advisory] };
-  assert.equal(mergeDependencyUpdate(fixture(options)).merged, true);
-  assert.equal(mergeDependencyUpdate(fixture({ ...options, group: undefined })).merged, true);
-  for (const extra of [{ beforeAdvisories: [] }, { afterAdvisories: [advisory] }, {
-    dependencies: [...options.dependencies, dependency('unrelated', '1.3.0', 'minor')],
-  }]) blocked(fixture({ ...options, ...extra }));
+test('ordinary minors merge after the same validation without requiring an advisory', () => {
+  const npm = fixture({ dependencies: [dependency('hono', '4.14.0', 'minor')], fileContents: npmFiles([['hono', '4.14.0']]) });
+  const actions = fixture({ ecosystem: 'github_actions', dependencies: [dependency('actions/checkout', '4.2.0', 'minor')],
+    fileContents: { '.github/workflows/quality.yml': [workflow(base), workflow(other)] } });
+  for (const input of [npm, actions]) {
+    assert.equal(mergeDependencyUpdate(input).merged, true);
+    assert.equal(input.calls.some(args => args.at(-1).startsWith('advisories?')), false);
+  }
+});
+
+const reviewedAdvisory = (name, ecosystem, patched) => ({
+  ghsa_id: 'GHSA-abcd-efgh-2345', type: 'reviewed', withdrawn_at: null,
+  vulnerabilities: [{ package: { ecosystem, name }, first_patched_version: patched }],
+});
+
+test('a verified security major may merge, but ordinary or unproven majors may not', () => {
+  const options = { dependencies: [dependency('hono', '5.0.0', 'major')],
+    fileContents: npmFiles([['hono', '5.0.0']]) };
+  const advisory = reviewedAdvisory('hono', 'npm', '5.0.0');
+  assert.equal(mergeDependencyUpdate(fixture({ ...options, beforeAdvisories: [advisory] })).merged, true);
+  for (const extra of [{}, { group: 'npm-security' }, { beforeAdvisories: [advisory], afterAdvisories: [advisory] },
+    { beforeAdvisories: [reviewedAdvisory('hono', 'npm', '5.0.1')] },
+    { beforeAdvisories: [reviewedAdvisory('other', 'npm', '5.0.0')] },
+    { beforeAdvisories: [{ ...advisory, type: 'unreviewed' }] },
+    { beforeAdvisories: [{ ...advisory, withdrawn_at: '2026-01-01' }] },
+    { beforeAdvisories: [advisory], dependencies: [dependency('hono', '5.0.0', 'minor')] },
+    { beforeAdvisories: [advisory], ci: 'failure' },
+  ]) blocked(fixture({ ...options, ...extra }));
+});
+
+test('an action major must fix a reviewed advisory for the installed action and exact target', () => {
+  const options = { ecosystem: 'github_actions', dependencies: [dependency('actions/checkout', '5.0.0', 'major')],
+    fileContents: { '.github/workflows/quality.yml': [workflow(base), workflow(majorAction)] } };
+  const advisory = reviewedAdvisory('actions/checkout', 'actions', '5.0.0');
+  assert.equal(mergeDependencyUpdate(fixture({ ...options, beforeAdvisories: [advisory] })).merged, true);
+  blocked(fixture(options));
+  blocked(fixture({ ...options, beforeAdvisories: [advisory], afterAdvisories: [advisory] }));
 });
 
 test('action patch changes can only replace verified pins in existing uses fields', () => {

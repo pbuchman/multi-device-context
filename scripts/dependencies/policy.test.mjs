@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { changeType, lockChanges, manifestChanges, requiredCiProtection } from './policy.mjs';
 
-test('version classification requires a forward stable same-major version', () => {
+test('version classification requires a forward stable version', () => {
   assert.equal(changeType('1.2.3', '1.2.4'), 'patch');
   assert.equal(changeType('1.2.3', '1.3.0'), 'minor');
-  for (const [a, b] of [['1.2.3', '2.2.4'], ['1.2.3', '1.2.2'], ['1.2.3', '1.2.3'], ['1.2.3', '1.2.4-beta.1'],
+  assert.equal(changeType('1.2.3', '2.0.0'), 'major');
+  for (const [a, b] of [['2.2.4', '1.2.3'], ['1.2.3', '1.2.2'], ['1.2.3', '1.2.3'], ['1.2.3', '1.2.4-beta.1'],
     ['1.2.3', '1.2.4 || *'], ['01.2.3', '01.2.4'], ['workspace:*', '1.2.4'], [null, '1.2.4'], ['1.2.3', 4]]) {
     assert.equal(changeType(a, b), undefined, `${a} -> ${b}`);
   }
@@ -22,12 +23,15 @@ test('manifest validation accepts existing dependency bumps and rejects other ed
     { name: 'dep', before: '1.2.3', after: '1.2.4' }, { name: 'dev', before: '2.3.4', after: '2.4.0' },
     { name: 'peer', before: '3.4.5', after: '3.4.6' }, { name: 'optional', before: '4.5.6', after: '4.5.7' },
   ]);
+  const major = structuredClone(before);
+  major.dependencies.dep = '^2.0.0';
+  assert.deepEqual(manifestChanges(before, major), [{ name: 'dep', before: '1.2.3', after: '2.0.0' }]);
   const mutations = [
     value => { value.scripts.test = 'other-script'; },
     value => { value.pnpm.overrides.dep = '1.0.1'; },
     value => { value.dependencies.new = '1.2.4'; },
     value => { delete value.dependencies.dep; },
-    value => { value.dependencies.dep = '^2.0.0'; },
+    value => { value.dependencies.dep = '^0.9.9'; },
     value => { value.dependencies.dep = '~1.2.4'; },
     value => { value.dependencies = []; },
     value => { value.dependencies = null; },

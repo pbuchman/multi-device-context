@@ -34,10 +34,11 @@ existing dependency declarations in root or workspace manifests and their
 pnpm lockfile resolutions. Lockfile configuration and unrelated workspace
 resolutions require review. GitHub Actions updates may replace existing
 full-SHA `uses` pins with the same action's published release commit. Stable
-patches qualify. Each minor must fix a reviewed GitHub advisory affecting
-its exact old version, with the new version outside that advisory's affected
-range. An ordinary minor, major or unknown update in a group requires manual
-review of the whole PR.
+minor and patch updates qualify. Each major requires evidence from a reviewed
+GitHub advisory affecting the exact old version; the new version must include
+the fix and must not still be affected by that advisory. A security label or
+group name alone is not evidence. An unverified major or unknown update in a
+group requires manual review of the whole PR.
 
 The tested head must have passed the required Quality `ci` job. Native
 installers and Android checks must also pass when their trusted PR path filters

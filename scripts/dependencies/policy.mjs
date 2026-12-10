@@ -35,7 +35,7 @@ export function dependencyMetadata(message, ecosystem) {
     const version = entry?.['dependency-version'];
     const type = entry?.['update-type'];
     if (typeof name !== 'string' || !format.test(name) || names.has(name) || typeof version !== 'string' ||
-      !versionPattern.test(version.replace(/^v/, '')) || !['version-update:semver-patch', 'version-update:semver-minor'].includes(type)) return;
+      !versionPattern.test(version.replace(/^v/, '')) || !['version-update:semver-patch', 'version-update:semver-minor', 'version-update:semver-major'].includes(type)) return;
     names.set(name, { version: version.replace(/^v/, ''), type: type.slice('version-update:semver-'.length) });
   }
   return names;
@@ -47,7 +47,8 @@ function versionParts(version) {
 
 export function changeType(before, after) {
   const old = versionParts(before), next = versionParts(after);
-  if (!old || !next || old[0] !== next[0]) return;
+  if (!old || !next || next[0] < old[0]) return;
+  if (next[0] > old[0]) return 'major';
   if (next[1] > old[1]) return 'minor';
   if (next[1] === old[1] && next[2] > old[2]) return 'patch';
 }

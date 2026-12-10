@@ -156,9 +156,11 @@ export function mergeDependencyUpdate({ event, env = process.env, run = execFile
     const { before, after } = ecosystem === 'actions' ? { before: version(name, change.before), after: version(name, change.after) } : change;
     const entry = metadata.get(name);
     const type = changeType(before, after);
-    if (!entry || !type || type !== entry.type || after !== entry.version ||
-        (type === 'minor' && !fixesAdvisory({ name, before, after }, ecosystem, advisories(name, before), advisories(name, after)))) {
+    if (!entry || !type || type !== entry.type || after !== entry.version) {
       return skipped('A changed dependency version requires manual review.');
+    }
+    if (type === 'major' && !fixesAdvisory({ name, before, after }, ecosystem, advisories(name, before), advisories(name, after))) {
+      return skipped('A major update without a verified security fix requires manual review.');
     }
     seen.add(name);
   }
