@@ -2,6 +2,8 @@ import type { RuntimeConfig } from "@mdc/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { readServerConfig } from "./config.js";
+import { DependencyUnavailable } from "./io-watchdog.js";
+import type { ReportServerError } from "./error-reporting.js";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -68,8 +70,8 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
-function server(fake = backend()) {
-  const app = buildServer({ publicConfig, verifier, devices, backend: fake });
+function server(fake = backend(), reportError?: ReportServerError) {
+  const app = buildServer({ publicConfig, verifier, devices, backend: fake, ...(reportError ? { reportError } : {}) });
   openServers.push(app);
   return { app, fake };
 }
@@ -189,6 +191,25 @@ describe("public and health routes", () => {
     expect(response.statusCode).toBe(400);
     expect(response.json()).toEqual({ error: "Bad Request" });
   });
+});
+
+describe("server error reporting", () => {
+  it.each([[Object.assign(new Error("fictional-content"), { statusCode: 500 }), 500, "Request Failed"], [new DependencyUnavailable(), 503, "Service Unavailable"]] as const)(
+    "reports classified HTTP failures without propagating a failed reporter",
+    async (failure, status, label) => {
+      const reportError = vi.fn(() => { throw new Error("offline test sink"); });
+      const { app } = server(backend({ isUnavailable: () => true, completeUpload: async () => { throw failure; } }), reportError);
+      expect((await app.inject({ url: "/health/ready" })).statusCode).toBe(503);
+      expect((await app.inject({ method: "POST", url: "/api/session" })).statusCode).toBe(401);
+      const response = await app.inject({
+        method: "POST", url: `/api/contexts/${CONTEXT_ID}/items/${ITEM_ID}/complete?attachment=fictional-file`,
+        headers: { authorization: "Bearer valid-token" },
+      });
+      expect(response.statusCode).toBe(status);
+      expect(response.json()).toEqual({ error: label });
+      expect(reportError.mock.calls).toEqual([["api", status]]);
+    },
+  );
 });
 
 describe("authenticated API", () => {

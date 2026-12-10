@@ -8,6 +8,8 @@ const environmentKeys = [
   'MDC_AUTH0_NATIVE_CLIENT_ID', 'MDC_FIREBASE_API_KEY', 'MDC_FIREBASE_AUTH_DOMAIN',
   'MDC_GCP_PROJECT_ID', 'MDC_STORAGE_BUCKET', 'MDC_HOST', 'MDC_PORT',
 ];
+const errorReportingKeys = ['MDC_SENTRYBOX_DSN', 'MDC_SENTRYBOX_ORIGIN', 'MDC_SENTRYBOX_PROJECT_ID',
+  'MDC_SENTRYBOX_ENVIRONMENT', 'MDC_SENTRYBOX_RELEASE'];
 const bootstrapKeys = ['schemaVersion', 'projectId', 'secretId', 'secretVersion',
   'bootstrapCredentialFile', 'runtimeDirectory', 'runtimeServiceAccount'];
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -34,7 +36,7 @@ export function parseRuntimePackage(value, bootstrap) {
   const fail = () => { throw new Error('Invalid runtime package'); };
   if (!exactKeys(value, ['schemaVersion', 'environment', 'serviceAccount']) || value.schemaVersion !== 1 ||
       !object(value.environment) || !environmentKeys.every(k => text(value.environment[k])) ||
-      !Object.keys(value.environment).every(k => [...environmentKeys, 'MDC_OPENROUTER_API_KEY', 'MDC_TITLE_MODEL', 'MDC_AI_EXISTING_OWNER_UID', 'MDC_SPEECHMATICS_API_KEY', 'MDC_TRANSCRIPTION_PAUSED'].includes(k) && text(value.environment[k]))) fail();
+      !Object.keys(value.environment).every(k => [...environmentKeys, ...errorReportingKeys, 'MDC_OPENROUTER_API_KEY', 'MDC_TITLE_MODEL', 'MDC_AI_EXISTING_OWNER_UID', 'MDC_SPEECHMATICS_API_KEY', 'MDC_TRANSCRIPTION_PAUSED'].includes(k) && text(value.environment[k]))) fail();
   const e = value.environment;
   if (e.MDC_TRANSCRIPTION_PAUSED !== undefined && !['true', 'false'].includes(e.MDC_TRANSCRIPTION_PAUSED)) fail();
   let origin;

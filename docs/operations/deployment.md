@@ -475,3 +475,56 @@ before enabling paid processing.
 For rollback, pause the worker first, retain existing jobs, provider identifiers
 and audio, then restore compatible application code, web assets and a matching
 pinned private runtime package. Keep completed and deleted user data intact.
+
+## Backend error reporting to SentryBox
+
+Reporting is off unless all five fields below are configured in the protected
+MDC runtime package. Never put the ingest key, a complete DSN, local paths or
+other private Home Dev values in Git, release notes, shell arguments or shared
+logs. Do not copy a DSN from an unrelated project.
+
+| Protected runtime field | Required value |
+| --- | --- |
+| `MDC_SENTRYBOX_DSN` | HTTPS DSN from the dedicated MDC backend project's key, with no password, suffix, query or fragment |
+| `MDC_SENTRYBOX_ORIGIN` | Independently approved HTTPS ingest origin, without trailing slash; never the private operator URL |
+| `MDC_SENTRYBOX_PROJECT_ID` | Independently approved positive numeric project ID, matching the DSN path |
+| `MDC_SENTRYBOX_ENVIRONMENT` | `dev`, `staging` or `prod`, exactly matching the key's SentryBox binding |
+| `MDC_SENTRYBOX_RELEASE` | Full lowercase 40-character commit SHA of the candidate backend build; refresh when qualifying a new build |
+
+1. On the SentryBox side, follow its root README's route for adding an
+   application to an existing installation. Require the compatible Home Dev
+   mixed-project profile first, with existing reference projects and forwarding
+   retained. Use a distinct project and key; no browser origins, forwarding or
+   webhook for MDC. Confirm the operator endpoint and its approved audience
+   privately. A public ingest URL is not the operator URL.
+2. On the MDC side, qualify the exact build and deploy it using this page's
+   normal server procedures. Apply the fields atomically via a new **pinned**
+   version of the app-owned runtime package only after the staging proof. Prefer
+   the local protected runtime path for restarts; cloud access is not needed at
+   start. No infrastructure, shared ingress, web or mobile package change is
+   needed for this sender. Verify loopback/public health and existing auth/user
+   flow with synthetic or otherwise approved fixtures.
+3. In an isolated populated staging replica, feed the candidate a synthetic
+   failed backend operation through an actual error handler, not a public test
+   crash route. Copy only its SDK event ID. Filter the private view for the
+   MDC project and staging environment, find that exact ID (not the first
+   issue), and verify the corresponding download. Evidence must include the
+   candidate SHA and no request data, stack, user, audio or attachment fields.
+   Verify a mismatched environment is rejected by SentryBox and does not
+   create a record. SDK flush, HTTP 200 and service health alone do not prove
+   storage. Do not deliberately create errors in a live user workflow.
+4. To roll back, first remove the five settings from a known-good pinned
+   package, then select and provision that protected local version and restart
+   only MDC. Verify health, and revoke/disable only the MDC key with the
+   SentryBox operator procedure when authorized. Never restore an unrelated
+   data snapshot to remove a project or force downgrade to an incompatible
+   SentryBox image. Existing records remain subject to normal retention.
+
+This integration sends only unexpectedly classified 500/503 exceptions at the
+general and agent Fastify error handlers. Expected 4xx responses and readiness
+checks are excluded. Explicit response branches, startup, background workers,
+native/client crashes and transcription results are not covered. Apps should
+not depend on error ingest or DNS availability; transport is bounded and does
+not retry queued events. SDK tracing, sessions, replay and automatic forwarding
+are not enabled. In particular, MDC's agent API classification is not permission
+to create actions or dispatch Code Agents.
