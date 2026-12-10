@@ -384,6 +384,14 @@ class VoiceCaptureTest {
         val stop = active.actions.single()
         assertEquals(context.getString(R.string.voice_stop), stop.title.toString())
         assertNull(saving.actions)
+        assertNotNull(starting.deleteIntent)
+        assertEquals(starting.deleteIntent, active.deleteIntent)
+        assertEquals(active.deleteIntent, saving.deleteIntent)
+        assertNotEquals(active.deleteIntent, stop.actionIntent)
+        assertNotEquals(
+            active.deleteIntent,
+            RecordingNotification.build(context, "next-item", RecordingNotificationState.Starting).deleteIntent,
+        )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             assertFalse(stop.isAuthenticationRequired)
             assertTrue(stop.actionIntent.isImmutable)
@@ -400,11 +408,11 @@ class VoiceCaptureTest {
         fun postedCard() = manager.activeNotifications.singleOrNull { it.id == RecordingNotification.ID }?.notification
 
         withShortcutAccount { binding ->
-            ActivityScenario.launch<Activity>(recordShortcutIntent()).use { scenario ->
+            val (firstId, staleStop, staleDismissal) = ActivityScenario.launch<Activity>(recordShortcutIntent()).use { scenario ->
                 val first = awaitCurrentRecording(binding)
                 await { postedCard()?.extras?.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER) == true }
                 val initialCard = requireNotNull(postedCard())
-                val staleStop = initialCard.actions.single().actionIntent
+                val firstStop = initialCard.actions.single().actionIntent
 
                 scenario.moveToState(Lifecycle.State.CREATED)
                 SystemClock.sleep(1200)
@@ -412,22 +420,42 @@ class VoiceCaptureTest {
                 assertEquals(initialCard.`when`, postedCard()?.`when`)
                 scenario.moveToState(Lifecycle.State.RESUMED)
 
+                // Deliver the system callback independently of System UI swipe layout on this emulator.
+                scenario.onActivity { initialCard.deleteIntent.send() }
+                assertEquals(first, runtime.active(first.itemId))
                 scenario.onActivity {
-                    staleStop.send()
-                    staleStop.send()
+                    firstStop.send()
+                    firstStop.send()
                 }
                 await { runtime.snapshot(owner, binding).getJSONArray("pending").length() == 1 && postedCard() == null }
                 onView(withText(R.string.voice_record_note_saved)).check(matches(isDisplayed()))
-                onView(withText(R.string.voice_record_note_shortcut)).perform(click())
+                assertEquals(first.itemId, runtime.snapshot(owner, binding).getJSONArray("pending")
+                    .getJSONObject(0).getString("itemId"))
+                Triple(first.itemId, firstStop, initialCard.deleteIntent)
+            }
+
+            // Start the next capture via the same launcher shortcut, not from its saved confirmation.
+            ActivityScenario.launch<Activity>(recordShortcutIntent()).use { scenario ->
                 val second = awaitCurrentRecording(binding)
-                assertNotEquals(first.itemId, second.itemId)
-                scenario.onActivity { staleStop.send() }
+                assertNotEquals(firstId, second.itemId)
+                await { postedCard()?.extras?.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER) == true }
+                val secondCard = requireNotNull(postedCard())
+                val secondStop = secondCard.actions.single().actionIntent
+                assertNotEquals(staleStop, secondStop)
+                scenario.onActivity {
+                    staleDismissal.send()
+                    staleStop.send()
+                }
                 SystemClock.sleep(1200)
                 assertEquals(second, runtime.active(second.itemId))
-                assertTrue(requireNotNull(postedCard()).extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+                assertEquals(secondCard.`when`, postedCard()?.`when`)
                 assertEquals(1, runtime.snapshot(owner, binding).getJSONArray("pending").length())
-                runtime.requestStop(second.itemId)
+
+                scenario.onActivity { secondStop.send() }
                 await { runtime.snapshot(owner, binding).getJSONArray("pending").length() == 2 && postedCard() == null }
+                val saved = runtime.snapshot(owner, binding).getJSONArray("pending")
+                assertEquals(setOf(firstId, second.itemId), (0 until saved.length())
+                    .map { saved.getJSONObject(it).getString("itemId") }.toSet())
             }
         }
     }

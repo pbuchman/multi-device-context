@@ -243,7 +243,8 @@ export function ChatComposer({ text, code, android, nativeClipboard, blocked, se
   onText(value: string): void; onPaste(event: ClipboardEvent<HTMLTextAreaElement>): void; onKey(event: KeyboardEvent<HTMLTextAreaElement>): void;
   onAdd(): void; onCodeOff(): void; onFastPaste(): void; onSend(): void;
   voice?: { state: CaptureState; disabled: boolean; subscribeLevel?: SubscribeVoiceLevel | undefined; toggle(): void; retry(): void;
-    cancel?: (opener: HTMLButtonElement) => void; discard?: () => void; target?: { title: string; open(): void } } | undefined;
+    cancel?: (opener: HTMLButtonElement) => void; discard?: () => void; target?: { title: string; open(): void };
+    notificationSettings?: { label: string; open(): void } } | undefined;
 }) {
   useLayoutEffect(() => {
     const element = textareaRef.current; if (!element) return;
@@ -266,6 +267,10 @@ export function ChatComposer({ text, code, android, nativeClipboard, blocked, se
     {voice ? <VoiceRecorderStatus state={voice.state} onRetry={voice.retry} onDiscard={voice.discard} target={voice.target}
       cancel={voice.cancel ? { open: voice.cancel, disabled: blocked || voice.disabled } : undefined}
       meter={!blocked && !voice.disabled && voice.subscribeLevel ? { subscribe: voice.subscribeLevel, icon: <WorkspaceIcon name="mic" /> } : undefined} /> : null}
+    {android && recording && voice?.notificationSettings ? <div className="voice-notification-warning">
+      <span role="status">The recording indicator may not be visible outside Multi Device Context.</span>
+      <button type="button" className="voice-action" disabled={blocked} onClick={voice.notificationSettings.open}>{voice.notificationSettings.label}</button>
+    </div> : null}
     <div className="composer-tools"><button type="button" className="icon-button" aria-label="Add files or code" aria-haspopup="dialog" disabled={blocked} onClick={onAdd}><WorkspaceIcon name="plus" /></button>
       {nativeClipboard ? <button type="button" className="paste-send" disabled={blocked} onClick={onFastPaste}><WorkspaceIcon name="paste" />Paste and send</button> : null}
       {voice ? <button type="button" className={`icon-button voice-mic${recording ? " voice-mic-recording" : ""}`} aria-label={voiceLabel} title={recording ? voiceLabel : "Record voice note (up to 2 hours)"}

@@ -34,4 +34,27 @@ class RecordingNotificationStateTest {
         assertEquals(19_800L, recordingWhen(originalStartElapsed, 2_100L, 21_000L))
         assertEquals(20_000L, recordingWhen(900L, 800L, 20_000L))
     }
+    @Test fun startupDismissalBlocksUpdatesButDoesNotOwnTheNextSession() {
+        val session = RecordingNotificationPresentation()
+        session.begin("A")
+        assertEquals(RecordingNotificationUpdate.WAIT, session.update("A", false, false, false))
+        session.dismiss("A")
+        assertEquals(RecordingNotificationUpdate.SKIP, session.update("A", true, false, false))
+        assertEquals(RecordingNotificationUpdate.SKIP, session.update("A", true, true, true))
+
+        session.begin("B")
+        session.dismiss("A")
+        assertEquals(RecordingNotificationUpdate.SKIP, session.update("A", true, false, false))
+        assertEquals(RecordingNotificationUpdate.POST, session.update("B", true, false, false))
+    }
+
+    @Test fun initiallyDeferredOrPolicySuppressedCardIsNotTreatedAsDismissed() {
+        val session = RecordingNotificationPresentation()
+        session.begin("A")
+        assertEquals(RecordingNotificationUpdate.WAIT, session.update("A", false, false, false))
+        assertEquals(RecordingNotificationUpdate.POST, session.update("A", false, true, false))
+        assertEquals(RecordingNotificationUpdate.POST, session.update("A", true, false, false))
+        assertEquals(RecordingNotificationUpdate.SKIP, session.update("A", false, false, true))
+        assertEquals(RecordingNotificationUpdate.POST, session.update("A", true, false, true))
+    }
 }

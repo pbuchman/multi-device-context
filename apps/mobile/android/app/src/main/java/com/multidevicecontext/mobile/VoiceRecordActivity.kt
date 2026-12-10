@@ -53,6 +53,8 @@ open class VoiceRecordActivity : AppCompatActivity() {
     private lateinit var duration: Chronometer
     private lateinit var meterFrame: FrameLayout
     private lateinit var meter: VoiceInputMeter
+    private lateinit var notificationWarning: TextView
+    private lateinit var notificationSettings: Button
     private lateinit var action: Button
     private lateinit var discard: VoiceRecordingDiscard
     private var resumed = false
@@ -114,6 +116,17 @@ open class VoiceRecordActivity : AppCompatActivity() {
         meter = VoiceInputMeter(this, getColor(R.color.voice_record_level)).apply { id = R.id.voice_input_level }
         meterFrame.addView(meter, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         action = findViewById(R.id.record_action)
+        notificationWarning = findViewById(R.id.record_notification_warning)
+        notificationSettings = findViewById<Button>(R.id.record_notification_settings).apply {
+            setOnClickListener {
+                val visibility = RecordingVisibility.read(this@VoiceRecordActivity)
+                if (visibility == RecordingVisibility.AVAILABLE) render()
+                else if (!visibility.openSettings(this@VoiceRecordActivity)) {
+                    android.widget.Toast.makeText(this@VoiceRecordActivity,
+                        R.string.voice_notification_settings_unavailable, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
         discard = VoiceRecordingDiscard(this, findViewById(R.id.record_cancel)) { itemId ->
             runtime.cancelFromLauncher(itemId)
             render()
@@ -255,6 +268,11 @@ open class VoiceRecordActivity : AppCompatActivity() {
         status.isVisible = statusText != 0
         if (statusText != 0 && status.text != getText(statusText)) status.setText(statusText)
         indicator.isVisible = recording
+        val visibility = if (recording) RecordingVisibility.read(this) else RecordingVisibility.AVAILABLE
+        val notificationsHidden = visibility != RecordingVisibility.AVAILABLE
+        notificationWarning.isVisible = notificationsHidden
+        notificationSettings.isVisible = notificationsHidden
+        notificationSettings.setText(visibility.buttonText)
 
         duration.isVisible = startedAt != null
         if (startedAt != null && duration.base != startedAt) duration.base = startedAt

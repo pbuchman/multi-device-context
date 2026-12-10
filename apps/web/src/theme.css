@@ -65,6 +65,7 @@
 .voice-mic-recording .workspace-icon{fill:currentColor;stroke:none}
 .voice-recorder-status,.voice-recorder-error{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 3px 4px;color:var(--muted);font-size:13px}.voice-recorder-status[hidden]{display:none}.voice-recorder-status[data-phase="recording"],.voice-recorder-error,.voice-error{color:var(--danger)}.voice-recorder-status .status-dot{background:currentColor}.voice-recorder-status time{margin-left:auto;font-variant-numeric:tabular-nums}.voice-recorder-error button,.voice-action,.voice-dictionary-tools button,.voice-dictionary-entries button{border:1px solid var(--line);border-radius:10px;min-height:44px;padding:5px 10px;font-size:13px;color:var(--ink)}.voice-recorder-error button:hover,.voice-action:hover,.voice-dictionary-tools button:hover,.voice-dictionary-entries button:hover{background:var(--hover)}
 .voice-recorder-status[data-phase="recording"]{min-height:34px}
+.voice-notification-warning{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;padding:4px 3px;color:var(--muted);font-size:13px}
 .voice-level-mic{order:-1;flex:none;color:var(--danger);filter:drop-shadow(0 0 var(--voice-level-glow,0px) #ed735f88)}
 .voice-level-mic .workspace-icon{width:16px;height:16px}
 .voice-level-wave{display:flex;align-items:center;flex:1 1 36px;min-width:0;height:24px;color:color-mix(in srgb,var(--danger) 68%,#f07463)}

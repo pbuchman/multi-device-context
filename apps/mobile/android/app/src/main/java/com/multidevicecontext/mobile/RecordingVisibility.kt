@@ -1,6 +1,8 @@
 package com.multidevicecontext.mobile
 
 import android.app.NotificationManager
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -26,6 +28,22 @@ internal enum class RecordingVisibility {
             channelBlocked -> CHANNEL_BLOCKED
             else -> AVAILABLE
         }
+    }
+
+    val buttonText: Int
+        get() = if (this == CHANNEL_BLOCKED) R.string.voice_open_channel_notification_settings
+        else R.string.voice_open_app_notification_settings
+
+    fun openSettings(activity: Activity): Boolean {
+        for (intent in settingsIntents(activity.packageName)) {
+            try {
+                activity.startActivity(intent)
+                return true
+            } catch (_: ActivityNotFoundException) {
+                // Older OEM builds may only expose the app details page.
+            }
+        }
+        return false
     }
 
     /** Settings only: never repeatedly show the Android notification permission prompt. */

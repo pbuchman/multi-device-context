@@ -2,7 +2,6 @@ package com.multidevicecontext.mobile
 
 import android.Manifest
 import android.animation.ValueAnimator
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -236,14 +235,7 @@ open class VoiceLauncherActivity : AppCompatActivity() {
             render()
             return
         }
-        for (intent in visibility.settingsIntents(packageName)) {
-            try {
-                startActivity(intent)
-                return
-            } catch (_: ActivityNotFoundException) {
-                // Older OEM builds may only expose the app details page.
-            }
-        }
+        if (visibility.openSettings(this)) return
         operationError = getString(R.string.voice_notification_settings_unavailable)
         render()
     }
@@ -253,8 +245,7 @@ open class VoiceLauncherActivity : AppCompatActivity() {
         val controlsVisibility = if (visibility == RecordingVisibility.AVAILABLE) View.GONE else View.VISIBLE
         notificationWarning.visibility = controlsVisibility
         notifications.visibility = controlsVisibility
-        notifications.setText(if (visibility == RecordingVisibility.CHANNEL_BLOCKED)
-            R.string.voice_open_channel_notification_settings else R.string.voice_open_app_notification_settings)
+        notifications.setText(visibility.buttonText)
     }
 
     private fun render() {

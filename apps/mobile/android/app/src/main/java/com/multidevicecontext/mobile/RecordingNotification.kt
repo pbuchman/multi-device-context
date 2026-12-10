@@ -27,6 +27,35 @@ internal fun recordingNotificationState(
 internal fun recordingWhen(startedAt: Long, elapsedNow: Long, wallNow: Long): Long =
     wallNow - (elapsedNow - startedAt).coerceAtLeast(0L)
 
+internal enum class RecordingNotificationUpdate { POST, WAIT, SKIP }
+
+/** A dismissal belongs to one recording, not to the reused Android notification ID. */
+internal class RecordingNotificationPresentation {
+    var itemId: String? = null
+        private set
+    private var dismissed = false
+
+    fun begin(itemId: String) {
+        this.itemId = itemId
+        dismissed = false
+    }
+
+    fun dismiss(itemId: String) {
+        if (this.itemId == itemId) dismissed = true
+    }
+
+    fun clear() { itemId = null }
+
+    fun update(itemId: String, posted: Boolean, policySuppressesCard: Boolean, saving: Boolean): RecordingNotificationUpdate =
+        when {
+            this.itemId != itemId || dismissed -> RecordingNotificationUpdate.SKIP
+            posted -> RecordingNotificationUpdate.POST
+            saving -> RecordingNotificationUpdate.SKIP
+            policySuppressesCard -> RecordingNotificationUpdate.POST
+            else -> RecordingNotificationUpdate.WAIT
+        }
+}
+
 internal object RecordingNotification {
     const val ID = 4081
 
@@ -39,6 +68,10 @@ internal object RecordingNotification {
             ),
         )
     }
+
+    fun dismissal(context: Context, itemId: String): PendingIntent = PendingIntent.getService(
+        context, 0, VoiceRecorderService.dismissIntent(context, itemId), PendingIntent.FLAG_IMMUTABLE,
+    )
 
     fun build(context: Context, itemId: String, state: RecordingNotificationState): Notification {
         val open = PendingIntent.getActivity(
@@ -54,6 +87,7 @@ internal object RecordingNotification {
             .setSmallIcon(R.drawable.ic_voice_mic)
             .setContentTitle(context.getString(title))
             .setContentIntent(open)
+            .setDeleteIntent(dismissal(context, itemId))
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
