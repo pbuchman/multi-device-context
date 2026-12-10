@@ -118,7 +118,7 @@ Multi-Device-Context-VERSION-win-x64.exe
 Multi-Device-Context-VERSION-android-vCODE-release.apk
 ```
 
-For 0.10.1, build both Android packages using the [DUDU build option](android.md#dudu-app1-package-mapping).
+For 0.10.2, build both Android packages using the [DUDU build option](android.md#dudu-app1-package-mapping).
 Include `MDC-Voice-Toggle-1.1.0-android-v2-release.apk` in the release assets and
 the SHA-256 sums. Users install this optional companion manually. The update
 catalog continues to track the three main installers.
@@ -146,8 +146,8 @@ registration requires one. Verify public `uiBuild` and served asset hashes
 against the exact candidate, readiness, and older client compatibility. Then
 publish the complete release as a **prerelease**.
 
-For the 0.10.1 candidate, verify that Android code 40 updates the official
-0.10.0/code 37 and earlier locally signed DUDU APKs (codes 38 and 39) in place.
+For the 0.10.2 candidate, verify that Android code 41 updates the official
+0.10.1/code 40 and earlier locally signed DUDU APKs (codes 38 and 39) in place.
 Check that queued work survives. Verify that the optional companion uses the
 same certificate and test APP1 on the intended head unit. Record the
 certificate digest and verify the exact APK bytes before publication. Verify

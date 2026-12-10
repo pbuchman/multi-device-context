@@ -10,7 +10,6 @@ import android.content.pm.ShortcutManager
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.drawable.Icon
-import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -35,6 +34,7 @@ open class VoiceLauncherActivity : AppCompatActivity() {
     private lateinit var handsFree: CheckBox
     private lateinit var duduHandsFree: CheckBox
     private lateinit var pin: Button
+    private lateinit var notificationWarning: TextView
     private lateinit var notifications: Button
     private var unresolvedShortcut = false
     private var finishOnChange = false
@@ -60,7 +60,6 @@ open class VoiceLauncherActivity : AppCompatActivity() {
             render()
         }
     }
-    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { render() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -109,12 +108,12 @@ open class VoiceLauncherActivity : AppCompatActivity() {
         duduHandsFree = handsFreeControl(R.string.voice_dudu_hands_free, R.string.voice_grant_before_dudu,
             VoiceHandsFreeSource.DUDU_BUTTON)
         content.addView(duduHandsFree)
-        notifications = Button(this).apply {
-            setText(R.string.voice_allow_notification)
-            setOnClickListener {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
+        notificationWarning = TextView(this).apply {
+            setText(R.string.voice_notification_hidden_warning)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
+        content.addView(notificationWarning)
+        notifications = Button(this).apply { setOnClickListener { openNotificationSettings() } }
         content.addView(notifications)
         content.addView(Button(this).apply {
             setText(R.string.voice_open_mdc)
@@ -137,6 +136,7 @@ open class VoiceLauncherActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        VoiceRecorderService.refreshNotificationVisibility()
         duduHandsFree.visibility = if (packageManager.checkSignatures(packageName, HardwareVoiceToggleActivity.COMPANION_PACKAGE) ==
             PackageManager.SIGNATURE_MATCH) View.VISIBLE else View.GONE
         render()
@@ -144,6 +144,7 @@ open class VoiceLauncherActivity : AppCompatActivity() {
 
     override fun onPause() {
         resumed = false
+        RecordingWindowPolicy.clear(window)
         runtime.unobserveLevel(updateLevel)
         meter.update(0f)
         super.onPause()
@@ -229,7 +230,27 @@ open class VoiceLauncherActivity : AppCompatActivity() {
         }
     }
 
+    private fun openNotificationSettings() {
+        val visibility = RecordingVisibility.read(this)
+        if (visibility == RecordingVisibility.AVAILABLE) {
+            render()
+            return
+        }
+        if (visibility.openSettings(this)) return
+        operationError = getString(R.string.voice_notification_settings_unavailable)
+        render()
+    }
+
+    private fun renderNotificationSettings() {
+        val visibility = RecordingVisibility.read(this)
+        val controlsVisibility = if (visibility == RecordingVisibility.AVAILABLE) View.GONE else View.VISIBLE
+        notificationWarning.visibility = controlsVisibility
+        notifications.visibility = controlsVisibility
+        notifications.setText(visibility.buttonText)
+    }
+
     private fun render() {
+        RecordingWindowPolicy.apply(window, resumed, runtime.recordingScreenState())
         val snapshot = runtime.snapshot(null, null, nativeControl = true)
         val recording = snapshot.optBoolean("recording")
         val starting = snapshot.optBoolean("starting")
@@ -262,8 +283,7 @@ open class VoiceLauncherActivity : AppCompatActivity() {
         duduHandsFree.isEnabled = duduHandsFree.isChecked || runtime.canRecord()
         updatingControls = false
         pin.isEnabled = runtime.handsFreeEnabled() && getSystemService(ShortcutManager::class.java).isRequestPinShortcutSupported
-        notifications.visibility = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) View.VISIBLE else View.GONE
+        renderNotificationSettings()
         if (finishOnChange && !starting && !saving) {
             finishOnChange = false
             if (error == null) finish()

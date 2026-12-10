@@ -54,7 +54,7 @@ class MdcVoicePlugin : Plugin() {
     override fun handleOnResume() {
         super.handleOnResume()
         resumed = true
-        refreshLevelMeter()
+        listener()
     }
 
     override fun handleOnPause() {
@@ -91,7 +91,15 @@ class MdcVoicePlugin : Plugin() {
         return url.scheme == allowed.scheme && url.encodedAuthority == allowed.encodedAuthority
     }
 
-    private fun snapshot() = JSObject(runtime.snapshot(owner, binding, permit = review).toString())
+    private fun snapshot() = JSObject(runtime.snapshot(owner, binding, permit = review).toString()).apply {
+        if (optBoolean("recording") && !optBoolean("starting") && !optBoolean("saving")) {
+            when (RecordingVisibility.read(context)) {
+                RecordingVisibility.APP_BLOCKED -> put("recordingVisibility", "app-blocked")
+                RecordingVisibility.CHANNEL_BLOCKED -> put("recordingVisibility", "channel-blocked")
+                RecordingVisibility.AVAILABLE -> Unit
+            }
+        }
+    }
 
     private fun action(call: PluginCall, block: () -> Unit) {
         activity.runOnUiThread {
@@ -152,6 +160,14 @@ class MdcVoicePlugin : Plugin() {
 
     @PluginMethod fun openShortcutSettings(call: PluginCall) = action(call) {
         activity.startActivity(Intent(activity, VoiceLauncherActivity::class.java))
+        call.resolve()
+    }
+
+    @PluginMethod fun openRecordingNotificationSettings(call: PluginCall) = action(call) {
+        val visibility = RecordingVisibility.read(context)
+        if (visibility != RecordingVisibility.AVAILABLE && !visibility.openSettings(activity)) {
+            throw VoiceUnavailable(context.getString(R.string.voice_notification_settings_unavailable))
+        }
         call.resolve()
     }
 

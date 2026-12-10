@@ -27,6 +27,7 @@ export type NativeVoiceState = {
   notice?: string;
   needsLogin?: boolean;
   handsFreeEnabled?: boolean;
+  recordingVisibility?: "app-blocked" | "channel-blocked";
 };
 export type NativeVoiceBridge = {
   configure(options: { uid: string; deviceId: Id; contextId: Id; createsContext: boolean; originDeviceId?: Id }): Promise<unknown>;
@@ -40,6 +41,7 @@ export type NativeVoiceBridge = {
   reviewSignOut?(options: { uid: string; deviceId: Id }): Promise<NativeVoiceReview>;
   acknowledgeSavedChat?(options: ItemIdentity): Promise<unknown>;
   openShortcutSettings?(): Promise<unknown>;
+  openRecordingNotificationSettings?(): Promise<unknown>;
   setMeterVisible?(options: { itemId: Id; visible: boolean }): Promise<unknown>;
   addListener(event: "voiceChanged", callback: () => void): Promise<{ remove(): Promise<void> }>;
   addListener(event: "voiceLevel", callback: (event: { itemId: Id; level: number }) => void): Promise<{ remove(): Promise<void> }>;
