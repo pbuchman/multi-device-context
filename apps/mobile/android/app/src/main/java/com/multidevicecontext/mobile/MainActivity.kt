@@ -14,6 +14,12 @@ class MainActivity : BridgeActivity() {
         internal const val SAVED_CHAT_TOKEN = "mdc.internal.savedChatToken"
     }
 
+    private val voiceRuntime by lazy { VoiceRuntime.get(this) }
+    private var resumed = false
+    private val updateRecordingWindow: () -> Unit = {
+        RecordingWindowPolicy.apply(window, resumed, voiceRuntime.recordingScreenState())
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         intent.putExtra(SHARE_ID, savedInstanceState?.getString(SHARE_ID) ?: UUID.randomUUID().toString())
         receiveSavedChat(intent)
@@ -32,6 +38,21 @@ class MainActivity : BridgeActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        VoiceRecorderService.refreshNotificationVisibility()
+        voiceRuntime.observe(updateRecordingWindow)
+        updateRecordingWindow()
+    }
+
+    override fun onPause() {
+        resumed = false
+        voiceRuntime.unobserve(updateRecordingWindow)
+        RecordingWindowPolicy.clear(window)
+        super.onPause()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

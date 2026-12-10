@@ -13,7 +13,7 @@ const foreignContextId = "00000000-0000-4000-8000-000000000003";
 const foreignItemId = "00000000-0000-4000-8000-000000000004";
 afterEach(() => { cleanup(); localStorage.clear(); history.replaceState({}, "", "/"); vi.restoreAllMocks(); });
 
-function renderAndroidRecorder(contexts: ContextRecord[] = []) {
+function renderAndroidRecorder(contexts: ContextRecord[] = [], recordingVisibility?: NativeVoiceState["recordingVisibility"]) {
   const connection = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
   const setOnline = (online: boolean) => {
     connection.mockReturnValue(online);
@@ -36,6 +36,7 @@ function renderAndroidRecorder(contexts: ContextRecord[] = []) {
   });
   const read = vi.fn(async () => ({ data: "AAA=" }));
   const acknowledgeSavedChat = vi.fn(async () => {});
+  const openRecordingNotificationSettings = vi.fn(async () => {});
   const cancel = vi.fn(async ({ contextId, itemId }: { contextId: string; itemId: string }) => {
     if (!state.recording || state.contextId !== contextId || state.itemId !== itemId) return { cancelled: false };
     state = { recording: false, pending: state.pending };
@@ -47,11 +48,11 @@ function renderAndroidRecorder(contexts: ContextRecord[] = []) {
     emit?.();
   };
   const voice: NativeVoiceBridge = {
-    acknowledgeSavedChat, cancel,
+    acknowledgeSavedChat, cancel, openRecordingNotificationSettings,
     configure: async options => { destination = options; }, state: async () => state,
     toggle: async () => {
       if (state.recording) { finish(); return; }
-      state = { ...state, recording: true, contextId: destination.contextId, itemId: crypto.randomUUID() };
+      state = { ...state, recording: true, ...(recordingVisibility ? { recordingVisibility } : {}), contextId: destination.contextId, itemId: crypto.randomUUID() };
       emit?.();
     }, read, delete: remove,
     retry: async ({ contextId, itemId }) => {
@@ -101,9 +102,27 @@ function renderAndroidRecorder(contexts: ContextRecord[] = []) {
       savedChat: { contextId, itemId } };
     emit?.();
   });
-  return { start, capture, container, outbox, read, remove, setOnline, syncVoice, rename, setMeterVisible, savedShortcut, acknowledgeSavedChat, cancel, finish,
+  return { start, capture, container, outbox, read, remove, setOnline, syncVoice, rename, setMeterVisible, savedShortcut, acknowledgeSavedChat, cancel, finish, openRecordingNotificationSettings,
     sendLevel: (itemId: string, level: number) => act(() => emitLevel?.({ itemId, level })) };
 }
+
+it.each([
+  ["app-blocked", "Open app notification settings"],
+  ["channel-blocked", "Open recording notification settings"],
+] as const)("shows direct settings during Android recording when notifications are %s", async (visibility, label) => {
+  const { start, outbox, openRecordingNotificationSettings } = renderAndroidRecorder([], visibility);
+  try {
+    expect(screen.queryByRole("button", { name: label })).toBeNull();
+    const { stop } = await start();
+    expect(screen.getByText("The recording indicator may not be visible outside Multi Device Context.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    expect(openRecordingNotificationSettings).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "Stop and save recording" })).toBe(stop);
+    fireEvent.click(stop);
+    await waitFor(() => expect(screen.queryByRole("button", { name: label })).toBeNull());
+    expect(await screen.findAllByRole("button", { name: "Options for Voice note.m4a" })).toHaveLength(1);
+  } finally { outbox.close(); }
+});
 
 it("keeps Android recording when dismissed, then cancels the exact active take without creating a message or deletion", async () => {
   const { start, outbox, remove, cancel, container } = renderAndroidRecorder();

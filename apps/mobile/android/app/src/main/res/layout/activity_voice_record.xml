@@ -93,6 +93,24 @@
                 android:textSize="17sp" />
 
             <include layout="@layout/voice_record_cancel" />
+
+            <TextView
+                android:id="@+id/record_notification_warning"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:accessibilityLiveRegion="polite"
+                android:gravity="center"
+                android:text="@string/voice_notification_hidden_warning"
+                android:textColor="@color/voice_record_status"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/record_notification_settings"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textAllCaps="false"
+                android:visibility="gone" />
         </LinearLayout>
 
         <include layout="@layout/voice_record_saved" />

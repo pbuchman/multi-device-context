@@ -2,9 +2,7 @@ package com.multidevicecontext.mobile
 
 import android.Manifest
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -40,10 +38,11 @@ internal class VoiceRecorderService : Service() {
     companion object {
         private const val START = "com.multidevicecontext.mobile.voice.START"
         private const val STOP = "com.multidevicecontext.mobile.voice.STOP"
+        private const val DISMISS = "com.multidevicecontext.mobile.voice.DISMISS"
         private const val ITEM = "itemId"
-        private const val CHANNEL = "voice-recording"
-        private const val NOTIFICATION_ID = 4081
         private const val LEVEL_INTERVAL_MS = 83L
+        private const val CARD_VISIBILITY_RETRY_MS = 100L
+        private const val CARD_VISIBILITY_MAX_RETRIES = 20
         @Volatile private var running: VoiceRecorderService? = null
 
         fun startIntent(context: Context, itemId: String) =
@@ -52,8 +51,22 @@ internal class VoiceRecorderService : Service() {
         fun stopIntent(context: Context, itemId: String) =
             Intent(context, VoiceRecorderService::class.java).setAction(STOP).setData(Uri.parse("mdc-recording:$itemId")).putExtra(ITEM, itemId)
 
+        fun dismissIntent(context: Context, itemId: String) = Intent(context, VoiceRecorderService::class.java)
+            .setAction(DISMISS).setData(Uri.fromParts("mdc-recording-dismissal", itemId, null)).putExtra(ITEM, itemId)
+
         fun stop(itemId: String) {
             running?.let { service -> service.operations.post { service.finish(itemId, true) } }
+        }
+
+        fun refreshNotificationVisibility() {
+            running?.let { service ->
+                service.main.post {
+                    val itemId = service.presentation.itemId ?: return@post
+                    if (service.presentation.needsRestoration(itemId)) {
+                        service.updateCard(itemId, retriesLeft = 0, restoringOnly = true)
+                    }
+                }
+            }
         }
 
         fun refreshLevelSampling() {
@@ -85,7 +98,10 @@ internal class VoiceRecorderService : Service() {
     private var recorder: MediaRecorder? = null
     @Volatile private var recording: VoiceCapture? = null
     private var stagedAudio: String? = null
-    private var activeStartId = 0
+    // Publication and foreground ownership are confined to the main looper.
+    private val notifications by lazy { getSystemService(NotificationManager::class.java) }
+    private var latestStartId = 0
+    private val presentation = RecordingNotificationPresentation()
     private val sampleLevel = object : Runnable {
         override fun run() {
             val current = recording ?: return
@@ -120,42 +136,55 @@ internal class VoiceRecorderService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        latestStartId = startId
         val itemId = intent?.getStringExtra(ITEM)
         if (itemId == null) {
-            stopSelf(startId)
+            if (presentation.itemId == null) stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        if (intent.action == DISMISS) {
+            presentation.dismiss(itemId)
+            if (presentation.itemId == null) stopSelf(startId)
             return START_NOT_STICKY
         }
         if (intent.action == STOP) {
-            runtime.beginSaving(itemId)
-            operations.post {
-                // A notification action advances the service start ID even if its recording has gone.
-                activeStartId = startId
-                finish(itemId, true)
+            if (runtime.beginSaving(itemId)) {
+                operations.post { finish(itemId, true) }
+            } else if (presentation.itemId == null) {
+                stopSelf(startId)
             }
             return START_NOT_STICKY
         }
         val capture = runtime.active(itemId)
         if (capture == null || intent.action != START) {
-            stopSelf(startId)
+            if (presentation.itemId == null) stopSelf(startId)
             return START_NOT_STICKY
         }
+        if (presentation.itemId == itemId) return START_NOT_STICKY
         try {
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(itemId), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-            operations.post { begin(capture, startId) }
+            RecordingNotification.ensureChannel(this)
+            val initiallyBlocked = recordingVisibility() != RecordingVisibility.AVAILABLE
+            ServiceCompat.startForeground(
+                this,
+                RecordingNotification.ID,
+                RecordingNotification.build(this, itemId, RecordingNotificationState.Starting),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+            )
+            presentation.begin(itemId, initiallyBlocked)
+            operations.post { begin(capture) }
         } catch (_: RuntimeException) {
             runtime.fail(itemId, "Allow microphone access to record.")
             tone(false)
-            stopSelf(startId)
+            if (presentation.itemId == null) stopSelf(startId)
         }
         return START_NOT_STICKY
     }
 
-    private fun begin(capture: VoiceCapture, startId: Int) {
+    private fun begin(capture: VoiceCapture) {
         if (runtime.active(capture.itemId) != capture) {
-            main.post { stopSelf(startId) }
+            removeForegroundFor(capture.itemId)
             return
         }
-        activeStartId = startId
         recording = capture
         try {
             check(ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
@@ -190,6 +219,7 @@ internal class VoiceRecorderService : Service() {
             }
             media.start()
             runtime.began(capture.itemId)
+            publishStateFor(capture.itemId)
             tone(true, starting = true)
         } catch (_: Exception) {
             finish(capture.itemId, false, failure = true)
@@ -197,13 +227,9 @@ internal class VoiceRecorderService : Service() {
     }
 
     private fun finish(itemId: String, save: Boolean, failure: Boolean = false, limitReason: Int? = null) {
-        val requestedStartId = activeStartId
-        val capture = recording?.takeIf { it.itemId == itemId }
-        if (capture == null) {
-            if (recording == null && requestedStartId != 0) main.post { stopSelf(requestedStartId) }
-            return
-        }
+        val capture = recording?.takeIf { it.itemId == itemId } ?: return
         val shouldSave = save && runtime.beginSaving(itemId)
+        if (shouldSave) publishStateFor(itemId)
         recording = null
         operations.removeCallbacks(sampleLevel)
         val media = recorder
@@ -225,7 +251,7 @@ internal class VoiceRecorderService : Service() {
                 tone(false)
             }
         }
-        main.post { stopSelf(requestedStartId) }
+        removeForegroundFor(itemId)
     }
 
     private fun encodedDurationMs(path: String): Int? = runCatching {
@@ -237,19 +263,59 @@ internal class VoiceRecorderService : Service() {
         } finally { metadata.release() }
     }.getOrNull()
 
-    private fun notification(itemId: String): Notification {
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.voice_recording), NotificationManager.IMPORTANCE_LOW))
-        val stopAction = PendingIntent.getService(this, 0, stopIntent(this, itemId), PendingIntent.FLAG_IMMUTABLE)
-        val open = PendingIntent.getActivity(this, 0, Intent(this, VoiceLauncherActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_voice_mic)
-            .setContentTitle(getString(R.string.voice_recording))
-            .setContentIntent(open)
-            .addAction(Notification.Action.Builder(null, getString(R.string.voice_stop), stopAction).build())
-            .setVisibility(Notification.VISIBILITY_SECRET)
-            .setOngoing(true)
-            .build()
+    private fun publishStateFor(itemId: String) = main.post {
+        updateCard(itemId, CARD_VISIBILITY_MAX_RETRIES)
+    }
+
+    private fun recordingVisibility(): RecordingVisibility =
+        runCatching { RecordingVisibility.read(this) }.getOrDefault(RecordingVisibility.AVAILABLE)
+
+    private fun updateCard(itemId: String, retriesLeft: Int, restoringOnly: Boolean = false) {
+        if (running !== this || presentation.itemId != itemId) return
+        val state = recordingNotificationState(itemId, runtime.recordingScreenState()) ?: return
+        val saving = state == RecordingNotificationState.Saving
+        val visibility = recordingVisibility()
+        val restore = presentation.takeRestoration(itemId, visibility, state)
+        if (restoringOnly && !restore) return
+        runCatching {
+            val dismiss = RecordingNotification.dismissal(this, itemId)
+            val posted = notifications.activeNotifications.firstOrNull {
+                it.id == RecordingNotification.ID && it.notification.deleteIntent == dismiss
+            }?.notification
+            if (state is RecordingNotificationState.Recording &&
+                posted?.extras?.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER) == true
+            ) return@runCatching
+            if (restore) {
+                // Android drops enqueues while blocked; enabling does not replay them.
+                notifications.notify(RecordingNotification.ID, RecordingNotification.build(this, itemId, state))
+                return@runCatching
+            }
+            // Android 14+ can remove the initial card before its delete intent arrives here.
+            // If it is allowed to be shown but not currently present, wait for the OS to post
+            // the initial card; do not re-post a missing card. Only poll briefly, never notify in a loop.
+            val policySuppressesCard = !saving && (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
+                visibility != RecordingVisibility.AVAILABLE)
+            when (presentation.update(itemId, posted != null, policySuppressesCard, saving)) {
+                RecordingNotificationUpdate.POST ->
+                    notifications.notify(RecordingNotification.ID, RecordingNotification.build(this, itemId, state))
+                RecordingNotificationUpdate.WAIT -> {
+                    if (retriesLeft > 0) {
+                        main.postDelayed({ updateCard(itemId, retriesLeft - 1) }, CARD_VISIBILITY_RETRY_MS)
+                    }
+                    Unit
+                }
+                RecordingNotificationUpdate.SKIP -> Unit
+            }
+        }
+    }
+
+    private fun removeForegroundFor(itemId: String) {
+        main.post {
+            if (running !== this || presentation.itemId != itemId) return@post
+            presentation.clear()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(latestStartId)
+        }
     }
 
     override fun onDestroy() {

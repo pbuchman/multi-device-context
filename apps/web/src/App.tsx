@@ -613,6 +613,14 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
     ...(nativeState.error || nativeRecorder.error ? { error: (nativeState.error || nativeRecorder.error)! } : {}),
     ...(nativeState.needsLogin ? { notice: "Sign in again to sync recordings saved on this device." } : nativeState.notice ? { notice: nativeState.notice } : {}),
   } : localCapture;
+  const settingsBridge = services.nativeVoice;
+  const notificationSettings = services.platformKind === "android" && voiceStatus.phase === "recording"
+    && (nativeState.recordingVisibility === "app-blocked" || nativeState.recordingVisibility === "channel-blocked")
+    && settingsBridge?.openRecordingNotificationSettings
+    ? { label: nativeState.recordingVisibility === "channel-blocked" ? "Open recording notification settings" : "Open app notification settings",
+        open: () => void settingsBridge.openRecordingNotificationSettings!().catch(() => {
+          if (isLive()) setError("Open Android Settings to manage Multi Device Context notifications.");
+        }) } : undefined;
   const cancellableRecording = voiceStatus.phase === "recording" && recordingTarget && voiceStatus.itemId
     && !accountBlocked && !lifecycleSaving && isLive()
     && !deleted.current.has(recordingTarget) && !deletedItems.current.has(itemKey(recordingTarget, voiceStatus.itemId))
@@ -1645,6 +1653,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
             subscribeLevel: services.nativeVoice ? nativeRecorder.subscribeLevel : services.webVoice?.subscribeLevel,
             toggle: toggleVoiceNote, retry: () => void services.webVoice?.retrySave(),
             ...(cancellableRecording ? { cancel: requestVoiceCancellation } : {}),
+            ...(notificationSettings ? { notificationSettings } : {}),
             ...(busyRecording && recordingTarget && recordingTarget !== selectedId ? { target: { title: displayTitle(allContexts.find(context => context.id === recordingTarget)?.title), open: () => setSelectedId(recordingTarget) } } : {}),
             ...(services.webVoice ? { discard: () => services.webVoice!.discard() } : {}) } : undefined}
           onText={value => { if (!accountBlocked && !lifecycleLocked.current) setText(value); }} onPaste={event => { trackLocalInput(receivePaste(event)); }} onKey={event => {

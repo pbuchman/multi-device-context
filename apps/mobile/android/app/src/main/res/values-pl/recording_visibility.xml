@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="voice_notification_hidden_warning">Poza aplikacją wskaźnik nagrywania może być niewidoczny.</string>
+    <string name="voice_open_app_notification_settings">Otwórz ustawienia powiadomień aplikacji</string>
+    <string name="voice_open_channel_notification_settings">Otwórz ustawienia powiadomień o nagrywaniu</string>
+    <string name="voice_notification_settings_unavailable">Otwórz ustawienia Androida, aby zarządzać powiadomieniami Multi Device Context.</string>
+</resources>

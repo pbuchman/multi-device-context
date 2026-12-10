@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### 0.10.2 — Android recording in the foreground and background
+
+- While a voice note is recording and MDC is on screen, the screen stays awake. Locking the phone or switching apps does not stop the recording. The ongoing Android notification shows elapsed time and lets you stop the same recording without reopening the chat.
+- If Android hides recording notifications, **Settings → Hands-free recording** links to the relevant system setting. Lock-screen controls still follow your privacy settings. The optional DUDU companion is unchanged.
+
 ### 0.10.1 — DUDU voice shortcut and chat access
 
 - On compatible DUDU head units, the optional **MDC Voice Toggle** companion lets APP1 start and stop a voice note in the selected chat. After saving, the main app immediately opens that chat.
