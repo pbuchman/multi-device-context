@@ -146,6 +146,27 @@ registration requires one. Verify public `uiBuild` and served asset hashes
 against the exact candidate, readiness, and older client compatibility. Then
 publish the complete release as a **prerelease**.
 
+For 0.10.3, the release APK uses code 42. Verify an in-place upgrade from the
+official 0.10.2/code 41 APK, the same package identity and signer, and retained
+queued work. Use the existing signing procedure, not a new identity. Verify
+the macOS and Windows candidates against the previous published installers.
+The optional DUDU companion is unchanged; 0.10.3 does not ship a new companion
+or add telemetry to any client.
+
+The 0.10.3 hosted rollout also requires a working backend integration, not
+just passing CI and a Preview draft. Follow the
+[SentryBox deployment gate](operations/deployment.md#backend-error-reporting-to-sentrybox).
+On the authorized installation, verify the approved mixed profile without
+disturbing unrelated projects or destinations, explicitly enable reporting in
+the protected MDC runtime package, and verify the live MDC revision and
+service health. Use the released backend's sender in a controlled synthetic
+check through a dedicated staging key on the deployed ingest service. Confirm
+the exact event ID and sanitized download in the private operator interface.
+An isolated fixture, a healthy endpoint, a draft release or a successful SDK
+flush alone does not establish that the deployed integration is active.
+Do not induce a failure in a production user workflow. Hold promotion until
+both the integration and the exact installers pass.
+
 For the 0.10.2 candidate, verify that Android code 41 updates the official
 0.10.1/code 40 and earlier locally signed DUDU APKs (codes 38 and 39) in place.
 Check that queued work survives. Verify that the optional companion uses the
