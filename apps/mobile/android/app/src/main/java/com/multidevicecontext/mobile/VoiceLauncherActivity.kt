@@ -136,6 +136,7 @@ open class VoiceLauncherActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        VoiceRecorderService.refreshNotificationVisibility()
         duduHandsFree.visibility = if (packageManager.checkSignatures(packageName, HardwareVoiceToggleActivity.COMPANION_PACKAGE) ==
             PackageManager.SIGNATURE_MATCH) View.VISIBLE else View.GONE
         render()

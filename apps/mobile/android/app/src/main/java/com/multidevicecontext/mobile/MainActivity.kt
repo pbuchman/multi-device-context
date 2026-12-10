@@ -43,6 +43,7 @@ class MainActivity : BridgeActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        VoiceRecorderService.refreshNotificationVisibility()
         voiceRuntime.observe(updateRecordingWindow)
         updateRecordingWindow()
     }

@@ -207,14 +207,17 @@ jobs:
           adb -s "$ANDROID_SERIAL" install -r -t apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
           adb -s "$ANDROID_SERIAL" install -r -t apps/mobile/android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           adb -s "$ANDROID_SERIAL" shell pm grant com.multidevicecontext.mobile android.permission.RECORD_AUDIO
-          adb -s "$ANDROID_SERIAL" shell pm revoke com.multidevicecontext.mobile android.permission.POST_NOTIFICATIONS
-          adb -s "$ANDROID_SERIAL" shell am instrument -w -r -e class \
-            com.multidevicecontext.mobile.RecordingDeniedInstrumentedTest \
-            com.multidevicecontext.mobile.test/androidx.test.runner.AndroidJUnitRunner \
-            | tr -d '\r' | tee "$RUNNER_TEMP/mdc-denied-test.txt"
-          # am instrument's shell exit alone does not detect assertion failures.
-          grep -Ex 'OK \([1-9][0-9]* tests?\)' "$RUNNER_TEMP/mdc-denied-test.txt"
-          grep -Fx 'INSTRUMENTATION_CODE: -1' "$RUNNER_TEMP/mdc-denied-test.txt"
+          for test in RecordingDeniedInstrumentedTest RecordingPermissionRestoreInstrumentedTest; do
+            adb -s "$ANDROID_SERIAL" shell pm revoke com.multidevicecontext.mobile android.permission.POST_NOTIFICATIONS
+            log="$RUNNER_TEMP/mdc-${test}.txt"
+            adb -s "$ANDROID_SERIAL" shell am instrument -w -r -e class \
+              "com.multidevicecontext.mobile.$test" \
+              com.multidevicecontext.mobile.test/androidx.test.runner.AndroidJUnitRunner \
+              | tr -d '\r' | tee "$log"
+            # am instrument's shell exit alone does not detect assertion failures.
+            grep -Fx 'OK (1 test)' "$log"
+            grep -Fx 'INSTRUMENTATION_CODE: -1' "$log"
+          done
       - name: Verify native voice upload after the launcher closes
         if: matrix.api == 37
         run: |

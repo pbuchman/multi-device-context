@@ -34,10 +34,12 @@ internal class RecordingNotificationPresentation {
     var itemId: String? = null
         private set
     private var dismissed = false
+    private var restoreAfterEnable = false
 
-    fun begin(itemId: String) {
+    fun begin(itemId: String, initiallyBlocked: Boolean = false) {
         this.itemId = itemId
         dismissed = false
+        restoreAfterEnable = initiallyBlocked
     }
 
     fun dismiss(itemId: String) {
@@ -45,6 +47,16 @@ internal class RecordingNotificationPresentation {
     }
 
     fun clear() { itemId = null }
+
+    fun needsRestoration(itemId: String): Boolean =
+        this.itemId == itemId && restoreAfterEnable && !dismissed
+
+    fun takeRestoration(itemId: String, visibility: RecordingVisibility, state: RecordingNotificationState): Boolean {
+        if (!needsRestoration(itemId) || visibility != RecordingVisibility.AVAILABLE ||
+            state !is RecordingNotificationState.Recording) return false
+        restoreAfterEnable = false
+        return true
+    }
 
     fun update(itemId: String, posted: Boolean, policySuppressesCard: Boolean, saving: Boolean): RecordingNotificationUpdate =
         when {

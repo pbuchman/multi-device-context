@@ -1,6 +1,7 @@
 package com.multidevicecontext.mobile
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
@@ -55,6 +56,17 @@ internal class VoiceRecorderService : Service() {
 
         fun stop(itemId: String) {
             running?.let { service -> service.operations.post { service.finish(itemId, true) } }
+        }
+
+        fun refreshNotificationVisibility() {
+            running?.let { service ->
+                service.main.post {
+                    val itemId = service.presentation.itemId ?: return@post
+                    if (service.presentation.needsRestoration(itemId)) {
+                        service.updateCard(itemId, retriesLeft = 0, restoringOnly = true)
+                    }
+                }
+            }
         }
 
         fun refreshLevelSampling() {
@@ -151,13 +163,14 @@ internal class VoiceRecorderService : Service() {
         if (presentation.itemId == itemId) return START_NOT_STICKY
         try {
             RecordingNotification.ensureChannel(this)
+            val initiallyBlocked = recordingVisibility() != RecordingVisibility.AVAILABLE
             ServiceCompat.startForeground(
                 this,
                 RecordingNotification.ID,
                 RecordingNotification.build(this, itemId, RecordingNotificationState.Starting),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
             )
-            presentation.begin(itemId)
+            presentation.begin(itemId, initiallyBlocked)
             operations.post { begin(capture) }
         } catch (_: RuntimeException) {
             runtime.fail(itemId, "Allow microphone access to record.")
@@ -254,21 +267,35 @@ internal class VoiceRecorderService : Service() {
         updateCard(itemId, CARD_VISIBILITY_MAX_RETRIES)
     }
 
-    private fun updateCard(itemId: String, retriesLeft: Int) {
+    private fun recordingVisibility(): RecordingVisibility =
+        runCatching { RecordingVisibility.read(this) }.getOrDefault(RecordingVisibility.AVAILABLE)
+
+    private fun updateCard(itemId: String, retriesLeft: Int, restoringOnly: Boolean = false) {
         if (running !== this || presentation.itemId != itemId) return
         val state = recordingNotificationState(itemId, runtime.recordingScreenState()) ?: return
         val saving = state == RecordingNotificationState.Saving
+        val visibility = recordingVisibility()
+        val restore = presentation.takeRestoration(itemId, visibility, state)
+        if (restoringOnly && !restore) return
         runCatching {
-            val posted = notifications.activeNotifications.any {
-                it.id == RecordingNotification.ID &&
-                    it.notification.deleteIntent == RecordingNotification.dismissal(this, itemId)
+            val dismiss = RecordingNotification.dismissal(this, itemId)
+            val posted = notifications.activeNotifications.firstOrNull {
+                it.id == RecordingNotification.ID && it.notification.deleteIntent == dismiss
+            }?.notification
+            if (state is RecordingNotificationState.Recording &&
+                posted?.extras?.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER) == true
+            ) return@runCatching
+            if (restore) {
+                // Android drops enqueues while blocked; enabling does not replay them.
+                notifications.notify(RecordingNotification.ID, RecordingNotification.build(this, itemId, state))
+                return@runCatching
             }
             // Android 14+ can remove the initial card before its delete intent arrives here.
             // If it is allowed to be shown but not currently present, wait for the OS to post
             // the initial card; do not re-post a missing card. Only poll briefly, never notify in a loop.
             val policySuppressesCard = !saving && (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
-                RecordingVisibility.read(this) != RecordingVisibility.AVAILABLE)
-            when (presentation.update(itemId, posted, policySuppressesCard, saving)) {
+                visibility != RecordingVisibility.AVAILABLE)
+            when (presentation.update(itemId, posted != null, policySuppressesCard, saving)) {
                 RecordingNotificationUpdate.POST ->
                     notifications.notify(RecordingNotification.ID, RecordingNotification.build(this, itemId, state))
                 RecordingNotificationUpdate.WAIT -> {

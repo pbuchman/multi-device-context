@@ -150,6 +150,7 @@ open class VoiceRecordActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        VoiceRecorderService.refreshNotificationVisibility()
         startWhenFocused()
         render()
     }

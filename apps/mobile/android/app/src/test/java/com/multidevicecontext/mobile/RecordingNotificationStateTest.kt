@@ -1,5 +1,7 @@
 package com.multidevicecontext.mobile
 
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -56,5 +58,36 @@ class RecordingNotificationStateTest {
         assertEquals(RecordingNotificationUpdate.POST, session.update("A", true, false, false))
         assertEquals(RecordingNotificationUpdate.SKIP, session.update("A", false, false, true))
         assertEquals(RecordingNotificationUpdate.POST, session.update("A", true, false, true))
+    }
+    @Test fun onlyAnInitiallyBlockedLiveRecordingCanRestoreItsCardOnce() {
+        val session = RecordingNotificationPresentation()
+        val recording = RecordingNotificationState.Recording(900L)
+        val available = RecordingVisibility.AVAILABLE
+        session.begin("A")
+        assertFalse(session.takeRestoration("A", available, recording))
+        for (blocked in listOf(RecordingVisibility.APP_BLOCKED, RecordingVisibility.CHANNEL_BLOCKED)) {
+            session.begin("B", initiallyBlocked = true)
+            assertFalse(session.takeRestoration("B", blocked, recording))
+            assertFalse(session.takeRestoration("B", available, RecordingNotificationState.Starting))
+            assertFalse(session.takeRestoration("B", available, RecordingNotificationState.Saving))
+            assertFalse(session.takeRestoration("A", available, recording))
+            assertTrue(session.takeRestoration("B", available, recording))
+            assertFalse(session.takeRestoration("B", available, recording))
+        }
+    }
+
+    @Test fun dismissalAndCleanupEndRestorationEligibility() {
+        val session = RecordingNotificationPresentation()
+        val recording = RecordingNotificationState.Recording(900L)
+        val available = RecordingVisibility.AVAILABLE
+        session.begin("A", initiallyBlocked = true)
+        session.dismiss("A")
+        assertFalse(session.takeRestoration("A", available, recording))
+        session.begin("B", initiallyBlocked = true)
+        session.dismiss("A")
+        assertTrue(session.takeRestoration("B", available, recording))
+        session.begin("C", initiallyBlocked = true)
+        session.clear()
+        assertFalse(session.takeRestoration("C", available, recording))
     }
 }
