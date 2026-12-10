@@ -495,7 +495,10 @@ logs. Do not copy a DSN from an unrelated project.
    application to an existing installation. Require the compatible Home Dev
    mixed-project profile first, with existing reference projects and forwarding
    retained. Use a distinct project and key; no browser origins, forwarding or
-   webhook for MDC. Confirm the operator endpoint and its approved audience
+   webhook for MDC. Check no dispatchable delivery/outbound call even after a
+   redrive or a reference-project transition. A suppressed audit row is a
+   record of non-delivery, not an active destination. Confirm the operator
+   endpoint and its approved audience
    privately. A public ingest URL is not the operator URL.
 2. On the MDC side, qualify the exact build and deploy it using this page's
    normal server procedures. Apply the fields atomically via a new **pinned**
@@ -506,7 +509,11 @@ logs. Do not copy a DSN from an unrelated project.
    flow with synthetic or otherwise approved fixtures.
 3. In an isolated populated staging replica, feed the candidate a synthetic
    failed backend operation through an actual error handler, not a public test
-   crash route. Copy only its SDK event ID. Filter the private view for the
+   crash route. In the disposable harness, observe the return value of the
+   real SDK client's `captureEvent`: wrap the method to call the original
+   unchanged, retain only the returned ID, and keep the observer out of the
+   deployable build. Never add a request-to-ID log in the application or
+   print the DSN. Filter the private view for the
    MDC project and staging environment, find that exact ID (not the first
    issue), and verify the corresponding download. Evidence must include the
    candidate SHA and no request data, stack, user, audio or attachment fields.

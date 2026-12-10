@@ -70,8 +70,11 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
-function server(fake = backend(), reportError?: ReportServerError) {
-  const app = buildServer({ publicConfig, verifier, devices, backend: fake, ...(reportError ? { reportError } : {}) });
+function server(fake = backend(), reportError?: ReportServerError, flushErrorReports?: () => Promise<boolean>) {
+  const app = buildServer({
+    publicConfig, verifier, devices, backend: fake,
+    ...(reportError ? { reportError } : {}), ...(flushErrorReports ? { flushErrorReports } : {}),
+  });
   openServers.push(app);
   return { app, fake };
 }
@@ -194,6 +197,36 @@ describe("public and health routes", () => {
 });
 
 describe("server error reporting", () => {
+  it("drains after the in-flight error was reported during shutdown", async () => {
+    const sequence: string[] = [];
+    let release!: () => void;
+    let entered!: () => void;
+    const processing = new Promise<void>(resolve => { release = resolve; });
+    const waiting = new Promise<void>(resolve => { entered = resolve; });
+    const { app } = server(backend({
+      completeUpload: async () => {
+        entered();
+        await processing;
+        throw Object.assign(new Error("synthetic closing request"), { statusCode: 500 });
+      },
+    }), () => { sequence.push("report"); }, async () => {
+      sequence.push("flush");
+      return true;
+    });
+    try {
+      const base = await app.listen({ host: "127.0.0.1", port: 0 });
+      const response = fetch(`${base}/api/contexts/${CONTEXT_ID}/items/${ITEM_ID}/complete`, {
+        method: "POST", headers: { authorization: "Bearer valid-token" },
+      });
+      await waiting;
+      const closing = app.close();
+      release();
+      expect((await response).status).toBe(500);
+      await closing;
+      expect(sequence).toEqual(["report", "flush"]);
+    } finally { release(); }
+  });
+
   it.each([[Object.assign(new Error("fictional-content"), { statusCode: 500 }), 500, "Request Failed"], [new DependencyUnavailable(), 503, "Service Unavailable"]] as const)(
     "reports classified HTTP failures without propagating a failed reporter",
     async (failure, status, label) => {

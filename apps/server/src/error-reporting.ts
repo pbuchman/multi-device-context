@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { request as httpsRequest } from "node:https";
+import { isIP } from "node:net";
 import {
   defaultStackParser, makeNodeTransport, NodeClient, Scope,
 } from "@sentry/node";
@@ -21,7 +22,15 @@ export function readErrorReportingConfig(env: NodeJS.ProcessEnv): ErrorReporting
       !/^(dev|staging|prod)$/u.test(environment) || !/^[a-f0-9]{40}$/u.test(release)) return;
   try {
     const url = new URL(dsn);
-    if (url.protocol !== "https:" || url.origin !== origin || !/^[a-f0-9]{32}$/u.test(url.username) ||
+    // WHATWG URL accepts punctuation in hostnames that the SDK rejects. The
+    // SDK logs the original DSN on parser failure, so validate its subset here.
+    const host = url.hostname;
+    const validHost = host.startsWith("[") && host.endsWith("]")
+      ? isIP(host.slice(1, -1)) === 6
+      : host.length <= 253 && host.replace(/\.$/u, "").split(".").every(
+        label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label),
+      );
+    if (!validHost || url.protocol !== "https:" || url.origin !== origin || !/^[a-f0-9]{32}$/u.test(url.username) ||
         url.password || url.pathname !== `/${projectId}` ||
         dsn !== `https://${url.username}@${url.host}/${projectId}`) return;
     return { dsn, environment, release };
@@ -77,17 +86,23 @@ const directHttps: HttpModule = {
     // Use the SDK's default Node serialization and request semantics, but require
     // normal TLS verification and do not route the ingest key via ambient proxies.
     if (typeof options !== "object" || options instanceof URL) throw new Error("Invalid telemetry request options");
-    const outbound = httpsRequest({ ...options, agent: false, rejectUnauthorized: true }, response =>
-      onResponse?.({
-        headers: response.headers,
-        ...(response.statusCode === undefined ? {} : { statusCode: response.statusCode }),
-        on: response.on.bind(response),
-        off: response.off.bind(response),
-        setEncoding: encoding => { response.setEncoding(encoding as BufferEncoding); },
-      }));
-    const deadline = setTimeout(() => outbound.destroy(), transportDeadlineMs);
-    deadline.unref();
-    outbound.once("close", () => clearTimeout(deadline));
+    const outbound = httpsRequest({
+      ...options, agent: false, rejectUnauthorized: true, signal: AbortSignal.timeout(transportDeadlineMs),
+    }, response => {
+      // The SDK frees a transport slot when called back. Hold that slot until
+      // the entire response closes; headers alone must not release a socket.
+      response.once("error", () => outbound.destroy(new Error("Telemetry HTTPS response failed")));
+      response.once("end", () => {
+        onResponse?.({
+          headers: response.headers,
+          ...(response.statusCode === undefined ? {} : { statusCode: response.statusCode }),
+          on: response.on.bind(response),
+          off: response.off.bind(response),
+          setEncoding: encoding => { response.setEncoding(encoding as BufferEncoding); },
+        });
+      });
+      response.resume();
+    });
     return outbound;
   },
 };
@@ -144,7 +159,14 @@ export function createErrorReporter(env: NodeJS.ProcessEnv, testOptions?: { caCe
   return {
     report,
     drain: async (): Promise<boolean> => {
-      try { return await client.flush(drainTimeoutMs); } catch { return false; }
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          new Promise<false>(resolve => { deadline = setTimeout(() => resolve(false), drainTimeoutMs); }),
+          client.flush(drainTimeoutMs),
+        ]);
+      } catch { return false; }
+      finally { clearTimeout(deadline); }
     },
   };
 }

@@ -46,7 +46,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env, lifecycl
   const transcription = new TranscriptionWorker(voice, env.MDC_SPEECHMATICS_API_KEY && env.MDC_TRANSCRIPTION_PAUSED !== "true"
     ? new SpeechmaticsTranscriptionAdapter(env.MDC_SPEECHMATICS_API_KEY) : undefined, backend.dependencyGuard, Boolean(titleKey));
   const server = buildServer({
-    ...(reporter ? { reportError: reporter.report } : {}),
+    ...(reporter ? { reportError: reporter.report, flushErrorReports: reporter.drain } : {}),
     voice,
     settings,
     publicConfig: config.publicConfig,
@@ -59,7 +59,6 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env, lifecycl
     webDist: config.webDist,
     agents: new AgentStore(getFirestore(adminApp), bucket, backend),
   });
-  if (reporter) server.addHook("preClose", async () => { await reporter.drain(); });
   lifecycle?.attach({
     close: () => server.close(),
     forceClose: () => { server.server.closeAllConnections(); server.server.closeIdleConnections(); },

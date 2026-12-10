@@ -6,8 +6,8 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { getGlobalScope } from "@sentry/node";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { getGlobalScope, NodeClient } from "@sentry/node";
 import { createErrorReporter, readErrorReportingConfig } from "./error-reporting.js";
 
 const key = "a".repeat(32);
@@ -41,6 +41,34 @@ describe("SentryBox sender configuration", () => {
     ]) {
       expect(readErrorReportingConfig({ ...env(), ...overrides })).toBeUndefined();
     }
+  });
+
+  it("imposes one shutdown deadline even if SDK processing and sending outlive it", async () => {
+    vi.useFakeTimers();
+    const sdkFlush = vi.spyOn(NodeClient.prototype, "flush").mockImplementation(
+      () => new Promise(resolve => setTimeout(() => resolve(true), 2_000)),
+    );
+    try {
+      const reporter = createErrorReporter(env());
+      let settled = false;
+      const flush = reporter!.drain().finally(() => { settled = true; });
+      await vi.advanceTimersByTimeAsync(1_001);
+      expect(settled).toBe(true);
+      await expect(flush).resolves.toBe(false);
+    } finally {
+      sdkFlush.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("never passes a URL host unsupported by the SDK to its raw-DSN error logger", () => {
+    const malformed = env("https://example!test");
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(createErrorReporter(malformed)).toBeUndefined();
+      expect(readErrorReportingConfig(malformed)).toBeUndefined();
+      expect(error).not.toHaveBeenCalled();
+    } finally { error.mockRestore(); }
   });
 });
 
@@ -127,9 +155,16 @@ describe("SentryBox error envelope on the wire", () => {
     expect(ids.size).toBe(4);
   });
 
-  it("bounds accepts on a black-hole sink, returns promptly, and stops stalled requests", async () => {
+  it.each([false, true])("bounds outstanding HTTPS requests until response closure (partial headers: %s)", async partialHeaders => {
     let count = 0;
-    const sink = createServer({ cert: ca, key: privateKey }, request => { count++; request.resume(); });
+    let burstArrived!: () => void;
+    const firstBurst = new Promise<void>(resolve => { burstArrived = resolve; });
+    const sink = createServer({ cert: ca, key: privateKey }, (request, response) => {
+      count++;
+      request.resume();
+      if (partialHeaders) response.writeHead(200).flushHeaders();
+      if (count === 16) burstArrived();
+    });
     sinks.push(sink);
     sink.listen(0, "127.0.0.1");
     await once(sink, "listening");
@@ -138,6 +173,11 @@ describe("SentryBox error envelope on the wire", () => {
     expect(reporter).toBeDefined();
     for (let i = 0; i < 100; i++) reporter!.report("api", 500);
     expect(count).toBe(0);
+    // Wait for TLS and let flushed response headers reach the SDK. The
+    // sink never ends the response body, so capacity must not reopen.
+    await firstBurst;
+    await new Promise(resolve => setTimeout(resolve, 40));
+    for (let i = 0; i < 100; i++) reporter!.report("api", 500);
     expect(await reporter!.drain()).toBe(false);
     expect(count).toBe(16);
     await new Promise<void>(resolve => sink.close(() => resolve()));

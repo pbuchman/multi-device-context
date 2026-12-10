@@ -38,6 +38,7 @@ export interface Backend {
 export type BuildServerOptions = {
   profileFetcher?: typeof fetch;
   reportError?: ReportServerError;
+  flushErrorReports?: () => Promise<boolean>;
   publicConfig: RuntimeConfig;
   verifier: AuthVerifier;
   backend: Backend;
@@ -464,7 +465,9 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
 
   app.addHook("onClose", async () => {
     readiness.close();
-    await backend.close();
+    // Fastify runs onClose after in-flight handlers finish. Keep the existing
+    // backend cleanup independent of the reporter's bounded best-effort drain.
+    await Promise.all([backend.close(), options.flushErrorReports?.().catch(() => false)]);
   });
   return app;
 }
