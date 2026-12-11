@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -211,5 +211,69 @@ it("retires only the exact accepted pilot once, denies already-issued claims, an
     await Promise.all([db.recursiveDelete(db.doc(`users/${uid}`)), db.recursiveDelete(db.doc(`users/${foreign}`)),
       db.doc(iosPilotSlotPath(uid)).delete(), db.doc(iosPilotSlotPath(foreign)).delete(), db.doc(enrollmentPath(opDigest)).delete(), db.doc(enrollmentPath(foreignDigest)).delete(),
       ...[pilotId, peerId, foreignId].flatMap(id => id ? [db.doc(iosPilotMarkerPath(id)).delete(), db.doc(proofPath(id)).delete()] : [])]);
+  }
+});
+
+
+it("captures a unique scoped enrollment without Firestore writes or exposing identifiers", async () => {
+  const uid = owner("handoff-owner"), foreign = owner("handoff-foreign");
+  const file = await approval(details(uid));
+  const result = `${file}.retirement`;
+  const store = new DeviceAccessStore(db, {} as never);
+  const own = input(), other = input();
+  const options = ["--capture-exact"];
+  let device: string | undefined, foreignDevice: string | undefined;
+  const ambiguous = db.doc(enrollmentPath(hash("other witness")));
+  const leaf = db.doc(enrollmentPath(hash(own.operationId)));
+  try {
+    refused(file, options);
+    const pilot = await store.enrollIosPilot(uid, own);
+    device = pilot.device.id;
+    foreignDevice = (await store.enrollIosPilot(foreign, other)).device.id;
+    const slot = db.doc(iosPilotSlotPath(uid));
+    const marker = db.doc(iosPilotMarkerPath(device));
+    const epoch = (await store.exchangeIosPilot(uid, device, pilot.credential)).epoch;
+    const witnessValue = (await leaf.get()).data()!;
+    const originalMarker = (await marker.get()).data()!;
+    const slots = (await slot.get()).data()!;
+    const grant = ref(uid, device), proof = db.doc(proofPath(device));
+    const peer = db.doc(iosPilotMarkerPath(foreignDevice));
+    const readpoints = [slot, marker, leaf, grant, proof, peer];
+    const original = await Promise.all(readpoints.map(async point => (await point.get()).data()));
+    await slot.set({ deviceId: null, epoch });
+    refused(file, options);
+    await slot.set(slots);
+    await marker.set({ ...originalMarker, uid: foreign });
+    refused(file, options);
+    await marker.set({ ...originalMarker, state: "retired" });
+    refused(file, options);
+    await marker.set(originalMarker);
+    await ambiguous.set({ ...witnessValue, uid: foreign });
+    refused(file, options); // Two operations must never resolve by query order.
+    await ambiguous.delete();
+    await leaf.update({ uid: foreign });
+    refused(file, options);
+    await leaf.update({ uid });
+    await expect(lstat(result)).rejects.toMatchObject({ code: "ENOENT" });
+    await symlink(file, result);
+    refused(file, options);
+    expect((await lstat(result)).isSymbolicLink()).toBe(true);
+    await rm(result);
+    expect(invoke(file, options)).toEqual({ code: 0, stdout: '{"status":"captured"}\n', stderr: "" });
+    const exact = details(uid) + witness(device, epoch, hash(own.operationId));
+    expect(await readFile(result, "utf8")).toBe(exact);
+    expect(await readFile(file, "utf8")).toBe(details(uid));
+    const info = await lstat(result);
+    expect([info.mode & 0o7777, info.uid, info.nlink]).toEqual([0o600, process.getuid?.(), 1]);
+    refused(file, options);
+    refused(result, options);
+    expect(await readFile(result, "utf8")).toBe(exact);
+    expect(await Promise.all(readpoints.map(async point => (await point.get()).data()))).toEqual(original);
+    expect(invoke(result, ["--retire-exact"])).toEqual({ code: 0, stdout: '{"status":"retired"}\n', stderr: "" });
+  } finally {
+    await Promise.all([db.recursiveDelete(db.doc(`users/${uid}`)), db.recursiveDelete(db.doc(`users/${foreign}`)),
+      db.doc(iosPilotSlotPath(uid)).delete(), db.doc(iosPilotSlotPath(foreign)).delete(), leaf.delete(),
+      db.doc(enrollmentPath(hash(other.operationId))).delete(), ambiguous.delete(),
+      ...[device, foreignDevice].flatMap(id => id ? [db.doc(iosPilotMarkerPath(id)).delete(), db.doc(proofPath(id)).delete()] : [])]);
   }
 });

@@ -71,6 +71,34 @@ scope, configuration or dependency failure; it is not evidence that counts are
 zero. Another owner's records are not checked. `eligible` is a point-in-time
 observation, not a reservation or permission to enroll.
 
+## Exact enrollment pin handoff (read-only in Firestore)
+
+Use only a four-line approval that already passed the separately authorized
+production preflight. Before allowing one enrollment, arrange an independent
+operator handoff and review the exit procedure. Immediately after the one
+approved enrollment:
+
+```sh
+node apps/server/dist/ios-pilot-operator.js "$APPROVAL_FILE" --capture-exact
+```
+
+This does not enroll, retire, or change any Firestore data. One read-only
+transaction checks the approved owner's exact slot, its matching active marker
+and `ios/own` grant, and one projected enrollment record bound to that device
+and epoch. It refuses missing, foreign, malformed, retired or ambiguous state;
+it does not read the proof, raw operation ID, original device name or user
+content. It prints only `{"status":"captured"}` upon success.
+
+The command atomically publishes the approved pins to a new sibling
+`$APPROVAL_FILE.retirement` with mode 0600; nothing is appended to the original
+file, and an existing destination (including a link) is never replaced. Independently
+check the protected sibling before use. After an interrupted capture, do not
+assume an output or hand-edit one: a hidden staging file may exist and an
+ambiguous/incomplete result must not be used. Keep this operator-only file,
+its path and contents out of Git and logs. A captured receipt is not a warrant
+to retire and does not prove the installation remains active after the
+transaction; the normal retirement command rechecks the exact state.
+
 ## Exact normal retirement
 
 Only after separate approval and an exact new enrollment, run:

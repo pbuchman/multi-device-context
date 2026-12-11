@@ -1,13 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { constants } from "node:fs";
-import { lstat, mkdtemp, open, realpath, rm } from "node:fs/promises";
+import { link, lstat, mkdtemp, open, realpath, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { applicationDefault, deleteApp, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { type Firestore, getFirestore } from "firebase-admin/firestore";
 import { emulatorAddress } from "../../../infra/emulator-address.js";
 import { DeviceAccessStore } from "./device-access.js";
-import { iosPilotSlotPath } from "./ios-pilot.js";
+import { iosPilotMarkerPath, iosPilotSlotPath } from "./ios-pilot.js";
 
 const MAX_APPROVAL = 1024;
 const HEADER = "mdc-ipad-pilot-operator-v1";
@@ -120,10 +120,64 @@ async function preflight(db: Firestore, uid: string) {
   return { status: eligible ? "eligible" as const : "blocked" as const, counts };
 }
 
+// Read exactly the current approved owner's one slot, exact marker and grant,
+// and at most two projected operation witnesses. Firestore is never mutated.
+async function captureExact(db: Firestore, uid: string): Promise<ExactEnrollment> {
+  return db.runTransaction(async tx => {
+    const slot = (await tx.get(db.doc(iosPilotSlotPath(uid)))).data();
+    const deviceId: unknown = slot?.deviceId, epoch: unknown = slot?.epoch;
+    requireSafe(slot && Object.keys(slot).length === 2 &&
+      typeof deviceId === "string" && SESSION_ID.test(deviceId) &&
+      typeof epoch === "string" && SESSION_ID.test(epoch));
+    const marker = (await tx.get(db.doc(iosPilotMarkerPath(deviceId)))).data();
+    requireSafe(marker && Object.keys(marker).length === 4 && marker.uid === uid &&
+      marker.deviceId === deviceId && marker.epoch === epoch && marker.state === "active");
+    const [grantDoc] = await tx.getAll(db.doc(`users/${uid}/devices/${deviceId}`), { fieldMask: ["platform", "mode"] });
+    const grant = grantDoc?.data();
+    requireSafe(grant?.platform === "ios" && grant.mode === "own");
+    const matches = await tx.get(db.collection("internalIosEnrollments").where("deviceId", "==", deviceId)
+      .limit(2).select("uid", "platform", "deviceId", "iosPilotEpoch"));
+    requireSafe(matches.size === 1);
+    const operation = matches.docs[0];
+    const value = operation?.data();
+    requireSafe(operation && HASH.test(operation.id) && value?.uid === uid && value.platform === "ios" &&
+      value.deviceId === deviceId && value.iosPilotEpoch === epoch);
+    return { deviceId, epoch, operationDigest: operation.id };
+  }, { readOnly: true });
+}
+
+function formatApproval(approval: Approval): string {
+  const { environment, project, uid, target } = approval;
+  return `${HEADER}\nenvironment=${environment}\nproject=${project}\nowner=${uid}\n` +
+    (target ? `device=${target.deviceId}\nepoch=${target.epoch}\nenrollmentDigest=${target.operationDigest}\n` : "");
+}
+
+// Publish only complete bytes, without replacing an earlier result or a link.
+// An interrupted process can leave a hidden staging file: it is not approval.
+async function publishCapture(path: string, initial: Approval, target: ExactEnrollment): Promise<void> {
+  requireSafe(formatApproval(await readApproval(path)) === formatApproval(initial));
+  const staging = await mkdtemp(join(dirname(path), ".pilot-handoff-"));
+  const candidate = join(staging, "handoff");
+  try {
+    const file = await open(candidate, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+    try {
+      await file.chmod(0o600);
+      await file.writeFile(formatApproval({ ...initial, target }));
+      await file.sync();
+    } finally { await file.close(); }
+    const captured = await readApproval(candidate);
+    requireSafe(formatApproval(captured) === formatApproval({ ...initial, target }));
+    requireSafe(formatApproval(await readApproval(path)) === formatApproval(initial));
+    await link(candidate, `${path}.retirement`); // Atomic exclusive publish; EEXIST fails closed.
+  } finally { await rm(staging, { recursive: true, force: true }); }
+  requireSafe(formatApproval(await readApproval(`${path}.retirement`)) === formatApproval({ ...initial, target }));
+}
+
 async function main(args: string[]) {
   const path = args[0];
-  requireSafe(path && (args.length === 1 || (args.length === 2 && args[1] === "--retire-exact")));
-  const retire = args.length === 2;
+  requireSafe(path && (args.length === 1 || (args.length === 2 && ["--retire-exact", "--capture-exact"].includes(args[1] ?? ""))));
+  const retire = args[1] === "--retire-exact";
+  const capture = args[1] === "--capture-exact";
   const approval = await readApproval(path);
   const { environment, project, uid, target } = approval;
   const emulator = environment === "emulator";
@@ -136,8 +190,8 @@ async function main(args: string[]) {
       requireSafe(process.env[variable] === undefined || process.env[variable] === project);
     }
   }
-  requireSafe(!retire || target);
-  let result: Awaited<ReturnType<typeof preflight>> | { status: "retired" };
+  requireSafe((!retire || target) && (!capture || !target));
+  let result: Awaited<ReturnType<typeof preflight>> | { status: "retired" | "captured" };
   const isolatedHome = emulator ? await mkdtemp(join(dirname(path), ".emulator-home-")) : undefined;
   try {
     if (isolatedHome) {
@@ -159,6 +213,9 @@ async function main(args: string[]) {
         const store = new DeviceAccessStore(db, getAuth(app), { run: (_operation, action) => action() });
         await store.retireIosPilot(uid, target.deviceId, target.epoch, target.operationDigest);
         result = { status: "retired" };
+      } else if (capture) {
+        await publishCapture(path, approval, await captureExact(db, uid));
+        result = { status: "captured" };
       } else result = await preflight(db, uid);
     } finally { await deleteApp(app); }
   } finally { if (isolatedHome) await rm(isolatedHome, { recursive: true, force: true }); }
