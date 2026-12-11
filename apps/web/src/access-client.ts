@@ -49,6 +49,8 @@ export class AccessClient implements AgentKeyClient {
     const response = await this.send("v2/devices");
     // Capability detection is read-only. Never replay a mutation on another route.
     const version = response.status === 404 ? "legacy" : "v2";
+    // Release the ignored 404 body without blocking the legacy read on cleanup.
+    if (version === "legacy") void response.body?.cancel().catch(() => undefined);
     const devices = AccessDeviceSchema.array().parse(await (version === "legacy" ? this.request("devices") : this.read(response)));
     this.devicesVersion = version;
     return devices;

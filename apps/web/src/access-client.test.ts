@@ -55,6 +55,19 @@ describe("passkey access client", () => {
       "/api/access/v2/devices", "/api/access/devices", "/api/access/challenges", `/api/access/challenges/${id}/complete`
     ]);
   });
+  it("releases an unused v2 not-found response before reading legacy devices", async () => {
+    const events: string[] = [];
+    const body = new ReadableStream<Uint8Array>({
+      cancel() { events.push("released v2 body"); throw new Error("Synthetic cleanup failure"); },
+    });
+    const fetcher = vi.fn(async (path: RequestInfo | URL) => {
+      events.push(String(path));
+      return path === "/api/access/v2/devices" ? new Response(body, { status: 404 }) : Response.json([device]);
+    });
+    await expect(new AccessClient(async () => "google-owner", fetcher).devices()).resolves.toEqual([device]);
+    expect(events).toEqual(["/api/access/v2/devices", "released v2 body", "/api/access/devices"]);
+  });
+
   it("does not fall back after authentication or any device mutation error", async () => {
     const unauthorized = vi.fn().mockResolvedValueOnce(new Response(null, { status: 401 }));
     await expect(new AccessClient(async () => "unknown", unauthorized).devices()).rejects.toThrow("Sign in again");
