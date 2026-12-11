@@ -65,6 +65,8 @@ final class MdcIosBootstrap: NSObject, WKScriptMessageHandlerWithReply {
     private var browser: NativeSystemBrowser?
     private var attachmentPresenter: NativeIpadSharePresenter?
     private var documentEpoch = UUID()
+    private var liveIntentEpoch = UUID()
+    private var requestedNativeView: NativeIpadLiveView?
 
     override init() {
         super.init()
@@ -77,13 +79,26 @@ final class MdcIosBootstrap: NSObject, WKScriptMessageHandlerWithReply {
 
     @objc private func suspendWrites() {
         coordinator?.suspendWrites()
-        coordinator?.suspendAttachmentSharing()
+        resetLiveDocument()
     }
 
     func documentDidChange() {
         documentEpoch = UUID()
-        coordinator?.invalidateDeliveredAttachments()
-        coordinator?.suspendAttachmentSharing()
+        resetLiveDocument()
+    }
+
+    private func resetLiveDocument() {
+        liveIntentEpoch = UUID()
+        requestedNativeView = nil
+        coordinator?.abandonLiveDocument()
+    }
+
+    private func reserveNativeView(_ view: NativeIpadLiveView, coordinator: NativeIpadSessionCoordinator) throws -> UUID {
+        if requestedNativeView != view {
+            liveIntentEpoch = UUID()
+            requestedNativeView = view
+        }
+        return try coordinator.reserveViewProjection(view)
     }
 
     private static func makeCoordinator(writeEnabled: Bool) -> NativeIpadSessionCoordinator? {
@@ -101,12 +116,13 @@ final class MdcIosBootstrap: NSObject, WKScriptMessageHandlerWithReply {
         return try? .init(origin: origin, issuer: issuer, clientID: clientID, audience: audience,
                           redirect: redirect, installationID: installation, firebase: firebase, data: data,
                           writeDriver: writeEnabled ? sdk : nil,
-                          attachmentDownloader: try? NativeAttachmentDownload(origin: origin))
+                          attachmentDownloader: try? NativeAttachmentDownload(origin: origin), liveDriver: sdk)
     }
 
     private func phasePayload() -> [String: Any] {
         var payload: [String: Any] = ["protocolVersion": 1, "phase": coordinator?.phase.rawValue ?? "unavailable"]
         if coordinator?.hasAttachmentSharing == true { payload["attachmentSharing"] = true }
+        if coordinator?.hasLiveSync == true { payload["liveSync"] = true }
         return payload
     }
 
@@ -170,24 +186,29 @@ final class MdcIosBootstrap: NSObject, WKScriptMessageHandlerWithReply {
                 }
             }
         case "contexts":
-            guard request.count == 1, let coordinator else { replyHandler(nil, "The iPad app data is unavailable."); return }
+            guard request.count == 1, let coordinator,
+                  let reservation = try? reserveNativeView(.contexts, coordinator: coordinator) else {
+                replyHandler(nil, "The iPad app data is unavailable.")
+                return
+            }
             Task { @MainActor in
                 do {
-                    try await coordinator.deliverContexts { records in
+                    try await coordinator.deliverContexts(reservation: reservation) { records in
                         replyHandler(["protocolVersion": 1, "contexts": records.map(Self.contextPayload)], nil)
                     }
                 } catch { replyHandler(nil, "The iPad app data is unavailable.") }
             }
         case "items":
             guard request.count == 2, let coordinator, let contextID = request["contextId"] as? String,
-                  UUID(uuidString: contextID)?.uuidString.lowercased() == contextID else {
+                  UUID(uuidString: contextID)?.uuidString.lowercased() == contextID,
+                  let reservation = try? reserveNativeView(.items(contextID: contextID), coordinator: coordinator) else {
                 replyHandler(nil, "The iPad app data is unavailable.")
                 return
             }
             let epoch = documentEpoch
             Task { @MainActor in
                 do {
-                    try await coordinator.deliverItems(contextID: contextID) { items in
+                    try await coordinator.deliverItems(contextID: contextID, reservation: reservation) { items in
                         guard documentEpoch == epoch else {
                             coordinator.invalidateDeliveredAttachments()
                             replyHandler(nil, "The iPad app data is unavailable.")
@@ -197,6 +218,54 @@ final class MdcIosBootstrap: NSObject, WKScriptMessageHandlerWithReply {
                     }
                 } catch { replyHandler(nil, "The iPad app data is unavailable.") }
             }
+        case "startLiveView":
+            guard let coordinator, let view = Self.liveView(request), requestedNativeView == view,
+                  let webView = message.webView, let scene = webView.window?.windowScene,
+                  scene.activationState == .foregroundActive else {
+                replyHandler(nil, "The iPad live view is unavailable.")
+                return
+            }
+            let document = documentEpoch
+            let intent = UUID()
+            liveIntentEpoch = intent  // Reserve synchronously; late Tasks cannot replace this.
+            let isCurrent: @MainActor @Sendable () -> Bool = { [weak self, weak webView, weak scene] in
+                guard let self, let webView, let scene else { return false }
+                return self.documentEpoch == document && self.liveIntentEpoch == intent
+                    && self.requestedNativeView == view && webView.window?.windowScene === scene
+                    && scene.activationState == .foregroundActive && MdcBundledDocument.allows(webView.url)
+            }
+            Task { @MainActor in
+                do {
+                    let handle = try await coordinator.startLiveView(view, foregroundActive: isCurrent)
+                    guard isCurrent() else {
+                        coordinator.stopLiveView(handle)
+                        replyHandler(nil, "The iPad live view is unavailable.")
+                        return
+                    }
+                    replyHandler(["protocolVersion": 1, "handle": handle.uuidString.lowercased(),
+                                  "freshnessMs": NativeIpadSessionCoordinator.liveFreshnessMilliseconds], nil)
+                } catch { replyHandler(nil, "The iPad live view is unavailable.") }
+            }
+        case "nextLiveChange":
+            guard request.count == 2, let coordinator, let handle = Self.liveHandle(request["handle"]) else {
+                replyHandler(nil, "The iPad live view is unavailable.")
+                return
+            }
+            Task { @MainActor in
+                do {
+                    try await coordinator.deliverLiveChange(handle) { event in
+                        replyHandler(["protocolVersion": 1, "event": event.rawValue,
+                                      "freshnessMs": event == .unavailable ? 0 : NativeIpadSessionCoordinator.liveFreshnessMilliseconds], nil)
+                    }
+                } catch { replyHandler(nil, "The iPad live view is unavailable.") }
+            }
+        case "stopLiveView":
+            guard request.count == 2, let handle = Self.liveHandle(request["handle"]) else {
+                replyHandler(nil, "The iPad live view is unavailable.")
+                return
+            }
+            coordinator?.stopLiveView(handle)
+            replyHandler(["protocolVersion": 1, "stopped": true], nil)
         case "shareAttachment":
             guard request.count == 3, let coordinator, coordinator.canRequestAttachmentSharing,
                   let contextID = request["contextId"] as? String, let itemID = request["itemId"] as? String,
@@ -247,6 +316,21 @@ final class MdcIosBootstrap: NSObject, WKScriptMessageHandlerWithReply {
             replyHandler(nil, "The iPad app bridge is unavailable.")
         }
     }
+    private static func liveHandle(_ raw: Any?) -> UUID? {
+        guard let raw = raw as? String, let handle = UUID(uuidString: raw), handle.uuidString.lowercased() == raw else { return nil }
+        return handle
+    }
+
+    private static func liveView(_ request: [String: Any]) -> NativeIpadLiveView? {
+        switch request["view"] as? String {
+        case "contexts" where request.count == 2: return .contexts
+        case "items" where request.count == 3:
+            guard let id = request["contextId"] as? String, liveHandle(id) != nil else { return nil }
+            return .items(contextID: id)
+        default: return nil
+        }
+    }
+
     private static func writeCommand(_ fields: [String: Any]) -> NativeFirebaseWriteCommand? {
         guard let kind = fields["kind"] as? String, let contextID = fields["contextId"] as? String else { return nil }
         switch kind {

@@ -205,6 +205,73 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
     }
 }
 
+extension NativeFirebaseSDKAdapter: NativeIpadLiveDriver {
+    func validateParent(scope: NativeIpadLiveScope, view: NativeIpadLiveView) async throws {
+        try scope.requireCurrent()
+        guard case let .items(contextID) = view else { return }
+        guard UUID(uuidString: contextID)?.uuidString.lowercased() == contextID else {
+            throw NativeFirebaseDataSession.Failure.invalidScope
+        }
+        let parent = firestore.collection("users").document(scope.uid).collection("contexts")
+            .document(contextID)
+        let snapshot = try await parent.getDocument(source: .server)
+        try scope.requireCurrent()
+        try requireServer(snapshot.metadata)
+        guard snapshot.exists else { throw NativeFirebaseDataSession.Failure.invalidScope }
+        let record = try context(snapshot)
+        guard record.id == contextID, scope.mode != .own || record.originDeviceID == scope.deviceID else {
+            throw NativeFirebaseDataSession.Failure.invalidScope
+        }
+    }
+
+    func listen(
+        scope: NativeIpadLiveScope, view: NativeIpadLiveView,
+        emit: @escaping @MainActor @Sendable (NativeIpadLiveSignal) -> Void
+    ) async throws -> NativeIpadLiveRegistration {
+        try scope.requireCurrent()
+        let contexts = firestore.collection("users").document(scope.uid).collection("contexts")
+        let filtered: Query
+        switch view {
+        case .contexts:
+            let active = contexts.whereField("deleting", isEqualTo: false)
+            filtered = scope.mode == .own ? active.whereField("originDeviceId", isEqualTo: scope.deviceID) : active
+        case let .items(contextID):
+            guard UUID(uuidString: contextID)?.uuidString.lowercased() == contextID else {
+                throw NativeFirebaseDataSession.Failure.invalidScope
+            }
+            filtered = contexts.document(contextID).collection("items").whereField("deleting", isEqualTo: false)
+        }
+        let maximum = NativeFirebaseDataSession.maximumRecords
+        let callback: @Sendable (QuerySnapshot?, (any Error)?) -> Void = { snapshot, error in
+                // Do not decode, buffer, or hand document data to WebKit.
+                let event: NativeIpadLiveSignal
+                if error != nil || snapshot == nil {
+                    event = .unavailable
+                } else if let snapshot {
+                    let cache = snapshot.metadata.isFromCache || snapshot.documents.contains { $0.metadata.isFromCache }
+                    let pending = snapshot.metadata.hasPendingWrites || snapshot.documents.contains { $0.metadata.hasPendingWrites }
+                    event = !cache && !pending && snapshot.documents.count > maximum
+                        ? .unavailable : .snapshot(fromCache: cache, hasPendingWrites: pending)
+                } else { event = .unavailable }
+                Task { @MainActor in
+                    do { try scope.requireCurrent(); emit(event) }
+                    catch { emit(.unavailable) }
+                }
+        }
+        let registration = filtered.limit(to: maximum + 1)
+            .addSnapshotListener(includeMetadataChanges: true, listener: callback)
+        let cancellation = FirebaseLiveRegistrationBox(registration)
+        return NativeIpadLiveRegistration { cancellation.remove() }
+    }
+}
+
+@MainActor
+private final class FirebaseLiveRegistrationBox {
+    private let registration: any ListenerRegistration
+    init(_ registration: any ListenerRegistration) { self.registration = registration }
+    func remove() { registration.remove() }
+}
+
 extension NativeFirebaseSDKAdapter: NativeFirebaseWriteDriver {
     func observe(_ request: NativeFirebasePreparedWrite) async throws -> NativeFirebaseWriteObservation {
         try await observePending(request.probe)

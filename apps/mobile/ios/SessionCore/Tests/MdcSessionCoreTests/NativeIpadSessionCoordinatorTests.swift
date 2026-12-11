@@ -265,6 +265,86 @@ final class NativeIpadSessionCoordinatorTests: XCTestCase {
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: scratch.path).isEmpty)
     }
 
+    func testOlderDetailCompletionCannotReplyOrSeedShareAfterNewListIntent() async throws {
+        let scratch = try attachmentScratch()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let download = try attachmentFixture(scratch: scratch)
+        let fixture = try await fixture(failFirstConfig: false, attachmentDownloader: download)
+        await fixture.coordinator.resumeIfNeeded()
+        let parent = "22222222-2222-4222-8222-222222222222"
+        let item = "33333333-3333-4333-8333-333333333333"
+        fixture.sdk.visibleItems = [attachmentRecord(context: parent, item: item)]
+        let barrier = IpadFixtureReadBarrier()
+        fixture.sdk.itemsBarrier = { await barrier.enter() }
+        var replies = 0
+        let older = Task { @MainActor in
+            try await fixture.coordinator.deliverItems(contextID: parent) { _ in replies += 1 }
+        }
+        await barrier.awaitEntered()
+        // The newer list can be denied by the read-overlap fence; it still
+        // changes the intended view before the old read can publish.
+        try? await fixture.coordinator.deliverContexts { _ in }
+        barrier.release()
+        fixture.sdk.itemsBarrier = nil
+        do { try await older.value; XCTFail("Stale view replied") } catch { }
+        XCTAssertEqual(replies, 0)
+        do {
+            _ = try await fixture.coordinator.shareAttachment(contextID: parent, itemID: item,
+                foregroundActive: { true }) { _ in
+                    XCTFail("Stale detail repopulated share metadata")
+                    return .completed
+                }
+            XCTFail("Old attachment could be shared")
+        } catch { XCTAssertEqual(error as? NativeAttachmentDownload.Failure, .denied) }
+    }
+
+    func testLiveDetailParentDenialDoesNotSubscribeOrFallbackToContexts() async throws {
+        let fixture = try await fixture(failFirstConfig: false, liveEnabled: true)
+        await fixture.coordinator.resumeIfNeeded()
+        let parent = "22222222-2222-4222-8222-222222222222"
+        try await fixture.coordinator.deliverItems(contextID: parent) { _ in }
+        fixture.sdk.liveParentAllowed = false
+        do {
+            _ = try await fixture.coordinator.startLiveView(.items(contextID: parent), foregroundActive: { true })
+            XCTFail("Denied parent acquired a listener")
+        } catch { }
+        XCTAssertEqual(fixture.sdk.liveValidatedParents, [.items(contextID: parent)])
+        XCTAssertTrue(fixture.sdk.liveObservedViews.isEmpty)
+        do {
+            _ = try await fixture.coordinator.startLiveView(.contexts, foregroundActive: { true })
+            XCTFail("Detail folded into a broader view")
+        } catch { }
+        XCTAssertTrue(fixture.sdk.liveObservedViews.isEmpty)
+    }
+
+    func testValidLiveNotificationDoesNotCancelShareAndDirtyDeliveryWaits() async throws {
+        let scratch = try attachmentScratch()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let download = try attachmentFixture(scratch: scratch)
+        let fixture = try await fixture(failFirstConfig: false, attachmentDownloader: download, liveEnabled: true)
+        await fixture.coordinator.resumeIfNeeded()
+        let parent = "22222222-2222-4222-8222-222222222222"
+        let item = "33333333-3333-4333-8333-333333333333"
+        fixture.sdk.visibleItems = [attachmentRecord(context: parent, item: item)]
+        try await fixture.coordinator.deliverItems(contextID: parent) { _ in }
+        let handle = try await fixture.coordinator.startLiveView(.items(contextID: parent), foregroundActive: { true })
+        fixture.sdk.liveEmit?(.snapshot(fromCache: false, hasPendingWrites: false))
+        let share = try await fixture.coordinator.shareAttachment(contextID: parent, itemID: item, foregroundActive: { true }) { file in
+            try await fixture.coordinator.deliverLiveChange(handle) { XCTAssertEqual($0, .idle) }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: file.url.path))
+            XCTAssertEqual(fixture.sdk.liveCancels, 0)
+            return .cancelled
+        }
+        XCTAssertEqual(share, .cancelled)
+        try await fixture.coordinator.deliverLiveChange(handle) { XCTAssertEqual($0, .changed) }
+        try await fixture.coordinator.deliverItems(contextID: parent) { _ in }
+        XCTAssertEqual(fixture.sdk.liveObservedViews, [.items(contextID: parent)])
+        XCTAssertEqual(fixture.sdk.liveCancels, 0)
+        try await fixture.coordinator.deliverContexts { _ in }
+        XCTAssertEqual(fixture.sdk.liveCancels, 1)
+        try await fixture.coordinator.deliverLiveChange(handle) { XCTAssertEqual($0, .unavailable) }
+    }
+
     private func attachmentFixture(scratch: URL) throws -> NativeAttachmentDownload {
         try .init(origin: URL(string: "https://mdc.example.test")!, scratchRoot: scratch) { request, head, body in
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-firebase-bearer")
@@ -284,7 +364,7 @@ final class NativeIpadSessionCoordinatorTests: XCTestCase {
         return scratch
     }
 
-    private func fixture(failFirstConfig: Bool, writesEnabled: Bool = false, attachmentDownloader: NativeAttachmentDownload? = nil) async throws -> Fixture {
+    private func fixture(failFirstConfig: Bool, writesEnabled: Bool = false, attachmentDownloader: NativeAttachmentDownload? = nil, liveEnabled: Bool = false) async throws -> Fixture {
         let issuer = URL(string: "https://id.example.test/")!
         let origin = URL(string: "https://mdc.example.test")!
         let redirect = URL(string: "com.multidevicecontext.ipad://id.example.test/ios/com.multidevicecontext.ipad/callback")!
@@ -323,7 +403,8 @@ final class NativeIpadSessionCoordinatorTests: XCTestCase {
         let coordinator = NativeIpadSessionCoordinator(control: control, exchanger: exchange, activation: activation,
             resumeVault: vault, expectedDomain: "id.example.test", expectedClientID: "ios-fixture",
             expectedAudience: origin.absoluteString + "/api", expectedRedirect: redirect, installationID: "fixture-installation",
-            firebase: firebase, data: data, writeDriver: nil, attachmentDownloader: attachmentDownloader, fixtureWriter: writer, now: { clock.now })
+            firebase: firebase, data: data, writeDriver: nil, attachmentDownloader: attachmentDownloader, liveDriver: liveEnabled ? sdk : nil,
+            fixtureWriter: writer, liveInvalidation: .init(heartbeat: .milliseconds(50), freshness: .seconds(2), debounce: .milliseconds(5)), now: { clock.now })
         return .init(coordinator: coordinator, sdk: sdk, vault: vault, network: network, clock: clock)
     }
 
@@ -404,12 +485,18 @@ private actor IpadFixtureNetwork {
     func remove(_ scope: NativeInstallationVault.Scope) throws { self.data.removeValue(forKey: scope.key) }
 }
 
-@MainActor private final class IpadFixtureSDK: NativeFirebaseAuthDriver, NativeFirebaseDataDriver, NativeFirebaseWriteDriver {
+@MainActor private final class IpadFixtureSDK: NativeFirebaseAuthDriver, NativeFirebaseDataDriver, NativeFirebaseWriteDriver, NativeIpadLiveDriver {
     let grant: FirebaseVerifiedGrant
     var readWillReturn: (() -> Void)?
     var writeObservations = 0
+    var liveParentAllowed = true
+    var liveValidatedParents: [NativeIpadLiveView] = []
+    var liveObservedViews: [NativeIpadLiveView] = []
+    var liveCancels = 0
+    var liveEmit: (@MainActor @Sendable (NativeIpadLiveSignal) -> Void)?
     var visibleItems: [NativeFirebaseItem] = []
     var itemsWillReturn: (() -> Void)?
+    var itemsBarrier: (@MainActor () async -> Void)?
     init(grant: FirebaseVerifiedGrant) { self.grant = grant }
     func signIn(customToken: String) async throws -> String { grant.uid }
     func signedGrant(forcingRefresh: Bool) async throws -> FirebaseVerifiedGrant { grant }
@@ -426,8 +513,23 @@ private actor IpadFixtureNetwork {
     func readItems(scope: NativeFirebaseScope, contextID: String) async throws -> NativeFirebaseRead<NativeFirebaseItem> {
         let records = visibleItems
         itemsWillReturn?()
+        if let itemsBarrier { await itemsBarrier() }
         return .init(records: records)
     }
+    func validateParent(scope: NativeIpadLiveScope, view: NativeIpadLiveView) async throws {
+        try scope.requireCurrent()
+        liveValidatedParents.append(view)
+        guard liveParentAllowed else { throw NativeFirebaseDataSession.Failure.invalidScope }
+    }
+
+    func listen(scope: NativeIpadLiveScope, view: NativeIpadLiveView,
+                emit: @escaping @MainActor @Sendable (NativeIpadLiveSignal) -> Void) async throws -> NativeIpadLiveRegistration {
+        try scope.requireCurrent()
+        liveObservedViews.append(view)
+        liveEmit = emit
+        return NativeIpadLiveRegistration { [weak self] in self?.liveCancels += 1 }
+    }
+
     func observe(_ request: NativeFirebasePreparedWrite) async throws -> NativeFirebaseWriteObservation {
         writeObservations += 1
         throw NativeFirebaseWriteSession.Failure.denied
@@ -448,4 +550,24 @@ private actor IpadFixtureNetwork {
         return true
     }
     func clear(_ receipt: NativeFirebaseWriteReceipt, for key: String) throws { values.removeValue(forKey: key) }
+}
+
+@MainActor private final class IpadFixtureReadBarrier {
+    private var suspended: CheckedContinuation<Void, Never>?
+    private var awaiting: CheckedContinuation<Void, Never>?
+    func enter() async {
+        await withCheckedContinuation { continuation in
+            suspended = continuation
+            awaiting?.resume()
+            awaiting = nil
+        }
+    }
+    func awaitEntered() async {
+        if suspended != nil { return }
+        await withCheckedContinuation { awaiting = $0 }
+    }
+    func release() {
+        suspended?.resume()
+        suspended = nil
+    }
 }
