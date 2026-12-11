@@ -15,6 +15,7 @@ public struct CapacitorView: UIViewControllerRepresentable {
 
 final class MdcBridgeViewController: CAPBridgeViewController, WKNavigationDelegate {
     private var capacitorNavigation: (any WKNavigationDelegate)?
+    private var nativeBridge: MdcIosBootstrap?
 
     // Keep an installed iPad on the signed, bundled assets; no Cordova-style
     // persisted external snapshot is authoritative for this renderer.
@@ -35,6 +36,7 @@ final class MdcBridgeViewController: CAPBridgeViewController, WKNavigationDelega
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        nativeBridge?.documentDidChange()
         capacitorNavigation?.webView?(webView, didStartProvisionalNavigation: navigation)
     }
 
@@ -46,8 +48,10 @@ final class MdcBridgeViewController: CAPBridgeViewController, WKNavigationDelega
         webView?.navigationDelegate = self
         // A separate WebKit handler keeps the sending frame visible. A
         // Capacitor plug-in call alone does not carry frame provenance.
+        let handler = MdcIosBootstrap()
+        nativeBridge = handler
         webView?.configuration.userContentController.addScriptMessageHandler(
-            MdcIosBootstrap(), contentWorld: .page, name: "mdcIosBootstrap"
+            handler, contentWorld: .page, name: "mdcIosBootstrap"
         )
     }
 }
@@ -59,16 +63,28 @@ final class MdcIosBootstrap: NSObject, WKScriptMessageHandlerWithReply {
     )
     private let coordinator = MdcIosBootstrap.makeCoordinator(writeEnabled: MdcIosBootstrap.writesEnabled)
     private var browser: NativeSystemBrowser?
+    private var attachmentPresenter: NativeIpadSharePresenter?
+    private var documentEpoch = UUID()
 
     override init() {
         super.init()
+        try? NativeAttachmentDownload.removeAbandonedExports()
         NotificationCenter.default.addObserver(self, selector: #selector(suspendWrites),
             name: UIApplication.willResignActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(suspendWrites),
             name: UIScene.willDeactivateNotification, object: nil)
     }
 
-    @objc private func suspendWrites() { coordinator?.suspendWrites() }
+    @objc private func suspendWrites() {
+        coordinator?.suspendWrites()
+        coordinator?.suspendAttachmentSharing()
+    }
+
+    func documentDidChange() {
+        documentEpoch = UUID()
+        coordinator?.invalidateDeliveredAttachments()
+        coordinator?.suspendAttachmentSharing()
+    }
 
     private static func makeCoordinator(writeEnabled: Bool) -> NativeIpadSessionCoordinator? {
         let bundle = Bundle.main
@@ -84,11 +100,14 @@ final class MdcIosBootstrap: NSObject, WKScriptMessageHandlerWithReply {
         let data = NativeFirebaseDataSession(session: firebase, driver: sdk)
         return try? .init(origin: origin, issuer: issuer, clientID: clientID, audience: audience,
                           redirect: redirect, installationID: installation, firebase: firebase, data: data,
-                          writeDriver: writeEnabled ? sdk : nil)
+                          writeDriver: writeEnabled ? sdk : nil,
+                          attachmentDownloader: try? NativeAttachmentDownload(origin: origin))
     }
 
     private func phasePayload() -> [String: Any] {
-        ["protocolVersion": 1, "phase": coordinator?.phase.rawValue ?? "unavailable"]
+        var payload: [String: Any] = ["protocolVersion": 1, "phase": coordinator?.phase.rawValue ?? "unavailable"]
+        if coordinator?.hasAttachmentSharing == true { payload["attachmentSharing"] = true }
+        return payload
     }
 
     func userContentController(
@@ -165,12 +184,43 @@ final class MdcIosBootstrap: NSObject, WKScriptMessageHandlerWithReply {
                 replyHandler(nil, "The iPad app data is unavailable.")
                 return
             }
+            let epoch = documentEpoch
             Task { @MainActor in
                 do {
                     try await coordinator.deliverItems(contextID: contextID) { items in
+                        guard documentEpoch == epoch else {
+                            coordinator.invalidateDeliveredAttachments()
+                            replyHandler(nil, "The iPad app data is unavailable.")
+                            return
+                        }
                         replyHandler(["protocolVersion": 1, "items": items.map(Self.itemPayload)], nil)
                     }
                 } catch { replyHandler(nil, "The iPad app data is unavailable.") }
+            }
+        case "shareAttachment":
+            guard request.count == 3, let coordinator, coordinator.canRequestAttachmentSharing,
+                  let contextID = request["contextId"] as? String, let itemID = request["itemId"] as? String,
+                  UUID(uuidString: contextID)?.uuidString.lowercased() == contextID,
+                  UUID(uuidString: itemID)?.uuidString.lowercased() == itemID,
+                  let webView = message.webView, let scene = webView.window?.windowScene,
+                  scene.activationState == .foregroundActive, attachmentPresenter == nil else {
+                replyHandler(nil, "The iPad app could not share this attachment.")
+                return
+            }
+            let epoch = documentEpoch
+            let presenter = NativeIpadSharePresenter(webView: webView, scene: scene) { [weak self] url in
+                self?.documentEpoch == epoch && MdcBundledDocument.allows(url)
+            }
+            attachmentPresenter = presenter
+            Task { @MainActor in
+                defer { attachmentPresenter = nil }
+                do {
+                    let outcome = try await coordinator.shareAttachment(contextID: contextID, itemID: itemID,
+                        foregroundActive: { presenter.foregroundActive }) { try await presenter.share($0) }
+                    replyHandler(["protocolVersion": 1, "outcome": outcome.rawValue], nil)
+                } catch is CancellationError where !presenter.didHandOff {
+                    replyHandler(["protocolVersion": 1, "outcome": "cancelled"], nil)
+                } catch { replyHandler(nil, "The iPad app could not confirm sharing this attachment.") }
             }
         case "write":
             guard request.count == 2, let coordinator, let webView = message.webView, let scene = webView.window?.windowScene,
@@ -226,7 +276,7 @@ final class MdcIosBootstrap: NSObject, WKScriptMessageHandlerWithReply {
         case .text(let text): content = ["kind": "text", "text": text]
         case .code(let text): content = ["kind": "code", "text": text]
         case .attachment(let name, let contentType, let size):
-            content = ["kind": "attachment", "name": name, "contentType": contentType, "size": size]
+            content = ["kind": "attachment", "name": name, "contentType": contentType, "size": size, "shareable": record.ready]
         }
         return ["id": record.id, "contextId": record.contextID, "createdAt": record.createdAt, "content": content]
     }

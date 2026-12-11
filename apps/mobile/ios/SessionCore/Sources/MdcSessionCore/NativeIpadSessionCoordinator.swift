@@ -15,6 +15,11 @@ public final class NativeIpadSessionCoordinator {
     private let data: NativeFirebaseDataSession
     private let firebase: NativeFirebaseSession
     private let writer: NativeFirebaseWriteSession?
+    private let attachmentDownloader: NativeAttachmentDownload?
+    private var attachmentTask: Task<NativeAttachmentShareOutcome, any Error>?
+    private var activeAttachmentFile: NativeAttachmentStagedFile?
+    private var deliveredAttachments: [String: NativeFirebaseItem] = [:]
+    private var deliveredPolicy: (version: Int, mode: InstallationDevice.Mode)?
     private var writeInFlight = false
     private var installation: InstallationSessionResult?
     private var readInFlight = false
@@ -28,10 +33,18 @@ public final class NativeIpadSessionCoordinator {
     private var principalEpoch = UUID()
     private var running = false
     public private(set) var phase: NativeSessionLifecycle.State = .signedOut
+    public var canRequestAttachmentSharing: Bool {
+        guard attachmentDownloader != nil, phase == .ready, let installation, let grant = firebase.currentGrant else { return false }
+        return grant.uid == installation.uid && grant.mdcDeviceId == installation.device.id
+    }
+
+    public var hasAttachmentSharing: Bool {
+        canRequestAttachmentSharing && (nextRefresh.map { $0 > now() } ?? false)
+    }
 
     public convenience init(origin: URL, issuer: URL, clientID: String, audience: String, redirect: URL,
                 installationID: String, firebase: NativeFirebaseSession, data: NativeFirebaseDataSession,
-                writeDriver: (any NativeFirebaseWriteDriver)? = nil) throws {
+                writeDriver: (any NativeFirebaseWriteDriver)? = nil, attachmentDownloader: NativeAttachmentDownload? = nil) throws {
         guard let domain = issuer.host, issuer.absoluteString == "https://\(domain)/",
               let authorizationOrigin = URL(string: "https://\(domain)") else { throw NativeAuthorizationError.invalidConfiguration }
         _ = try NativeAuthorizationConfiguration(authorizationOrigin: authorizationOrigin, clientID: clientID,
@@ -46,7 +59,7 @@ public final class NativeIpadSessionCoordinator {
                   exchanger: NativeOidcTokenExchange { try await keys.verifySignature($0, issuer: $1) },
                   activation: activation, resumeVault: resumeVault, expectedDomain: domain, expectedClientID: clientID,
                   expectedAudience: audience, expectedRedirect: redirect, installationID: installationID,
-                  firebase: firebase, data: data, writeDriver: writeDriver)
+                  firebase: firebase, data: data, writeDriver: writeDriver, attachmentDownloader: attachmentDownloader)
     }
 
     /// Fixture injection stays inside SessionCore; App always uses the
@@ -54,14 +67,16 @@ public final class NativeIpadSessionCoordinator {
     init(control: NativeMdcControlPlane, exchanger: NativeOidcTokenExchange, activation: NativeInstallationActivation,
          resumeVault: NativeOidcResumeVault, expectedDomain: String, expectedClientID: String, expectedAudience: String,
          expectedRedirect: URL, installationID: String, firebase: NativeFirebaseSession, data: NativeFirebaseDataSession,
-         writeDriver: (any NativeFirebaseWriteDriver)?, now: @escaping @MainActor () -> Date = { Date() }) {
+         writeDriver: (any NativeFirebaseWriteDriver)?, attachmentDownloader: NativeAttachmentDownload? = nil,
+         fixtureWriter: NativeFirebaseWriteSession? = nil, now: @escaping @MainActor () -> Date = { Date() }) {
         self.control = control
         self.exchanger = exchanger
         self.activation = activation
         self.resumeVault = resumeVault
         self.data = data
         self.firebase = firebase
-        self.writer = writeDriver.map { .init(session: firebase, control: control, driver: $0) }
+        self.attachmentDownloader = attachmentDownloader
+        self.writer = fixtureWriter ?? writeDriver.map { .init(session: firebase, control: control, driver: $0) }
         self.expectedDomain = expectedDomain
         self.expectedClientID = expectedClientID
         self.expectedAudience = expectedAudience
@@ -102,7 +117,7 @@ public final class NativeIpadSessionCoordinator {
     /// this coordinator. A cleared/absent selection causes no network call.
     public func resumeIfNeeded() async {
         if let resumeTask { await resumeTask.value; return }
-        guard !running, !readInFlight, !writeInFlight else { return }
+        guard !running, !readInFlight, !writeInFlight, attachmentTask == nil else { return }
         let due = nextRefresh.map { $0 <= now() } ?? false
         guard !checkedStartup || (phase == .ready && due) else { return }
         checkedStartup = true
@@ -157,6 +172,7 @@ public final class NativeIpadSessionCoordinator {
             issuer: tokens.identity.issuer.absoluteString, clientID: tokens.clientID,
             owner: tokens.identity.mdcUID, installation: installationID)
         try await activation.activate(tokens: tokens, scope: scope, deviceName: "iPad", expectedDeviceID: expectedDeviceID) { [self] installation, device in
+            discardStaleDeliveredAttachments(for: device)
             try data.activate(installation: installation, verifiedDevice: device)
             self.installation = installation
         }
@@ -176,6 +192,8 @@ public final class NativeIpadSessionCoordinator {
         checkedStartup = true
         nextRefresh = nil
         phase = .signedOut
+        invalidateDeliveredAttachments()
+        suspendAttachmentSharing()
         writer?.invalidate()
         data.invalidate()
         installation = nil
@@ -191,11 +209,31 @@ public final class NativeIpadSessionCoordinator {
     }
 
     public func deliverContexts(_ deliver: @MainActor ([NativeFirebaseContext]) -> Void) async throws {
-        try await authorizedRead({ try await self.data.refreshContexts() }, deliver: deliver)
+        try await authorizedRead({ try await self.data.refreshContexts() }) { records, _ in deliver(records) }
     }
 
     public func deliverItems(contextID: String, _ deliver: @MainActor ([NativeFirebaseItem]) -> Void) async throws {
-        try await authorizedRead({ try await self.data.refreshItems(contextID: contextID) }, deliver: deliver)
+        // A new detail request invalidates the previously displayed list.
+        invalidateDeliveredAttachments()
+        try await authorizedRead({ try await self.data.refreshItems(contextID: contextID) }) { items, policy in
+            deliveredPolicy = (policy.version, policy.mode)
+            deliveredAttachments = Dictionary(uniqueKeysWithValues: items.compactMap { item in
+                guard item.ready, case .attachment = item.content else { return nil }
+                return (item.id, item)
+            })
+            deliver(items)
+        }
+    }
+
+    public func invalidateDeliveredAttachments() {
+        deliveredAttachments.removeAll()
+        deliveredPolicy = nil
+    }
+
+    private func discardStaleDeliveredAttachments(for device: InstallationDevice) {
+        if let deliveredPolicy, deliveredPolicy.version != device.version || deliveredPolicy.mode != device.mode {
+            invalidateDeliveredAttachments()
+        }
     }
 
     public func suspendWrites() { writer?.invalidate() }
@@ -211,7 +249,7 @@ public final class NativeIpadSessionCoordinator {
         let principal = principalEpoch
         try await requireFreshProtectedSession(principal)
         let attempt = generation
-        guard principalEpoch == principal, phase == .ready, let installation, let writer, !readInFlight, !writeInFlight, foregroundActive() else {
+        guard principalEpoch == principal, phase == .ready, let installation, let writer, !readInFlight, !writeInFlight, attachmentTask == nil, foregroundActive() else {
             throw NativeSessionLifecycle.Failure.stale
         }
         writeInFlight = true
@@ -231,12 +269,97 @@ public final class NativeIpadSessionCoordinator {
         }
     }
 
+    public func suspendAttachmentSharing() {
+        attachmentTask?.cancel()
+        try? activeAttachmentFile?.cleanup()
+    }
+
+    /// The attachment URL is handed only to the same foreground native
+    /// presenter and never returned as data from the renderer bridge.
+    public func shareAttachment(
+        contextID: String, itemID: String,
+        foregroundActive: @escaping @MainActor () -> Bool,
+        present: @escaping @MainActor (NativeAttachmentStagedFile) async throws -> NativeAttachmentShareOutcome
+    ) async throws -> NativeAttachmentShareOutcome {
+        guard NativeFirebaseIdentifiers.uuid(contextID), NativeFirebaseIdentifiers.uuid(itemID),
+              canRequestAttachmentSharing, let attachmentDownloader, foregroundActive() else { throw NativeAttachmentDownload.Failure.unavailable }
+        guard let delivered = deliveredAttachments[itemID], delivered.contextID == contextID else {
+            throw NativeAttachmentDownload.Failure.denied
+        }
+        let principal = principalEpoch
+        try await requireFreshProtectedSession(principal)
+        guard principalEpoch == principal, let installation, phase == .ready, attachmentTask == nil,
+              !readInFlight, !writeInFlight, foregroundActive() else { throw NativeAttachmentDownload.Failure.unavailable }
+        let attempt = generation
+        let work = Task { @MainActor [self] in
+            defer {
+                try? activeAttachmentFile?.cleanup()
+                activeAttachmentFile = nil
+            }
+            do {
+                try require(attempt)
+                guard foregroundActive() else { throw NativeAttachmentDownload.Failure.unavailable }
+                let bearer = try await firebase.deviceAuthorizationBearer()
+                try require(attempt)
+                let before = try await control.revalidate(installation: installation, firebaseBearer: bearer)
+                try require(attempt)
+                discardStaleDeliveredAttachments(for: before)
+                guard deliveredAttachments[itemID] == delivered else { throw NativeAttachmentDownload.Failure.denied }
+                try data.activate(installation: installation, verifiedDevice: before)
+                let attachment = try await visibleAttachment(contextID: contextID, itemID: itemID, attempt: attempt)
+                guard attachment == delivered, deliveredAttachments[itemID] == delivered, foregroundActive() else {
+                    throw NativeAttachmentDownload.Failure.denied
+                }
+                let staged = try await attachmentDownloader.download(item: attachment, bearer: bearer)
+                activeAttachmentFile = staged
+                try require(attempt)
+                guard foregroundActive() else { throw NativeAttachmentDownload.Failure.unavailable }
+                // Refetch the exact typed record and comparable authority
+                // after the transfer. No stale renderer metadata qualifies.
+                let currentBearer = try await firebase.deviceAuthorizationBearer()
+                try require(attempt)
+                let after = try await control.revalidate(installation: installation, firebaseBearer: currentBearer)
+                try require(attempt)
+                discardStaleDeliveredAttachments(for: after)
+                guard after.version == before.version, after.mode == before.mode else { throw NativeAttachmentDownload.Failure.denied }
+                try data.activate(installation: installation, verifiedDevice: after)
+                let current = try await visibleAttachment(contextID: contextID, itemID: itemID, attempt: attempt)
+                guard current == attachment else { throw NativeAttachmentDownload.Failure.denied }
+                let final = try await control.revalidate(installation: installation, firebaseBearer: currentBearer)
+                try require(attempt)
+                discardStaleDeliveredAttachments(for: final)
+                guard final.version == after.version, final.mode == after.mode,
+                      deliveredAttachments[itemID] == delivered, foregroundActive(), (nextRefresh.map { $0 > now() } ?? false) else {
+                    throw NativeAttachmentDownload.Failure.denied
+                }
+                let outcome = try await present(staged)
+                try staged.cleanup()
+                try require(attempt)
+                return outcome
+            } catch {
+                if attempt == generation, error as? NativeMdcControlPlane.Failure == .denied { try? signOut() }
+                throw error
+            }
+        }
+        attachmentTask = work
+        defer { attachmentTask = nil }
+        return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+    }
+
+    private func visibleAttachment(contextID: String, itemID: String, attempt: UUID) async throws -> NativeFirebaseItem {
+        let items = try await data.refreshItems(contextID: contextID)
+        try require(attempt)
+        guard let item = items.first(where: { $0.id == itemID && $0.contextID == contextID }),
+              item.ready, case .attachment = item.content else { throw NativeAttachmentDownload.Failure.denied }
+        return item
+    }
+
     private func authorizedRead<T: Sendable>(_ operation: @MainActor () async throws -> T,
-                                               deliver: @MainActor (T) -> Void) async throws {
+                                               deliver: @MainActor (T, InstallationDevice) -> Void) async throws {
         let principal = principalEpoch
         try await requireFreshProtectedSession(principal)
         let attempt = generation
-        guard principalEpoch == principal, phase == .ready, let installation, !readInFlight, !writeInFlight else { throw NativeSessionLifecycle.Failure.stale }
+        guard principalEpoch == principal, phase == .ready, let installation, !readInFlight, !writeInFlight, attachmentTask == nil else { throw NativeSessionLifecycle.Failure.stale }
         readInFlight = true
         defer { readInFlight = false }
         do {
@@ -246,18 +369,20 @@ public final class NativeIpadSessionCoordinator {
             try require(attempt)
             let device = try await control.revalidate(installation: installation, firebaseBearer: bearer)
             try require(attempt)
+            discardStaleDeliveredAttachments(for: device)
             try data.activate(installation: installation, verifiedDevice: device)
             let result = try await operation()
             try require(attempt)
             // Confirm scope did not shrink while the cloud read was pending.
             let current = try await control.revalidate(installation: installation, firebaseBearer: bearer)
             try require(attempt)
+            discardStaleDeliveredAttachments(for: current)
             guard current.mode == device.mode, current.version == device.version else {
                 throw NativeSessionLifecycle.Failure.stale
             }
             // Delivery to WebKit is synchronous on this same actor turn.
             // A sign-out between an async return and its reply cannot leak data.
-            deliver(result)
+            deliver(result, current)
         } catch {
             if attempt == generation {
                 data.invalidate()

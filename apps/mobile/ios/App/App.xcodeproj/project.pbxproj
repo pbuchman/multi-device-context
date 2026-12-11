@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D3F664A112973F5865066AE0 /* NativeIpadSharePresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3F664A212973F5865066AE0 /* NativeIpadSharePresenter.swift */; };
 		95F304C157FC4C2685241E89 /* NativeFirebaseSDKAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AB12DA694DC4390AE261167 /* NativeFirebaseSDKAdapter.swift */; };
 		4EFD6AA53057412BBEB06FD8 /* FirebaseCore in Frameworks */ = {isa = PBXBuildFile; productRef = DCF1411C080B4BC489CDAF62 /* FirebaseCore */; };
 		611073934743449798CAB95B /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = 2D28DBDD31514CF8A0B0283F /* FirebaseAuth */; };
@@ -25,6 +26,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		D3F664A212973F5865066AE0 /* NativeIpadSharePresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeIpadSharePresenter.swift; sourceTree = "<group>"; };
 		1AB12DA694DC4390AE261167 /* NativeFirebaseSDKAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeFirebaseSDKAdapter.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
@@ -80,6 +82,7 @@
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				9575E848302683D5004C1ED7 /* SceneDelegate.swift */,
 				1AB12DA694DC4390AE261167 /* NativeFirebaseSDKAdapter.swift */,
+				D3F664A212973F5865066AE0 /* NativeIpadSharePresenter.swift */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
 				504EC3131FED79650016851F /* Info.plist */,
@@ -180,6 +183,7 @@
 				9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */,
 				9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */,
 				95F304C157FC4C2685241E89 /* NativeFirebaseSDKAdapter.swift in Sources */,
+				D3F664A112973F5865066AE0 /* NativeIpadSharePresenter.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

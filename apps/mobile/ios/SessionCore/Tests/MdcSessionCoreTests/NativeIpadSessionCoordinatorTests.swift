@@ -100,7 +100,156 @@ final class NativeIpadSessionCoordinatorTests: XCTestCase {
         XCTAssertEqual(stats.enroll, 0)
     }
 
-    private func fixture(failFirstConfig: Bool, writesEnabled: Bool = false) async throws -> Fixture {
+    func testNativeAttachmentRequiresExactVisibleItemAndCleansAfterPresentation() async throws {
+        let scratch = try attachmentScratch()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let download = try attachmentFixture(scratch: scratch)
+        let fixture = try await fixture(failFirstConfig: false, attachmentDownloader: download)
+        await fixture.coordinator.resumeIfNeeded()
+        XCTAssertTrue(fixture.coordinator.hasAttachmentSharing)
+        let parent = "22222222-2222-4222-8222-222222222222"
+        let item = "33333333-3333-4333-8333-333333333333"
+        fixture.sdk.visibleItems = [attachmentRecord(context: parent, item: item)]
+        do {
+            _ = try await fixture.coordinator.shareAttachment(contextID: parent, itemID: item, foregroundActive: { true }) { _ in
+                XCTFail("An allowed but never presented attachment reached the Share Sheet")
+                return .completed
+            }
+            XCTFail("A native attachment request did not require prior delivery")
+        } catch { XCTAssertEqual(error as? NativeAttachmentDownload.Failure, .denied) }
+        try await fixture.coordinator.deliverItems(contextID: parent) { XCTAssertEqual($0.map(\.id), [item]) }
+        do {
+            _ = try await fixture.coordinator.shareAttachment(contextID: parent, itemID: "44444444-4444-4444-8444-444444444444",
+                foregroundActive: { true }) { _ in
+                    XCTFail("Unlisted attachment became visible")
+                    return .completed
+                }
+            XCTFail("Unknown item passed")
+        } catch { XCTAssertEqual(error as? NativeAttachmentDownload.Failure, .denied) }
+        fixture.clock.now.addTimeInterval(301)
+        XCTAssertFalse(fixture.coordinator.hasAttachmentSharing)
+        XCTAssertTrue(fixture.coordinator.canRequestAttachmentSharing)
+        let result = try await fixture.coordinator.shareAttachment(contextID: parent, itemID: item, foregroundActive: { true }) { file in
+            XCTAssertEqual(try Data(contentsOf: file.url), Data([1, 2, 3, 4]))
+            return .cancelled
+        }
+        XCTAssertEqual(result, .cancelled)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: scratch.path).isEmpty)
+    }
+
+    func testNativeAttachmentChangedDuringFetchNeverReachesShareSheet() async throws {
+        let scratch = try attachmentScratch()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let download = try attachmentFixture(scratch: scratch)
+        let fixture = try await fixture(failFirstConfig: false, attachmentDownloader: download)
+        await fixture.coordinator.resumeIfNeeded()
+        let parent = "22222222-2222-4222-8222-222222222222"
+        let item = "33333333-3333-4333-8333-333333333333"
+        fixture.sdk.visibleItems = [attachmentRecord(context: parent, item: item)]
+        try await fixture.coordinator.deliverItems(contextID: parent) { XCTAssertEqual($0.map(\.id), [item]) }
+        fixture.sdk.itemsWillReturn = { [weak sdk = fixture.sdk] in sdk?.visibleItems = [] }
+        do {
+            _ = try await fixture.coordinator.shareAttachment(contextID: parent, itemID: item, foregroundActive: { true }) { _ in
+                XCTFail("Replaced attachment reached share sheet")
+                return .completed
+            }
+            XCTFail("Stale attachment passed")
+        } catch { XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: scratch.path).isEmpty) }
+    }
+
+    func testNativeAttachmentAllowsOnePresenterAndSignOutImmediatelyRemovesStagedBytes() async throws {
+        let scratch = try attachmentScratch()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let download = try attachmentFixture(scratch: scratch)
+        let fixture = try await fixture(failFirstConfig: false, attachmentDownloader: download)
+        await fixture.coordinator.resumeIfNeeded()
+        let parent = "22222222-2222-4222-8222-222222222222"
+        let item = "33333333-3333-4333-8333-333333333333"
+        fixture.sdk.visibleItems = [attachmentRecord(context: parent, item: item)]
+        try await fixture.coordinator.deliverItems(contextID: parent) { XCTAssertEqual($0.map(\.id), [item]) }
+        do {
+            _ = try await fixture.coordinator.shareAttachment(contextID: parent, itemID: item, foregroundActive: { true }) { file in
+                XCTAssertTrue(FileManager.default.fileExists(atPath: file.url.path))
+                do {
+                    _ = try await fixture.coordinator.shareAttachment(contextID: parent, itemID: item,
+                        foregroundActive: { true }) { _ in
+                            XCTFail("Second native Share Sheet appeared")
+                            return .completed
+                        }
+                    XCTFail("Duplicate share passed")
+                } catch { XCTAssertEqual(error as? NativeAttachmentDownload.Failure, .unavailable) }
+                try fixture.coordinator.signOut()
+                XCTAssertFalse(FileManager.default.fileExists(atPath: file.url.path))
+                return .cancelled
+            }
+            XCTFail("Old presenter reported a success after sign-out")
+        } catch { XCTAssertTrue(error is CancellationError) }
+        XCTAssertFalse(fixture.coordinator.hasAttachmentSharing)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: scratch.path).isEmpty)
+    }
+
+    func testNativeAttachmentNavigationSceneLossAndChangedPolicyFencePresentation() async throws {
+        let scratch = try attachmentScratch()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let download = try attachmentFixture(scratch: scratch)
+        let fixture = try await fixture(failFirstConfig: false, attachmentDownloader: download)
+        await fixture.coordinator.resumeIfNeeded()
+        let parent = "22222222-2222-4222-8222-222222222222"
+        let item = "33333333-3333-4333-8333-333333333333"
+        fixture.sdk.visibleItems = [attachmentRecord(context: parent, item: item)]
+        try await fixture.coordinator.deliverItems(contextID: parent) { _ in }
+        fixture.coordinator.invalidateDeliveredAttachments()
+        do {
+            _ = try await fixture.coordinator.shareAttachment(contextID: parent, itemID: item, foregroundActive: { true }) { _ in
+                XCTFail("Reloaded document used an old visible item")
+                return .completed
+            }
+            XCTFail("Attachment from previous document passed")
+        } catch { XCTAssertEqual(error as? NativeAttachmentDownload.Failure, .denied) }
+        try await fixture.coordinator.deliverItems(contextID: parent) { _ in }
+        var sceneChecks = 0
+        do {
+            _ = try await fixture.coordinator.shareAttachment(contextID: parent, itemID: item, foregroundActive: {
+                sceneChecks += 1
+                return sceneChecks < 6
+            }) { _ in
+                XCTFail("Inactive originating scene received file")
+                return .completed
+            }
+            XCTFail("Inactive originating scene passed")
+        } catch { XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: scratch.path).isEmpty) }
+        XCTAssertEqual(sceneChecks, 6)
+
+        await fixture.network.advancePolicyVersion()
+        do {
+            _ = try await fixture.coordinator.shareAttachment(contextID: parent, itemID: item, foregroundActive: { true }) { _ in
+                XCTFail("Stale device policy presented file")
+                return .completed
+            }
+            XCTFail("Old attachment projection under new policy passed")
+        } catch { XCTAssertEqual(error as? NativeAttachmentDownload.Failure, .denied) }
+    }
+
+    private func attachmentFixture(scratch: URL) throws -> NativeAttachmentDownload {
+        try .init(origin: URL(string: "https://mdc.example.test")!, scratchRoot: scratch) { request, head, body in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-firebase-bearer")
+            try await head(.init(url: request.url, status: 200, length: "4", type: "application/pdf", encoding: nil))
+            try await body(Data([1, 2, 3, 4]))
+        }
+    }
+
+    private func attachmentRecord(context: String, item: String) -> NativeFirebaseItem {
+        .init(id: item, contextID: context, deviceID: "11111111-1111-4111-8111-111111111111",
+              deviceName: "iPad", createdAt: 1, ready: true, content: .attachment(name: "Fixture.pdf", contentType: "application/pdf", size: 4))
+    }
+
+    private func attachmentScratch() throws -> URL {
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false)
+        return scratch
+    }
+
+    private func fixture(failFirstConfig: Bool, writesEnabled: Bool = false, attachmentDownloader: NativeAttachmentDownload? = nil) async throws -> Fixture {
         let issuer = URL(string: "https://id.example.test/")!
         let origin = URL(string: "https://mdc.example.test")!
         let redirect = URL(string: "com.multidevicecontext.ipad://id.example.test/ios/com.multidevicecontext.ipad/callback")!
@@ -132,10 +281,14 @@ final class NativeIpadSessionCoordinatorTests: XCTestCase {
         let data = NativeFirebaseDataSession(session: firebase, driver: sdk)
         let activation = NativeInstallationActivation(control: control, recovery: recovery, firebase: firebase)
         let clock = IpadFixtureClock()
+        let writer = writesEnabled ? NativeFirebaseWriteSession(session: firebase, driver: sdk,
+            apiOrigin: origin.absoluteString, receipts: IpadFixtureReceipts()) { installation, bearer in
+                try await control.revalidate(installation: installation, firebaseBearer: bearer)
+            } : nil
         let coordinator = NativeIpadSessionCoordinator(control: control, exchanger: exchange, activation: activation,
             resumeVault: vault, expectedDomain: "id.example.test", expectedClientID: "ios-fixture",
             expectedAudience: origin.absoluteString + "/api", expectedRedirect: redirect, installationID: "fixture-installation",
-            firebase: firebase, data: data, writeDriver: writesEnabled ? sdk : nil, now: { clock.now })
+            firebase: firebase, data: data, writeDriver: nil, attachmentDownloader: attachmentDownloader, fixtureWriter: writer, now: { clock.now })
         return .init(coordinator: coordinator, sdk: sdk, vault: vault, network: network, clock: clock)
     }
 
@@ -159,6 +312,7 @@ private actor IpadFixtureNetwork {
     var refreshCount = 0
     var enrollCount = 0
     var denied = false
+    var versionChanged = false
 
     init(failFirstConfig: Bool, uid: String, deviceID: String) {
         self.failFirstConfig = failFirstConfig
@@ -182,7 +336,13 @@ private actor IpadFixtureNetwork {
                 "refresh_token": "fixture-new-refresh-\(refreshCount)", "expires_in": 300,
             ]))
         case "/api/session": return .init(status: 200, body: exchanged)
-        case "/api/device": return denied ? .init(status: 403, body: Data()) : .init(status: 200, body: device)
+        case "/api/device":
+            if denied { return .init(status: 403, body: Data()) }
+            if versionChanged, var payload = try JSONSerialization.jsonObject(with: device) as? [String: Any] {
+                payload["version"] = 2
+                return .init(status: 200, body: try JSONSerialization.data(withJSONObject: payload))
+            }
+            return .init(status: 200, body: device)
         case "/api/devices/enroll":
             enrollCount += 1
             XCTFail("Unexpected enrollment in automatic restore")
@@ -192,6 +352,7 @@ private actor IpadFixtureNetwork {
     }
 
     func revokeAccess() { denied = true }
+    func advancePolicyVersion() { versionChanged = true }
 
     func stats() -> (config: Int, refresh: Int, enroll: Int) { (configCount, refreshCount, enrollCount) }
 }
@@ -212,6 +373,8 @@ private actor IpadFixtureNetwork {
     let grant: FirebaseVerifiedGrant
     var readWillReturn: (() -> Void)?
     var writeObservations = 0
+    var visibleItems: [NativeFirebaseItem] = []
+    var itemsWillReturn: (() -> Void)?
     init(grant: FirebaseVerifiedGrant) { self.grant = grant }
     func signIn(customToken: String) async throws -> String { grant.uid }
     func signedGrant(forcingRefresh: Bool) async throws -> FirebaseVerifiedGrant { grant }
@@ -222,8 +385,14 @@ private actor IpadFixtureNetwork {
         return .init(records: [.init(id: "22222222-2222-4222-8222-222222222222", title: "Test-only context",
                                      originDeviceID: grant.mdcDeviceId, createdAt: 1, updatedAt: 2)])
     }
-    func readContext(scope: NativeFirebaseScope, contextID: String) async throws -> NativeFirebaseRead<NativeFirebaseContext> { .init(records: []) }
-    func readItems(scope: NativeFirebaseScope, contextID: String) async throws -> NativeFirebaseRead<NativeFirebaseItem> { .init(records: []) }
+    func readContext(scope: NativeFirebaseScope, contextID: String) async throws -> NativeFirebaseRead<NativeFirebaseContext> {
+        .init(records: [.init(id: contextID, title: "Test-only context", originDeviceID: grant.mdcDeviceId, createdAt: 1, updatedAt: 2)])
+    }
+    func readItems(scope: NativeFirebaseScope, contextID: String) async throws -> NativeFirebaseRead<NativeFirebaseItem> {
+        let records = visibleItems
+        itemsWillReturn?()
+        return .init(records: records)
+    }
     func observe(_ request: NativeFirebasePreparedWrite) async throws -> NativeFirebaseWriteObservation {
         writeObservations += 1
         throw NativeFirebaseWriteSession.Failure.denied
@@ -233,4 +402,15 @@ private actor IpadFixtureNetwork {
         throw NativeFirebaseWriteSession.Failure.denied
     }
 
+}
+
+@MainActor private final class IpadFixtureReceipts: NativeFirebaseWriteReceiptStorage {
+    private var values: [String: NativeFirebaseWriteReceipt] = [:]
+    func receipt(for key: String) throws -> NativeFirebaseWriteReceipt? { values[key] }
+    func reserve(_ receipt: NativeFirebaseWriteReceipt, for key: String) throws -> Bool {
+        guard values[key] == nil else { return false }
+        values[key] = receipt
+        return true
+    }
+    func clear(_ receipt: NativeFirebaseWriteReceipt, for key: String) throws { values.removeValue(forKey: key) }
 }
