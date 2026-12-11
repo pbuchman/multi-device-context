@@ -52,8 +52,8 @@ async function approval(text: string) {
   await writeFile(path, text, { flag: "wx", mode: 0o600 });
   return path;
 }
-function invoke(path: string, args: string[] = [], extra: Record<string, string> = {}) {
-  const child = spawnSync(process.execPath, [cli, path, ...args], { encoding: "utf8", timeout: 12_000,
+function invoke(path: string, args: string[] = [], extra: Record<string, string> = {}, entry = cli) {
+  const child = spawnSync(process.execPath, [entry, path, ...args], { encoding: "utf8", timeout: 12_000,
     env: { PATH: process.env.PATH ?? "", FIRESTORE_EMULATOR_HOST: `127.0.0.1:${address.port}`, ...extra } });
   if (child.error) throw child.error;
   return { code: child.status, stdout: child.stdout, stderr: child.stderr };
@@ -123,6 +123,32 @@ it("fails closed on permissive, linked, duplicate and wrong-target approvals wit
   const unsafe = join(shared, "approval.txt");
   await writeFile(unsafe, details(uid), { mode: 0o600 });
   refused(unsafe);
+});
+
+it("does not silently succeed when invoked through a symlink", async () => {
+  const link = join(built, "operator-link.mjs");
+  await symlink(cli, link);
+  const result = invoke(join(local, "absent-approval.txt"), [], {}, link);
+  expect(result).toEqual({ code: 1, stdout: "", stderr: '{"status":"refused"}\n' });
+});
+
+it.skipIf(process.platform !== "darwin")("rejects Darwin granting ACLs on the approval file and its ancestors", async () => {
+  const file = await approval(details(owner("operator-ACL")));
+  const command = (operation: string, entry: string, path: string) => {
+    const result = spawnSync("/bin/chmod", [operation, entry, path], { encoding: "utf8", timeout: 5000 });
+    expect(result.status).toBe(0);
+  };
+  const leaf = "everyone allow read,write";
+  command("+a", leaf, file);
+  const first = invoke(file);
+  command("-a", leaf, file);
+  const ancestor = dirname(file), acl = "everyone allow add_file,delete_child";
+  command("+a", acl, ancestor);
+  const second = invoke(file);
+  command("-a", acl, ancestor);
+  for (const result of [first, second]) {
+    expect(result).toEqual({ code: 1, stdout: "", stderr: '{"status":"refused"}\n' });
+  }
 });
 
 it("retires only the exact accepted pilot once, denies already-issued claims, and leaves its peer intact", async () => {

@@ -11,8 +11,12 @@ independently verified. The emulator tests do not provide that authorization.
 ## Prepare a protected approval
 
 Use a new current-operator-owned directory outside Git, mode `0700`, with no
-sharing ACLs or linked path components. The single-link regular approval file
-must be mode `0600`. Open it only in a local protected editor. Do not include
+granting ACLs or linked path components. The single-link regular approval file
+must be mode `0600`. On supported Linux and macOS, the root/operator-owned
+ancestors must not allow other users to write; only the exact root-owned sticky
+OS temporary root is exempt. Darwin grants are checked separately from mode.
+Root and this operator's UID are trusted; do not allow simultaneous same-UID
+changes to the approval or its directories. Open it only in a local protected editor. Do not include
 its contents or identifiers in command arguments, chat, logs, or shell history.
 The format is closed, line-ordered UTF-8 with a final newline. The first four
 lines are always required (placeholders below are not valid input):
@@ -76,8 +80,10 @@ node apps/server/dist/ios-pilot-operator.js "$APPROVAL_FILE" --retire-exact
 ```
 
 The command atomically rechecks the exact owner/device/epoch marker and slot,
-original enrollment record, own-only iPad grant and corresponding retained proof
-binding. Only the marker's state changes from `active` to `retired`. The command
+original enrollment record, and the trusted grant's iPad/own policy. It checks
+the stored proof's UID, epoch and digest shape; it does not prove that the raw
+original proof bytes or their original digest are unchanged. Do not fetch them.
+Only the marker's state changes from `active` to `retired`. The command
 never deletes records, opens other accounts, changes a grant or revokes an
 account-wide session. A repeat on the same unchanged exact retired target is
 idempotent. Exit `0`/`retired` is a committed marker result, not proof that a

@@ -1,7 +1,7 @@
+import { spawnSync } from "node:child_process";
 import { constants } from "node:fs";
 import { lstat, mkdtemp, open, realpath, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 import { applicationDefault, deleteApp, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { type Firestore, getFirestore } from "firebase-admin/firestore";
@@ -45,9 +45,22 @@ function parseApproval(data: string): Approval {
   } } : {}) };
 }
 
+function requireNoGrantingAcl(path: string) {
+  // Linux POSIX ACL effective group/named permissions are reflected in the
+  // checked group mask bits. Darwin extended ACLs are independent of mode.
+  requireSafe(process.platform === "linux" || process.platform === "darwin");
+  if (process.platform !== "darwin") return;
+  const probe = spawnSync("/bin/ls", ["-bdle", path], { encoding: "utf8", env: { LC_ALL: "C" }, maxBuffer: 8192, timeout: 2000 });
+  requireSafe(!probe.error && probe.status === 0 && !probe.stderr && probe.stdout.endsWith("\n"));
+  const [mode, ...entries] = probe.stdout.slice(0, -1).split("\n");
+  requireSafe(mode && /^[d-][rwxstST-]{9}/.test(mode));
+  // Permit ordinary system deny entries; reject all grants or unknown forms.
+  requireSafe(entries.every(entry => /^[ ]+\d+: (?:user|group):\S+(?: inherited)? deny [a-z_,]+$/.test(entry)));
+}
+
 async function readApproval(path: string) {
   const uid = process.getuid?.();
-  requireSafe(uid !== undefined && isAbsolute(path) && resolve(path) === path && await realpath(path) === path);
+  requireSafe(uid !== undefined && isAbsolute(path) && !/\p{Cc}/u.test(path) && resolve(path) === path && await realpath(path) === path);
   const parent = dirname(path);
   for (let directory = parent;; directory = dirname(directory)) {
     const info = await lstat(directory);
@@ -57,6 +70,7 @@ async function readApproval(path: string) {
     const stickyTemp = (directory === "/tmp" || directory === "/private/tmp") && info.uid === 0 && (info.mode & 0o7777) === 0o1777;
     requireSafe((info.mode & 0o022) === 0 || stickyTemp);
     if (directory === parent) requireSafe(info.uid === uid && (info.mode & 0o7777) === 0o700);
+    requireNoGrantingAcl(directory);
     const marker = await lstat(resolve(directory, ".git")).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "ENOENT") throw error;
     });
@@ -68,6 +82,7 @@ async function readApproval(path: string) {
     const before = await file.stat({ bigint: true });
     requireSafe(before.isFile() && before.uid === BigInt(uid) && before.nlink === 1n && (before.mode & 0o7777n) === 0o600n
       && before.size > 0n && before.size <= BigInt(MAX_APPROVAL));
+    requireNoGrantingAcl(path);
     const data = Buffer.alloc(MAX_APPROVAL + 1);
     let read = 0;
     while (read < data.length) {
@@ -151,7 +166,7 @@ async function main(args: string[]) {
   return result.status === "blocked" ? 2 : 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (import.meta.main) {
   void main(process.argv.slice(2)).then(code => { process.exitCode = code; }, () => {
     console.error(REFUSED);
     process.exitCode = 1;
