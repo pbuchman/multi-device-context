@@ -110,4 +110,4 @@ jobs:
           name: published-upgrade-report-${{ matrix.name }}
           if-no-files-found: ignore
           retention-days: 7
-          path: ${{ runner.temp }}/published-upgrade/
+          path: ${{ runner.temp }}/published-upgrade/native-update-a-to-b.json
