@@ -11,9 +11,13 @@ settings, service accounts, tokens, private keys or provisioning profiles.
 ## Fixed local input layout
 
 Use a new private workspace at a canonical absolute path outside source control,
-with no symlink path components or sharing ACLs. The current operator must own
-it and its `candidate`, `binding`, and `approval` directories, each mode `0700`.
-Do not change any inputs during assembly. All four configuration/approval files
+with no symlink path components or granting ACLs. Use an operator-private cache
+whose ancestors are owned by this operator or root and not writable by other
+users. Only the exact OS `/tmp` or `/private/tmp` root may be shared, and only
+when it is root-owned and sticky. The current operator must own the workspace
+and its `candidate`, `binding`, and `approval` directories, each mode `0700`.
+The path checks assume root and the current UID are trusted; do not allow
+another same-UID process to mutate the workspace during assembly. All four configuration/approval files
 below must be regular, single-link, mode `0600`.
 
 | Relative path | Required contents |

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Assemble an unsigned iPad-only read-only pilot from offline, independently pinned inputs."""
 
+import ctypes
+import errno
+from functools import lru_cache
 import hashlib
 import hmac
 import json
@@ -61,14 +64,88 @@ def plist_bytes(data):
     return plistlib.loads(data, dict_type=UniquePlistDict)
 
 
+@lru_cache(maxsize=1)
+def darwin_acl():
+    lib = ctypes.CDLL(None, use_errno=True)
+    pointer = ctypes.c_void_p
+    for name, args, result in (
+        ("acl_get_fd_np", [ctypes.c_int, ctypes.c_int], pointer),
+        ("acl_get_entry", [pointer, ctypes.c_int, ctypes.POINTER(pointer)], ctypes.c_int),
+        ("acl_get_tag_type", [pointer, ctypes.POINTER(ctypes.c_int)], ctypes.c_int),
+        ("acl_free", [pointer], ctypes.c_int),
+    ):
+        function = getattr(lib, name)
+        function.argtypes, function.restype = args, result
+    return lib
+
+
+def require_no_acl_grants(fd):
+    if sys.platform == "darwin":
+        lib = darwin_acl()
+        # Darwin extended ACLs can grant write without changing POSIX mode bits.
+        acl = lib.acl_get_fd_np(fd, 0x100)  # ACL_TYPE_EXTENDED
+        if not acl:
+            require(ctypes.get_errno() == errno.ENOENT)
+            return
+        try:
+            entry, selector = ctypes.c_void_p(), 0  # ACL_FIRST_ENTRY
+            while True:
+                ctypes.set_errno(0)
+                result = lib.acl_get_entry(acl, selector, ctypes.byref(entry))
+                if result == -1 and ctypes.get_errno() == errno.EINVAL:  # no remaining entries
+                    break
+                require(result == 0 and entry.value)
+                tag = ctypes.c_int()
+                require(lib.acl_get_tag_type(entry, ctypes.byref(tag)) == 0 and tag.value == 2)  # EXTENDED_DENY
+                selector = -1  # ACL_NEXT_ENTRY
+        finally:
+            lib.acl_free(acl)
+    else:
+        require(sys.platform == "linux")
+        try:
+            require(not any(name.startswith("system.posix_acl_") for name in os.listxattr(fd)))
+        except OSError as error:
+            if error.errno != errno.ENOTSUP:
+                raise
+
+
 def verify_owner(info):
     require(info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) & 0o7022 == 0)
 
 
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def approved_ancestors(path):
+    require(path.anchor == "/" and path.resolve(strict=True) == path)
+    fd = os.open("/", DIR_FLAGS)
+    current = Path("/")
+    try:
+        for part in (None, *path.parts[1:]):
+            if part is not None:
+                child = os.open(part, DIR_FLAGS, dir_fd=fd)
+                os.close(fd)
+                fd, current = child, current / part
+            info = os.fstat(fd)
+            mode = stat.S_IMODE(info.st_mode)
+            sticky = current in (Path("/tmp"), Path("/private/tmp")) and info.st_uid == 0 and mode == 0o1777
+            require(info.st_uid in (0, os.getuid()) and (mode & 0o7022 == 0 or sticky))
+            require_no_acl_grants(fd)
+            if current == path:
+                require(info.st_uid == os.getuid() and mode == 0o700)
+    finally:
+        os.close(fd)
+
+
 def directory(path, private=False):
-    info = path.lstat()
-    verify_owner(info)
-    require(stat.S_ISDIR(info.st_mode) and (not private or stat.S_IMODE(info.st_mode) == 0o700))
+    fd = os.open(path, DIR_FLAGS)
+    try:
+        info = os.fstat(fd)
+        verify_owner(info)
+        require(not private or stat.S_IMODE(info.st_mode) == 0o700)
+        require_no_acl_grants(fd)
+    finally:
+        os.close(fd)
 
 
 def file_identity(info):
@@ -85,6 +162,7 @@ def read_file(path, limit, private=False):
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as file:
         opened = os.fstat(file.fileno())
         require(file_identity(opened) == file_identity(linked))
+        require_no_acl_grants(file.fileno())
         data = file.read(limit + 1)
         after = os.fstat(file.fileno())
         require(len(data) == opened.st_size <= limit and file_identity(after) == file_identity(opened))
@@ -220,7 +298,9 @@ def require_unsigned_ios_executable(app, info):
 
 def validate_unsigned_info(app, approved):
     info = plist_bytes(read_file(app / "Info.plist", MANIFEST_LIMIT)[0])
-    require(isinstance(info, dict) and info.get("CFBundleIdentifier") == BUNDLE and info.get("UIDeviceFamily") == [2])
+    require(isinstance(info, dict) and info.get("CFBundleIdentifier") == BUNDLE)
+    family = info.get("UIDeviceFamily")
+    require(isinstance(family, list) and len(family) == 1 and type(family[0]) is int and family[0] == 2)
     require(info.get("CFBundleSupportedPlatforms") == ["iPhoneOS"] and info.get("DTPlatformName") == "iphoneos")
     require(info.get("CFBundleShortVersionString") == approved["marketingVersion"]
             and info.get("CFBundleVersion") == approved["buildNumber"] and info.get("MinimumOSVersion") == approved["minimumOS"])
@@ -233,8 +313,7 @@ def validate_unsigned_info(app, approved):
 
 def assemble(root):
     require("MDC_MOBILE_CONFIG_FIXTURE" not in os.environ)
-    require(root.is_absolute() and root.resolve(strict=True) == root)
-    directory(root, private=True)
+    approved_ancestors(root)
     for child in ("candidate", "binding", "approval"):
         directory(root / child, private=True)
     output = root / "assembled"
@@ -261,6 +340,7 @@ def assemble(root):
         verify["validate"](app, pinned_metadata)
         # Reserve a fresh output directory only after all checks. The bundle
         # becomes visible in one rename; never replace any existing output.
+        approved_ancestors(root)
         output.mkdir(mode=0o700)
         try:
             app.rename(output / "App.app")
@@ -275,7 +355,7 @@ def main():
     os.umask(0o077)
     try:
         assemble(Path(sys.argv[1]))
-    except (OSError, ValueError, UnicodeError, plistlib.InvalidFileException, TypeError, RecursionError, struct.error, ExpatError):
+    except (OSError, ValueError, UnicodeError, plistlib.InvalidFileException, TypeError, RecursionError, OverflowError, struct.error, ExpatError):
         sys.exit("Pilot assembly refused; no configuration values printed. Keep the candidate unavailable.")
     print("Unsigned read-only pilot assembled and metadata verified. Not an installable or signed release.")
 

@@ -206,6 +206,43 @@ class AssemblerTests(unittest.TestCase):
         self.private(self.trusted_path, json.dumps(self.trust).encode())
         self.invoke()
 
+    def test_oversized_xml_integer_is_refused_without_raw_value_or_workspace_traceback(self):
+        special = 3141592653589793238462643383279502884197
+        info = self.app / "Info.plist"
+        entry = f"<dict><key>integerFixture</key><integer>{special}</integer>".encode()
+        body = info.read_bytes().replace(b"<dict>", entry, 1)
+        info.write_bytes(body)
+        self.approval["bundleFiles"]["Info.plist"] = digest(body)
+        self.private(self.approved_source_path, json.dumps(self.approval).encode())
+        result = self.invoke()
+        self.assertNotIn(str(special), result.stderr)
+        self.assertNotIn(str(self.root), result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_real_number_is_not_an_exact_ipad_family_integer(self):
+        self.native["UIDeviceFamily"] = [2.0]
+        self.pin_source()
+        self.invoke()
+
+    def test_nonsticky_writable_ancestor_refuses_even_while_direct_workspace_is_private(self):
+        ancestor = self.root / "mutable-parent"
+        ancestor.mkdir()
+        ancestor.chmod(0o777)
+        workspace = ancestor / "private-room"
+        workspace.mkdir(mode=0o700)
+        for path in ("candidate", "binding", "approval"):
+            (self.root / path).rename(workspace / path)
+        self.root = workspace
+        self.output = workspace / "assembled/App.app"
+        self.invoke()
+
+    @unittest.skipUnless(sys.platform == "darwin", "Darwin extended ACL fixture")
+    def test_darwin_grant_acl_refuses_even_when_the_mode_is_private(self):
+        subprocess.run(["/bin/chmod", "+a", "everyone allow add_file,delete_child", str(self.root)],
+                       check=True, capture_output=True)
+        self.assertEqual(stat.S_IMODE(self.root.stat().st_mode), 0o700)
+        self.invoke()
+
     def test_existing_output_directory_is_never_replaced(self):
         self.output.parent.mkdir(mode=0o700)
         proof = self.output.parent / "sentinel"
