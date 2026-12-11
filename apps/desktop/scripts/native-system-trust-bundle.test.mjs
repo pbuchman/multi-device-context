@@ -139,3 +139,39 @@ test("binds the acceptance runtime expectation to the desktop manifest's exact E
   const metadata = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
   assert.equal(harness.expectedElectronVersion, metadata.devDependencies.electron);
 });
+
+test("delays the packaged trust probe and teardown until the foreground window has finished loading", async () => {
+  const expression = harness.buildElectronProbeExpression(resolve("private/probe.cjs"), "https://localhost:43210/");
+  for (const stalled of [false, true]) {
+    let tick = 0;
+    const events = [];
+    const window = {
+      isVisible: () => tick >= 2,
+      webContents: { isLoadingMainFrame: () => stalled || tick === 2 },
+    };
+    const app = {
+      whenReady: async () => {},
+      getPath: () => "owned-profile",
+      setLoginItemSettings: () => events.push("cleanup"),
+      getLoginItemSettings: () => ({ openAtLogin: false }),
+      isPackaged: true,
+    };
+    const probe = { runSystemTrustProbe: async () => { events.push("probe:" + tick); return { ok: true }; } };
+    const result = runInNewContext(expression, {
+      require: () => ({ app, BrowserWindow: { getAllWindows: () => tick ? [window] : [] } }),
+      process: {
+        versions: { electron: "fixture" },
+        getBuiltinModule: () => ({ createRequire: () => () => probe }),
+      },
+      Date: { now: () => tick * 10_000 },
+      setTimeout: callback => { tick++; callback(); },
+    });
+    if (stalled) {
+      await assert.rejects(result, /did not finish startup/u);
+      assert.deepEqual(events, ["cleanup"]);
+    } else {
+      assert.equal((await result).result.ok, true);
+      assert.deepEqual(events, ["probe:3", "cleanup"]);
+    }
+  }
+});

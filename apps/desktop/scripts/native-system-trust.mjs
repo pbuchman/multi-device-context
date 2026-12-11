@@ -324,12 +324,19 @@ export function buildElectronProbeExpression(bundlePath, url) {
     const { app, BrowserWindow } = require("electron");
     await app.whenReady();
     const windowDeadline = Date.now() + ${ELECTRON_DEADLINE_MS};
-    while (BrowserWindow.getAllWindows().length === 0 && Date.now() < windowDeadline)
-      await new Promise(resolvePromise => setTimeout(resolvePromise, 50));
-    if (BrowserWindow.getAllWindows().length === 0)
-      throw new Error("Packaged application did not finish startup");
     let result;
     try {
+      // main.ts creates a hidden window before its initial connection. As in
+      // native-smoke, allow the workspace or recovery page to finish starting
+      // before the probe can end and request an ordinary Electron quit.
+      const ready = () => {
+        const window = BrowserWindow.getAllWindows()[0];
+        return window?.isVisible() && !window.webContents.isLoadingMainFrame();
+      };
+      while (!ready()) {
+        if (Date.now() >= windowDeadline) throw new Error("Packaged application did not finish startup");
+        await new Promise(resolvePromise => setTimeout(resolvePromise, 50));
+      }
       const { createRequire: createMainRequire } = process.getBuiltinModule("module");
       const probe = createMainRequire(${JSON.stringify(bundlePath)})(${JSON.stringify(bundlePath)});
       result = await probe.runSystemTrustProbe(${JSON.stringify(url)});
