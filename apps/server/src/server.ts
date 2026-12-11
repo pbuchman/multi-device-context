@@ -23,7 +23,7 @@ import type { AuthVerifier, VerifiedIdentity } from "./auth.js";
 import { BackendNotFoundError, BackendConflictError } from "./backend-errors.js";
 import { reportUnexpected, type ReportServerError } from "./error-reporting.js";
 import {
-  IOS_WRITE_ENROLL_NEGOTIATION, IOS_WRITE_FRESH_HEADER, IOS_WRITE_PROTOCOL_HEADER, IOS_WRITE_STATUS_PATH,
+  IOS_WRITE_ENROLL_NEGOTIATION, IOS_WRITE_PROTOCOL_HEADER, IOS_WRITE_STATUS_PATH,
   IosWriteAdmissionRequestSchema, IosWriteStatusRequestSchema,
 } from "./ios-write-admission.js";
 
@@ -308,10 +308,10 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
       const result = await (negotiated
         ? options.devices.enrollIos(ios.uid, parsed.data, true)
         : options.devices.enrollIos(ios.uid, parsed.data));
-      if (negotiated && writeAdmissionCohort(ios.uid) && result.freshWriteAdmission === true) {
-        reply.header(IOS_WRITE_FRESH_HEADER, IOS_WRITE_ENROLL_NEGOTIATION);
-      }
-      return reply.code(201).send({ device: result.device, credential: result.credential });
+      const enrollment = { device: result.device, credential: result.credential };
+      return reply.code(201).send(negotiated && writeAdmissionCohort(ios.uid)
+        ? { protocolVersion: 3, ...enrollment, freshEnrollment: result.freshWriteAdmission === true }
+        : enrollment);
     }
     if (!identity) {
       if (await iosIdentity(request)) return reply.code(403).send({error:"Forbidden"});

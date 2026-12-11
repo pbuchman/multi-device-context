@@ -18,7 +18,6 @@ export const IosWriteStatusRequestSchema = IosWriteAdmissionRequestSchema.omit({
 
 export const IOS_WRITE_STATUS_PATH = "/api/device/ios-write-status";
 export const IOS_WRITE_PROTOCOL_HEADER = "x-mdc-ios-write-protocol";
-export const IOS_WRITE_FRESH_HEADER = "x-mdc-ios-write-fresh";
 export const IOS_WRITE_ENROLL_NEGOTIATION = "3";
 
 export type IosWriteAdmissionRequest = ReturnType<typeof IosWriteAdmissionRequestSchema.parse>;

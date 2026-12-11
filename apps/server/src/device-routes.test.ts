@@ -177,7 +177,7 @@ it("exposes first-write admission only to the independently enabled iPad test co
     expect((await admit(enabled,ipad,payload)).statusCode).toBe(400);
   }
   expect(admitIosWrite).not.toHaveBeenCalled();
-  const protocolHeader="x-mdc-ios-write-protocol", freshHeader="x-mdc-ios-write-fresh";
+  const protocolHeader="x-mdc-ios-write-protocol", removedFreshHeader="x-mdc-ios-write-fresh";
   const negotiate = {...ipad,[protocolHeader]:"3"};
   const enroll = (app:typeof enabled, headers:Record<string,string|string[]>) =>
     app.inject({method:"POST",url:"/api/devices/enroll",headers,payload:enrollInput});
@@ -189,21 +189,21 @@ it("exposes first-write admission only to the independently enabled iPad test co
     const ordinary = await enroll(app,headers);
     expect(ordinary.statusCode).toBe(201);
     expect(ordinary.json()).toEqual(normalEnroll);
-    expect(ordinary.headers[freshHeader]).toBeUndefined();
+    expect(ordinary.headers[removedFreshHeader]).toBeUndefined();
     expect(enrollIos).toHaveBeenLastCalledWith(uid,enrollInput);
   }
   enrollIos.mockResolvedValueOnce({...normalEnroll,freshWriteAdmission:true});
   const first = await enroll(enabled,negotiate);
   expect(first.statusCode).toBe(201);
-  expect(first.json()).toEqual(normalEnroll);
-  expect(first.headers[freshHeader]).toBe("3");
+  expect(first.json()).toEqual({protocolVersion:3,...normalEnroll,freshEnrollment:true});
+  expect(first.headers[removedFreshHeader]).toBeUndefined();
   expect(first.headers["cache-control"]).toBe("no-store");
   expect(enrollIos).toHaveBeenLastCalledWith("owner",enrollInput,true);
   // Treat the first 201 as lost; a replay cannot recreate the hint.
   const replay = await enroll(enabled,negotiate);
   expect(replay.statusCode).toBe(201);
-  expect(replay.json()).toEqual(normalEnroll);
-  expect(replay.headers[freshHeader]).toBeUndefined();
+  expect(replay.json()).toEqual({protocolVersion:3,...normalEnroll,freshEnrollment:false});
+  expect(replay.headers[removedFreshHeader]).toBeUndefined();
 
   const statusURL="/api/device/ios-write-status";
   const statusInput={deviceId:validID,credential,admissionId:admissionID};
