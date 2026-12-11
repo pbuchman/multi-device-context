@@ -21,11 +21,26 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/users/$(uid)/devices/$(request.auth.token.mdcDeviceId));
     }
 
+    function activePilot(uid) {
+      let path = /databases/$(database)/documents/internalIosPilotInstallations/$(request.auth.token.mdcDeviceId);
+      return 'mdcIosPilotEpoch' in request.auth.token && isUuid(request.auth.token.mdcIosPilotEpoch)
+        && device(uid).data.platform == 'ios' && device(uid).data.mode == 'own'
+        && exists(path) && get(path).data.keys().hasOnly(['uid', 'deviceId', 'epoch', 'state'])
+        && get(path).data.uid == uid && get(path).data.deviceId == request.auth.token.mdcDeviceId
+        && get(path).data.state == 'active' && get(path).data.epoch == request.auth.token.mdcIosPilotEpoch;
+    }
+
+    function validPilotScope(uid) {
+      let path = /databases/$(database)/documents/internalIosPilotInstallations/$(request.auth.token.mdcDeviceId);
+      return 'mdcIosPilotEpoch' in request.auth.token ? activePilot(uid)
+        : (!('platform' in device(uid).data) || device(uid).data.platform != 'ios' || !exists(path));
+    }
+
     function registered(uid) {
       return isOwner(uid)
         && 'mdcDeviceId' in request.auth.token
         && isUuid(request.auth.token.mdcDeviceId)
-        && device(uid).data.mode in ['own', 'all'];
+        && device(uid).data.mode in ['own', 'all'] && validPilotScope(uid);
     }
 
     // The pilot is read-only at the trusted installation record, not from
@@ -172,7 +187,8 @@ service cloud.firestore {
     }
     match /users/{uid}/devices/{deviceId} {
       // Public self-policy only: no secrets live here. Management uses the API.
-      allow get: if isOwner(uid) && request.auth.token.mdcDeviceId == deviceId;
+      allow get: if isOwner(uid) && request.auth.token.mdcDeviceId == deviceId
+        && isUuid(deviceId) && validPilotScope(uid);
       allow list, write: if false;
     }
     // UUID markers prevent offline clients resurrecting removed

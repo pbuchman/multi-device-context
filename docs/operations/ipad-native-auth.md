@@ -39,6 +39,28 @@ Follow the [implementation plan](../superpowers/plans/2026-12-11-ipad-native-aut
   alone is not a Firebase revocation. An editor grant and its independently
   tested runtime revocation remain distinct future work.
 
+### Own-only read-only pilot selector
+
+- The protected runtime package may select exactly one opaque canonical UID with
+  MDC_IOS_READONLY_PILOT_OWNER_UID. It must also appear in MDC_IOS_TEST_OWNER_UIDS
+  and iPad authorization must already be enabled. Absence is the default and does
+  not reclassify any existing grant. The pilot takes precedence over write-test
+  admission and only allows a new explicitly marked own installation or exact
+  replay, never an old unmarked iPad proof or a second different enrollment.
+- Protect the private installation/owner slot and epoch; never expose or copy
+  them. Use the same signed epoch and currently active durable marker for direct
+  Firestore and device-aware API/file reads. If an operator or system writes
+  all onto the pilot grant, access fails closed rather than widening or
+  silently downgrading. Native pilot account-settings/palette access is unused
+  and blocked; browser/desktop/Android and unmarked iPad policies are unchanged.
+- Under a separately reviewed and approved operator integration only, retire the
+  exact pilot marker and keep its bound slot and prior records. A retained token
+  can no longer begin protected reads. No operator endpoint or live invocation
+  is shipped by this change; exercise the exact scoped operator procedure and a
+  healthy peer before enabling real sign-in. Disabling config alone does not
+  retire Firestore access; do not remove the marker to free the slot, revoke an
+  entire account, or promise recall of a response already handed off.
+
 ## Increment acceptance
 
 - Native attachment export uses the existing scoped download endpoint at the bundle-configured HTTPS origin. Test a known file from a displayed iPad context and compare its checksum with the source after saving through the system share sheet. Test not-ready and newly unauthorized attachments, changing context, sign-out, cancellation before handoff, and removal of private temporary bytes. A file already handed to a selected destination is outside the app's control.

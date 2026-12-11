@@ -1,3 +1,4 @@
+import { iosPilotMarkerPath, iosPilotSlotPath, isActiveIosPilot } from "./ios-pilot.js";
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { AccessDeviceSchema, DeviceEnrollmentSchema, DeviceRenameSchema, IosEnrollmentSchema, IdSchema, type AccessDevice, type IosEnrollment } from "@mdc/contracts";
 import type { Auth } from "firebase-admin/auth";
@@ -12,19 +13,21 @@ import {
 export class DeviceUnauthorized extends Error { statusCode = 401; }
 export class DeviceForbidden extends Error { statusCode = 403; }
 export class DeviceContextNotFound extends Error { statusCode = 404; }
-export type DevicePrincipal = { uid: string; device: AccessDevice };
-export type DeviceIdentity = Pick<DevicePrincipal, "uid"> & { deviceId: string };
+export type DevicePrincipal = { uid: string; device: AccessDevice; iosPilotEpoch?: string };
+export type DeviceIdentity = Pick<DevicePrincipal, "uid" | "iosPilotEpoch"> & { deviceId: string };
 /** Matches Firestore's trusted installation-platform write rule. The iPad
  * login pilot never grants product mutations, even for an admitted test device. */
 export function allowsDeviceMutation(device: AccessDevice): boolean {
   return device.platform === "browser" || device.platform === "desktop" || device.platform === "android";
 }
-export const deviceIdentity = (principal: DevicePrincipal): DeviceIdentity => ({ uid: principal.uid, deviceId: principal.device.id });
+export const deviceIdentity = (principal: DevicePrincipal): DeviceIdentity => ({ uid: principal.uid, deviceId: principal.device.id, ...(principal.iosPilotEpoch ? { iosPilotEpoch: principal.iosPilotEpoch } : {}) });
 type IosEnrollmentResult = { device: AccessDevice; credential: string; freshWriteAdmission?: true };
 
 export interface DeviceAccessPort {
   enroll(uid: string, input: { name: string; platform: "browser" | "desktop" | "android" }): Promise<{ device: AccessDevice; credential: string }>;
   enrollIos?(uid: string, input: IosEnrollment, eligibleForWriteAdmission?: true): Promise<IosEnrollmentResult>;
+  enrollIosPilot?(uid: string, input: IosEnrollment): Promise<IosEnrollmentResult>;
+  exchangeIosPilot?(uid: string, id: string, credential: string): Promise<{ device: AccessDevice; epoch: string }>;
   admitIosWrite?(uid: string, input: IosWriteAdmissionRequest): Promise<IosWriteAdmissionResponse>;
   statusIosWrite?(uid: string, input: IosWriteStatusRequest): Promise<IosWriteStatusResponse>;
   exchange(uid: string, id: string, credential: string, ios?: true): Promise<AccessDevice>;
@@ -43,6 +46,12 @@ export async function assertDeviceContext(db: Firestore, identity: DeviceIdentit
   const snapshot = await (transaction ? transaction.get(ref) : ref.get());
   let device: AccessDevice;
   try { device = accessDevice(identity.deviceId, snapshot.data()); } catch { throw new DeviceUnauthorized(); }
+  if (identity.iosPilotEpoch !== undefined) {
+    const marker = db.doc(iosPilotMarkerPath(identity.deviceId));
+    if (!isActiveIosPilot(identity.uid, device, identity.iosPilotEpoch, (await (transaction ? transaction.get(marker) : marker.get())).data())) {
+      throw new DeviceUnauthorized();
+    }
+  }
   if (!context || (device.mode !== "all" && context.originDeviceId !== device.id)) throw new DeviceContextNotFound();
 }
 
@@ -65,7 +74,7 @@ export async function assertFullDevice(db: Firestore, identity: DeviceIdentity, 
   const snapshot = await transaction.get(db.doc(`users/${identity.uid}/devices/${identity.deviceId}`));
   let device: AccessDevice;
   try { device = accessDevice(identity.deviceId, snapshot.data()); } catch { throw new DeviceUnauthorized(); }
-  if (device.mode !== "all") throw new DeviceForbidden();
+  if (identity.iosPilotEpoch !== undefined || device.mode !== "all") throw new DeviceForbidden();
 }
 
 export class DeviceAccessStore implements DeviceAccessPort {
@@ -80,17 +89,26 @@ export class DeviceAccessStore implements DeviceAccessPort {
     });
     return { device: accessDevice(id, data), credential };
   }
-  async enrollIos(uid: string, input: IosEnrollment, eligibleForWriteAdmission?: true): Promise<IosEnrollmentResult> {
+  enrollIos(uid: string, input: IosEnrollment, eligibleForWriteAdmission?: true): Promise<IosEnrollmentResult> {
+    return this.enrollIosInternal(uid, input, eligibleForWriteAdmission, false);
+  }
+  enrollIosPilot(uid: string, input: IosEnrollment): Promise<IosEnrollmentResult> {
+    return this.enrollIosInternal(uid, input, undefined, true);
+  }
+  private async enrollIosInternal(uid: string, input: IosEnrollment, eligibleForWriteAdmission: true | undefined, pilot: boolean): Promise<IosEnrollmentResult> {
     const { name, operationId } = IosEnrollmentSchema.parse(input);
-    if (eligibleForWriteAdmission === true && !validAdmissionOwner(uid)) throw new DeviceForbidden();
+    if ((eligibleForWriteAdmission === true || pilot) && !validAdmissionOwner(uid)) throw new DeviceForbidden();
     // The operation ID is a high-entropy secret, retained by the device until
     // proof is durably stored. Firestore retains digests, never either capability.
     const operationRef = this.db.doc(`internalIosEnrollments/${digest(operationId).toString("hex")}`);
     const restoreProof = (id: string) => createHmac("sha256", Buffer.from(operationId, "base64url"))
       .update(JSON.stringify(["mdc-ios-device-proof-v1", uid, id])).digest("base64url");
     const freshId = randomUUID(), now = Timestamp.now();
+    const epoch = pilot ? randomUUID() : undefined;
+    const slot = pilot ? this.db.doc(iosPilotSlotPath(uid)) : undefined;
     return this.iosFirestore(() => this.db.runTransaction(async tx => {
       const prior = await tx.get(operationRef);
+      const existingSlot = slot ? (await tx.get(slot)).data() : undefined;
       if (prior.exists) {
         const previous = prior.data();
         if (previous?.uid !== uid || previous.platform !== "ios" || previous.originalName !== name ||
@@ -107,14 +125,25 @@ export class DeviceAccessStore implements DeviceAccessPort {
         try { device = accessDevice(id, deviceDoc.data()); }
         catch { throw new DeviceForbidden(); }
         if (device.platform !== "ios") throw new DeviceForbidden();
+        const priorEpoch = previous.iosPilotEpoch;
+        if (pilot) {
+          const marker = (await tx.get(this.db.doc(iosPilotMarkerPath(id)))).data();
+          if (existingSlot?.deviceId !== id || existingSlot?.epoch !== priorEpoch ||
+              secret.iosPilotEpoch !== priorEpoch || !isActiveIosPilot(uid, device, priorEpoch, marker)) throw new DeviceForbidden();
+        } else if (priorEpoch !== undefined || secret.iosPilotEpoch !== undefined) throw new DeviceForbidden();
         return {device, credential};
       }
       const credential = restoreProof(freshId);
       const data = {name, platform:"ios", mode:"own", version:1, createdAt:now, updatedAt:now};
       const proofDigest = digest(credential).toString("hex");
+      if (slot && epoch) {
+        if (existingSlot !== undefined) throw new DeviceForbidden();
+        tx.create(slot, { deviceId: freshId, epoch });
+        tx.create(this.db.doc(iosPilotMarkerPath(freshId)), { uid, deviceId: freshId, epoch, state: "active" });
+      }
       tx.create(this.db.doc(`users/${uid}/devices/${freshId}`), data);
-      tx.create(this.db.doc(`internalDeviceCredentials/${freshId}`), {uid, digest:proofDigest});
-      tx.create(operationRef, {uid, platform:"ios", originalName:name, deviceId:freshId});
+      tx.create(this.db.doc(`internalDeviceCredentials/${freshId}`), {uid, digest:proofDigest, ...(epoch ? { iosPilotEpoch: epoch } : {})});
+      tx.create(operationRef, {uid, platform:"ios", originalName:name, deviceId:freshId, ...(epoch ? { iosPilotEpoch: epoch } : {})});
       if (eligibleForWriteAdmission === true) {
         // Fresh, explicitly approved enrollment only. The replay branch above
         // does not backfill eligibility, even if a test cohort changes later.
@@ -169,7 +198,7 @@ export class DeviceAccessStore implements DeviceAccessPort {
       tx.get(this.db.doc(iosWriteAdmissionPath(deviceId))),
     ]);
     const stored = secretDoc.data();
-    if (stored?.uid !== uid || typeof stored.digest !== "string" || stored.digest.length !== 64 ||
+    if (stored?.uid !== uid || stored.iosPilotEpoch !== undefined || typeof stored.digest !== "string" || stored.digest.length !== 64 ||
         !/^[a-f0-9]{64}$/.test(stored.digest) ||
         !timingSafeEqual(Buffer.from(stored.digest, "hex"), digest(credential))) throw new DeviceForbidden();
     let device: AccessDevice;
@@ -184,7 +213,28 @@ export class DeviceAccessStore implements DeviceAccessPort {
   }
 
   async exchange(uid: string, id: string, credential: string, ios?: true): Promise<AccessDevice> {
-    return ios ? this.iosFirestore(() => this.readProof(uid, id, credential)) : this.readProof(uid, id, credential);
+    const read = async () => (await this.readProof(uid, id, credential, false)).device;
+    return ios ? this.iosFirestore(read) : read();
+  }
+  async exchangeIosPilot(uid: string, id: string, credential: string): Promise<{ device: AccessDevice; epoch: string }> {
+    return this.iosFirestore(async () => {
+      const result = await this.readProof(uid, id, credential, true);
+      if (!result.epoch) throw new DeviceForbidden();
+      return { device: result.device, epoch: result.epoch };
+    });
+  }
+  /** Operator integration only; not exposed as an application endpoint. */
+  async retireIosPilot(uid: string, deviceId: string, epoch: string): Promise<void> {
+    if (!validAdmissionOwner(uid) || !IdSchema.safeParse(deviceId).success || !IdSchema.safeParse(epoch).success) throw new DeviceForbidden();
+    return this.iosFirestore(() => this.db.runTransaction(async tx => {
+      const ref = this.db.doc(iosPilotMarkerPath(deviceId));
+      const [marker, slot] = await Promise.all([tx.get(ref), tx.get(this.db.doc(iosPilotSlotPath(uid)))]);
+      const data = marker.data();
+      if (slot.data()?.deviceId !== deviceId || slot.data()?.epoch !== epoch ||
+          data?.uid !== uid || data.deviceId !== deviceId || data.epoch !== epoch ||
+          (data.state !== "active" && data.state !== "retired")) throw new DeviceForbidden();
+      if (data.state === "active") tx.update(ref, { state: "retired" });
+    }));
   }
   private async iosFirestore<T>(call: () => Promise<T>): Promise<T> {
     try {
@@ -195,14 +245,25 @@ export class DeviceAccessStore implements DeviceAccessPort {
       throw new DependencyUnavailable();
     }
   }
-  private async readProof(uid: string, id: string, credential: string): Promise<AccessDevice> {
+  private async readProof(uid: string, id: string, credential: string, pilot: boolean): Promise<{ device: AccessDevice; epoch?: string }> {
     if (!IdSchema.safeParse(id).success || !/^[A-Za-z0-9_-]{43}$/.test(credential)) throw new DeviceUnauthorized();
     const stored = (await this.db.doc(`internalDeviceCredentials/${id}`).get()).data();
     if (stored?.uid !== uid || typeof stored.digest !== "string" || !/^[a-f0-9]{64}$/.test(stored.digest)) throw new DeviceUnauthorized();
     if (!timingSafeEqual(Buffer.from(stored.digest, "hex"), digest(credential))) throw new DeviceUnauthorized();
     const device = (await this.db.doc(`users/${uid}/devices/${id}`).get()).data();
-    try { return accessDevice(id, device); }
-    catch { throw new DeviceUnauthorized(); }
+    let access: AccessDevice;
+    try { access = accessDevice(id, device); } catch { throw new DeviceUnauthorized(); }
+    const epoch = stored.iosPilotEpoch;
+    if (!pilot) {
+      if (epoch !== undefined) throw new DeviceForbidden();
+      return { device: access };
+    }
+    const [marker, slot] = await Promise.all([
+      this.db.doc(iosPilotMarkerPath(id)).get(), this.db.doc(iosPilotSlotPath(uid)).get(),
+    ]);
+    if (slot.data()?.deviceId !== id || slot.data()?.epoch !== epoch ||
+        !isActiveIosPilot(uid, access, epoch, marker.data())) throw new DeviceForbidden();
+    return { device: access, epoch };
   }
   async authenticate(token: string): Promise<DevicePrincipal> {
     try {
@@ -210,6 +271,14 @@ export class DeviceAccessStore implements DeviceAccessPort {
       const id = IdSchema.parse(claims.mdcDeviceId);
       const snapshot = await this.io.run("device-auth-firestore", () => this.db.doc(`users/${claims.uid}/devices/${id}`).get());
       const device = accessDevice(id, snapshot.data());
+      const epoch: unknown = claims.mdcIosPilotEpoch;
+      if (device.platform === "ios" || epoch !== undefined) {
+        const marker = await this.io.run("device-auth-firestore", () => this.db.doc(iosPilotMarkerPath(id)).get());
+        if (marker.exists || epoch !== undefined) {
+          if (!isActiveIosPilot(claims.uid, device, epoch, marker.data())) throw new DeviceUnauthorized();
+          return { uid: claims.uid, device, iosPilotEpoch: epoch };
+        }
+      }
       return { uid: claims.uid, device };
     } catch (error) {
       if (error instanceof DependencyUnavailable) throw error;

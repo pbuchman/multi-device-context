@@ -10,7 +10,7 @@ const environmentKeys = [
 ];
 const errorReportingKeys = ['MDC_SENTRYBOX_DSN', 'MDC_SENTRYBOX_ORIGIN', 'MDC_SENTRYBOX_PROJECT_ID',
   'MDC_SENTRYBOX_ENVIRONMENT', 'MDC_SENTRYBOX_RELEASE'];
-const iosKeys = ['MDC_IOS_AUTH_ENABLED', 'MDC_AUTH0_IOS_CLIENT_ID', 'MDC_AUTH0_IOS_REDIRECT_URI', 'MDC_IOS_TEST_OWNER_UIDS'];
+const iosKeys = ['MDC_IOS_AUTH_ENABLED', 'MDC_AUTH0_IOS_CLIENT_ID', 'MDC_AUTH0_IOS_REDIRECT_URI', 'MDC_IOS_TEST_OWNER_UIDS', 'MDC_IOS_READONLY_PILOT_OWNER_UID'];
 const bootstrapKeys = ['schemaVersion', 'projectId', 'secretId', 'secretVersion',
   'bootstrapCredentialFile', 'runtimeDirectory', 'runtimeServiceAccount'];
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -41,8 +41,11 @@ export function parseRuntimePackage(value, bootstrap) {
   const e = value.environment;
   if (e.MDC_TRANSCRIPTION_PAUSED !== undefined && !['true', 'false'].includes(e.MDC_TRANSCRIPTION_PAUSED)) fail();
   if (e.MDC_IOS_AUTH_ENABLED !== undefined && !['true', 'false'].includes(e.MDC_IOS_AUTH_ENABLED)) fail();
+  const pilotOwner = e.MDC_IOS_READONLY_PILOT_OWNER_UID;
+  if (pilotOwner !== undefined && e.MDC_IOS_AUTH_ENABLED !== 'true') fail();
   if (e.MDC_IOS_AUTH_ENABLED === 'true') {
     const owners = e.MDC_IOS_TEST_OWNER_UIDS?.split(',') ?? [];
+    if (pilotOwner !== undefined && !owners.includes(pilotOwner)) fail();
     if (!e.MDC_AUTH0_IOS_CLIENT_ID || !/^[A-Za-z0-9_-]{1,256}$/u.test(e.MDC_AUTH0_IOS_CLIENT_ID) ||
         !e.MDC_AUTH0_DOMAIN.includes('.') || e.MDC_AUTH0_DOMAIN !== e.MDC_AUTH0_DOMAIN.toLowerCase() ||
         Buffer.byteLength(e.MDC_AUTH0_AUDIENCE, 'utf8') > 1024 || /\p{Cc}/u.test(e.MDC_AUTH0_AUDIENCE) ||

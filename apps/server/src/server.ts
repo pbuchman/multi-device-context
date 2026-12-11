@@ -30,7 +30,7 @@ import {
 export { BackendNotFoundError, BackendConflictError } from "./backend-errors.js";
 
 export interface Backend {
-  createCustomToken(uid: string, deviceId: string): Promise<string>;
+  createCustomToken(uid: string, deviceId: string, iosPilotEpoch?: string): Promise<string>;
   completeUpload(uid: string, contextId: string, itemId: string, device?: DeviceIdentity): Promise<void>;
   deleteContext(uid: string, contextId: string, device?: DeviceIdentity): Promise<void>;
   deleteItem(uid: string, contextId: string, itemId: string, device?: DeviceIdentity, deleteEmptyContext?: boolean): Promise<void>;
@@ -137,8 +137,9 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     return identity;
   };
   const iosAuth = options.iosAuth && options.iosVerifier ? options.iosAuth : undefined;
+  const pilotCohort = (uid: string) => iosAuth?.readonlyPilotOwner === uid && iosAuth.allowedOwners.has(uid);
   const iosWriteAdmissionOwners = new Set(
-    [...(options.iosWriteAdmissionTestOwners ?? [])].filter(uid => iosAuth?.allowedOwners.has(uid)),
+    [...(options.iosWriteAdmissionTestOwners ?? [])].filter(uid => iosAuth?.allowedOwners.has(uid) && !pilotCohort(uid)),
   );
   const nativeTransport = (request: FastifyRequest) => request.headers.origin === undefined && request.headers.cookie === undefined;
   const iosIdentity = async (request: FastifyRequest) => {
@@ -158,7 +159,9 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     let principal: DevicePrincipal;
     try { principal = await options.devices.authenticate(token); }
     catch (error) { if (error instanceof DependencyUnavailable) throw error; return undefined; }
-    if (principal.device.platform === "ios" && (!iosAuth?.allowedOwners.has(principal.uid) || !nativeTransport(request))) return undefined;
+    if (principal.device.platform === "ios" && (!iosAuth?.allowedOwners.has(principal.uid) || !nativeTransport(request) ||
+        (principal.iosPilotEpoch !== undefined) !== pilotCohort(principal.uid) ||
+        (principal.iosPilotEpoch !== undefined && principal.device.mode !== "own"))) return undefined;
     allowOwner(request, principal.uid);
     return principal;
   };
@@ -300,6 +303,12 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
       if (!parsed.success) return reply.code(400).send({error:"Bad Request"});
       const retry = enrollmentAttempts.take(ios.uid);
       if (retry) return reply.header("retry-after", retry).code(429).send({error:"Too Many Requests"});
+      if (pilotCohort(ios.uid)) {
+        if (!options.devices?.enrollIosPilot) return reply.code(503).send({ error: "Unavailable" });
+        const { device, credential } = await options.devices.enrollIosPilot(ios.uid, parsed.data);
+        if (device.platform !== "ios" || device.mode !== "own") return reply.code(403).send({ error: "Forbidden" });
+        return reply.code(201).send({ device, credential });
+      }
       if (!options.devices?.enrollIos) return reply.code(503).send({error:"Unavailable"});
       // Any absent, unknown or duplicate protocol version is ordinary
       // read-only enrollment, never fresh admission eligibility.
@@ -357,9 +366,15 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     }
     if (!proof) return reply.code(428).send({ error: "device_enrollment_required" });
     if (!options.devices) return reply.code(503).send({ error: "Unavailable" });
-    let device;
+    let device, epoch: string | undefined;
     try {
-      device = ios ? await options.devices.exchange(identity.uid, proof.deviceId, proof.credential, true)
+      if (ios && pilotCohort(identity.uid)) {
+        if (!options.devices.exchangeIosPilot) return reply.code(503).send({ error: "Unavailable" });
+        const pilot = await options.devices.exchangeIosPilot(identity.uid, proof.deviceId, proof.credential);
+        device = pilot.device;
+        epoch = pilot.epoch;
+        if (!IdSchema.safeParse(epoch).success || device.mode !== "own") return reply.code(403).send({ error: "Forbidden" });
+      } else device = ios ? await options.devices.exchange(identity.uid, proof.deviceId, proof.credential, true)
         : await options.devices.exchange(identity.uid, proof.deviceId, proof.credential);
     }
     catch (error) {
@@ -368,7 +383,8 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     }
     if ((device.platform === "ios") !== Boolean(ios)) return reply.code(403).send({error:"Forbidden"});
     try {
-      const customToken = await backend.createCustomToken(identity.uid, device.id);
+      const customToken = epoch === undefined ? await backend.createCustomToken(identity.uid, device.id)
+        : await backend.createCustomToken(identity.uid, device.id, epoch);
       return { uid: identity.uid, customToken, device };
     } catch {
       return reply.code(500).send({ error: "Internal Server Error" });
@@ -428,6 +444,7 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     app.get("/api/settings", async (request, reply) => {
       const identity = await authenticatedDevice(request);
       if (!identity) return reply.code(401).send({ error: "Unauthorized" });
+      if (identity.iosPilotEpoch !== undefined) return reply.code(403).send({ error: "Forbidden" });
       reply.header("cache-control", "no-store");
       return options.settings!.get(identity.uid);
     });

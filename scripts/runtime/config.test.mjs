@@ -138,7 +138,11 @@ test('iPad runtime bundle is off by default and enabled fields are atomic and ex
   const enabled = { ...x, environment: { ...x.environment, ...valid } };
   assert.deepEqual(parseRuntimePackage(x,bootstrap),x);
   assert.deepEqual(parseRuntimePackage(enabled,bootstrap),enabled);
+  const readonlyPilot = { ...enabled, environment: { ...enabled.environment, MDC_IOS_READONLY_PILOT_OWNER_UID: valid.MDC_IOS_TEST_OWNER_UIDS } };
+  assert.deepEqual(parseRuntimePackage(readonlyPilot,bootstrap),readonlyPilot);
+  assert.throws(() => parseRuntimePackage({ ...x, environment: { ...x.environment, MDC_IOS_READONLY_PILOT_OWNER_UID: valid.MDC_IOS_TEST_OWNER_UIDS } },bootstrap),/Invalid runtime package/);
   for (const override of [
+    {MDC_IOS_READONLY_PILOT_OWNER_UID:Buffer.alloc(32, 4).toString('base64url')},
     {MDC_IOS_AUTH_ENABLED:'yes'}, {MDC_IOS_TEST_OWNER_UIDS:'anonymous@example.test'},
     {MDC_AUTH0_IOS_CLIENT_ID:x.environment.MDC_AUTH0_NATIVE_CLIENT_ID},
     {MDC_AUTH0_IOS_REDIRECT_URI:valid.MDC_AUTH0_IOS_REDIRECT_URI + '?unapproved'},

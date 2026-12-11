@@ -1,3 +1,4 @@
+import { iosPilotMarkerPath } from "./ios-pilot.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { FieldValue, Timestamp, type Firestore } from "firebase-admin/firestore";
 import * as WebAuthn from "@simplewebauthn/server";
@@ -96,6 +97,8 @@ export class FirestoreAccessAdministration implements AccessAdministrationPort {
       const target = await this.db.doc(`users/${uid}/devices/${action.targetId}`).get();
       if (!target.exists) return fail(404);
       if (version !== 2 && target.data()?.platform === "ios") return fail(409);
+      if (action.action === "set-device-access" && action.mode === "all" && target.data()?.platform === "ios" &&
+          (await this.db.doc(iosPilotMarkerPath(action.targetId)).get()).exists) return fail(409);
       if (action.action === "set-device-access" && target.data()?.version !== action.expectedVersion) return fail(409);
     }
     if (action.action === "revoke-agent-key" && (await this.db.doc(`agentKeys/${action.targetId}`).get()).data()?.uid !== uid) return fail(404);
@@ -128,6 +131,8 @@ export class FirestoreAccessAdministration implements AccessAdministrationPort {
         const target = await tx.get(targetRef);
         if (!target.exists) return fail(404);
         if (version !== 2 && target.data()?.platform === "ios") return fail(409);
+        if (action.mode === "all" && target.data()?.platform === "ios" &&
+            (await tx.get(this.db.doc(iosPilotMarkerPath(action.targetId)))).exists) return fail(409);
         if (target.data()?.version !== action.expectedVersion) return fail(409);
         const changed = { mode: action.mode, version: action.expectedVersion + 1, updatedAt: changedAt };
         result = { kind: "device", device: serializeDevice(target.id, { ...target.data(), ...changed }) };

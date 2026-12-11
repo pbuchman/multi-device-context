@@ -152,3 +152,15 @@ it("requires a v2 passkey ceremony for iPad access changes and binds the wire ve
   expect(f.db.values.get(path)).toMatchObject({mode:"own",version:1});
   await expect(f.service.complete(uid,current.challengeId,{} as any,2)).resolves.toMatchObject({kind:"device",device:{platform:"ios",mode:"all",version:2}});
 });
+
+it("never widens a marked pilot, even when a v2 challenge predates the marker", async () => {
+  const f = fixture();
+  await f.enroll();
+  const path = `users/${uid}/devices/${targetId}`;
+  f.db.values.get(path)!.platform = "ios";
+  const previous = await f.service.challenge(uid, action, 2);
+  f.db.values.set("internalIosPilotInstallations/" + targetId, { uid, deviceId: targetId, epoch: targetId, state: "active" });
+  await expect(f.service.challenge(uid, action, 2)).rejects.toMatchObject({ statusCode: 409 });
+  await expect(f.service.complete(uid, previous.challengeId, {} as any, 2)).rejects.toMatchObject({ statusCode: 409 });
+  expect(f.db.values.get(path)).toMatchObject({ mode: "own", version: 1 });
+});
