@@ -57,3 +57,32 @@ it("uses the native sign-out path and does not show internal rejection details",
   expect(screen.queryByRole("heading", { name: "Signed in on this iPad" })).toBeNull();
   expect(port.signOut).toHaveBeenCalledTimes(1);
 });
+
+it("rechecks a working native session after a view reload without starting another sign-in", async () => {
+  const port = fixture("ready");
+  port.read.mockResolvedValueOnce("working");
+  render(<IosNativeGate port={port} />);
+  expect(screen.queryByRole("heading", { name: "Signed in on this iPad" })).toBeNull();
+  expect(await screen.findByRole("heading", { name: "Signed in on this iPad" }, { timeout: 2_500 })).toBeTruthy();
+  expect(port.read).toHaveBeenCalledTimes(2);
+  expect(port.signIn).not.toHaveBeenCalled();
+});
+
+it("offers Retry after bounded read-only checks when native sign-in remains in flight", async () => {
+  vi.useFakeTimers();
+  try {
+    const port = fixture("working");
+    render(<IosNativeGate port={port} />);
+    await act(async () => { await Promise.resolve(); });
+    for (let i = 0; i < 9; i++) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    }
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+    expect(port.read).toHaveBeenCalledTimes(9);
+    expect(port.signIn).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(port.read).toHaveBeenCalledTimes(9);
+  } finally {
+    vi.useRealTimers();
+  }
+});
