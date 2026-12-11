@@ -321,14 +321,29 @@ export function packagedElectronExecutable(desktopDirectory) {
 // The main process creates its hidden window before connect()/loadURL().
 // Sample from the controller: an unresolved promise in the target cannot
 // report whether startup or the network probe used up the phase deadline.
-const startupSample = `(() => {
+const startupSample = `(async () => {
   const { app, BrowserWindow } = require("electron");
   if (!app.isReady()) return "initializing";
   const window = BrowserWindow.getAllWindows()[0];
   if (!window) return "no-window";
   const contents = window.webContents;
   const url = contents.getURL();
-  const page = url.startsWith("file:") ? "recovery" : url.startsWith("https:") ? "workspace" : "initial";
+  if (contents.isCrashed()) return "crashed";
+  if (url.startsWith("file:")) {
+    // A PR points at example.invalid. The TLS check uses the main process,
+    // not window visibility; native-smoke checks the installed UI separately.
+    const { join } = process.getBuiltinModule("path");
+    const { pathToFileURL } = process.getBuiltinModule("url");
+    const recovery = pathToFileURL(join(app.getAppPath(), "dist", "resources", "recovery.html")).href;
+    if (url !== recovery) return "unexpected-document";
+    if (contents.isLoadingMainFrame()) return "recovery loading";
+    const ready = await contents.executeJavaScript(
+      'document.readyState === "complete" && !!document.getElementById("retry")'
+    );
+    return ready === true && !contents.isCrashed() && !contents.isLoadingMainFrame() && contents.getURL() === recovery
+      ? "recovery ready" : "recovery loading";
+  }
+  const page = url.startsWith("https:") ? "workspace" : "initial";
   return page + (contents.isLoadingMainFrame() ? " loading" : window.isVisible() ? " ready" : " hidden");
 })()`;
 
@@ -339,14 +354,14 @@ export async function evaluateWhenReady(inspector, expression, now = Date.now, p
     let sample;
     try {
       sample = await inspector.send("Runtime.evaluate", {
-        expression: startupSample, includeCommandLineAPI: true, returnByValue: true,
+        expression: startupSample, includeCommandLineAPI: true, awaitPromise: true, returnByValue: true,
       }, Math.min(5_000, Math.max(1, deadline - now())));
     } catch {
       throw new Error("Electron startup sample failed: " + state);
     }
     const value = sample.result?.value;
     assert(!sample.exceptionDetails && typeof value === "string" &&
-      /^(?:initializing|no-window|(?:initial|recovery|workspace) (?:loading|hidden|ready))$/u.test(value),
+      /^(?:initializing|no-window|crashed|unexpected-document|(?:initial|recovery|workspace) (?:loading|hidden|ready))$/u.test(value),
       "Invalid packaged Electron startup sample");
     state = value;
     const remaining = deadline - now();

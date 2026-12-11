@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 import * as harness from "./native-system-trust.mjs";
 
@@ -147,19 +148,20 @@ test("samples startup over short inspector calls before running the TLS probe", 
   let tick = 0;
   const window = {
     isVisible: () => tick >= 2,
-    webContents: { isLoadingMainFrame: () => tick === 2, getURL: () => "file:///private/recovery.html" },
+    webContents: { isCrashed: () => false, isLoadingMainFrame: () => tick === 2, getURL: () => "https://private.example.invalid/" },
   };
   const inspector = {
     async send(method, options, timeout) {
       assert.equal(method, "Runtime.evaluate");
-      if (options.awaitPromise) {
+      if (options.expression === expression) {
+        assert.equal(options.awaitPromise, true);
         assert.equal(options.expression, expression);
         assert.equal(tick, 3);
         assert.ok(timeout <= 45_000);
         return { result: { value: "probe" } };
       }
       assert.ok(timeout <= 5_000);
-      const value = runInNewContext(options.expression, {
+      const value = await runInNewContext(options.expression, {
         require: () => ({
           app: { isReady: () => true },
           BrowserWindow: { getAllWindows: () => tick ? [window] : [] },
@@ -175,12 +177,12 @@ test("samples startup over short inspector calls before running the TLS probe", 
 test("distinguishes stalled startup from a stalled probe without exposing URLs", async () => {
   const window = {
     isVisible: () => false,
-    webContents: { getURL: () => "file:///private/recovery.html", isLoadingMainFrame: () => false },
+    webContents: { getURL: () => "https://private.example.invalid/", isCrashed: () => false, isLoadingMainFrame: () => false },
   };
   const inspector = {
     async send(_, options) {
-      if (options.awaitPromise) throw new Error("timed out at private URL");
-      const value = runInNewContext(options.expression, {
+      if (!options.expression) throw new Error("timed out at private URL");
+      const value = await runInNewContext(options.expression, {
         require: () => ({ app: { isReady: () => true }, BrowserWindow: { getAllWindows: () => [window] } }),
       });
       return { result: { value } };
@@ -188,9 +190,9 @@ test("distinguishes stalled startup from a stalled probe without exposing URLs",
   };
   let time = 0;
   await assert.rejects(harness.evaluateWhenReady(inspector, "", () => time, async () => { time += 45_000; }),
-    { message: "Electron startup deadline: recovery hidden" });
+    { message: "Electron startup deadline: workspace hidden" });
   window.isVisible = () => true;
-  await assert.rejects(harness.evaluateWhenReady(inspector, ""), { message: "Electron TLS probe did not return: recovery ready" });
+  await assert.rejects(harness.evaluateWhenReady(inspector, ""), { message: "Electron TLS probe did not return: workspace ready" });
   inspector.send = async () => { throw new Error("stalled at private URL"); };
   await assert.rejects(harness.evaluateWhenReady(inspector, ""), { message: "Electron startup sample failed: initial" });
 });
@@ -221,5 +223,42 @@ test("an expired inspector command cannot close the shutdown channel or answer i
     assert.deepEqual(commands, ["startup", "shutdown"]);
   } finally {
     inspector.close();
+  }
+});
+
+test("only a completed, live packaged recovery document can be hidden during TLS acceptance", async () => {
+  const appRoot = resolve("private app", "app.asar");
+  const recovery = pathToFileURL(join(appRoot, "dist", "resources", "recovery.html")).href;
+  for (const { url = recovery, loading, crashed, readyState = "complete", retry = true, expected } of [
+    { expected: true }, { url: "https://example.invalid/" }, { url: recovery.replace("dist/", "") },
+    { loading: true }, { crashed: true }, { readyState: "interactive" }, { retry: false },
+  ]) {
+    let now = 0;
+    let calls = 0;
+    const webContents = {
+      getURL: () => url, isLoadingMainFrame: () => !!loading, isCrashed: () => !!crashed,
+      async executeJavaScript(source) {
+        assert.equal(url, recovery);
+        assert(!loading && !crashed);
+        return runInNewContext(source, { document: { readyState, getElementById: id => (id === "retry" && retry ? {} : null) } });
+      },
+    };
+    const inspector = {
+      async send(_, options) {
+        if (options.expression === "TLS") { calls++; return { result: { value: "probe" } }; }
+        const value = await runInNewContext(options.expression, {
+          process: { getBuiltinModule: process.getBuiltinModule },
+          require: () => ({
+            app: { isReady: () => true, getAppPath: () => appRoot },
+            BrowserWindow: { getAllWindows: () => [{ isVisible: () => false, webContents }] },
+          }),
+        });
+        return { result: { value } };
+      },
+    };
+    const result = harness.evaluateWhenReady(inspector, "TLS", () => now, async () => { now += 45_000; });
+    if (expected) assert.equal((await result).result.value, "probe");
+    else await assert.rejects(result, /Electron startup deadline/u);
+    assert.equal(calls, expected ? 1 : 0);
   }
 });
