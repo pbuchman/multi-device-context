@@ -22,6 +22,8 @@ import type { AuthVerifier, VerifiedIdentity } from "./auth.js";
 
 import { BackendNotFoundError, BackendConflictError } from "./backend-errors.js";
 import { reportUnexpected, type ReportServerError } from "./error-reporting.js";
+import { IosWriteAdmissionRequestSchema } from "./ios-write-admission.js";
+
 export { BackendNotFoundError, BackendConflictError } from "./backend-errors.js";
 
 export interface Backend {
@@ -44,6 +46,9 @@ export type BuildServerOptions = {
   verifier: AuthVerifier;
   iosAuth?: IosAuthConfig;
   iosVerifier?: AuthVerifier;
+  // Deliberately injected only by isolated tests. No production config wires
+  // this separate cohort or enables the native admission ceremony.
+  iosWriteAdmissionTestOwners?: ReadonlySet<string>;
   backend: Backend;
   webDist?: string;
   agents?: AgentPort;
@@ -127,6 +132,9 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     return identity;
   };
   const iosAuth = options.iosAuth && options.iosVerifier ? options.iosAuth : undefined;
+  const iosWriteAdmissionOwners = new Set(
+    [...(options.iosWriteAdmissionTestOwners ?? [])].filter(uid => iosAuth?.allowedOwners.has(uid)),
+  );
   const nativeTransport = (request: FastifyRequest) => request.headers.origin === undefined && request.headers.cookie === undefined;
   const iosIdentity = async (request: FastifyRequest) => {
     if (!iosAuth) return undefined;
@@ -282,7 +290,10 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
       const retry = enrollmentAttempts.take(ios.uid);
       if (retry) return reply.header("retry-after", retry).code(429).send({error:"Too Many Requests"});
       if (!options.devices?.enrollIos) return reply.code(503).send({error:"Unavailable"});
-      return reply.code(201).send(await options.devices.enrollIos(ios.uid, parsed.data));
+      const eligible = iosWriteAdmissionOwners.has(ios.uid);
+      return reply.code(201).send(await (eligible
+        ? options.devices.enrollIos(ios.uid, parsed.data, true)
+        : options.devices.enrollIos(ios.uid, parsed.data)));
     }
     if (!identity) {
       if (await iosIdentity(request)) return reply.code(403).send({error:"Forbidden"});
@@ -344,6 +355,21 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     } catch {
       return reply.code(500).send({ error: "Internal Server Error" });
     }
+  });
+  app.post("/api/device/ios-write-admission", { bodyLimit: 1024 }, async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    if (!iosWriteAdmissionOwners.size) return reply.code(404).send({error:"Not Found"});
+    if (!nativeTransport(request)) return reply.code(403).send({error:"Forbidden"});
+    const ios = await iosIdentity(request);
+    if (!ios || !iosAuth?.allowedOwners.has(ios.uid) || !iosWriteAdmissionOwners.has(ios.uid)) {
+      return reply.code(403).send({error:"Forbidden"});
+    }
+    const parsed = IosWriteAdmissionRequestSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({error:"Bad Request"});
+    if (!options.devices?.admitIosWrite) return reply.code(503).send({error:"Service Unavailable"});
+    const result = await options.devices.admitIosWrite(ios.uid, parsed.data);
+    // An acknowledgment of the once-marker, never an auth token or grant.
+    return { protocolVersion: result.protocolVersion, admissionId: result.admissionId };
   });
   app.get("/api/device", async (request, reply) => {
     reply.header("cache-control", "no-store");

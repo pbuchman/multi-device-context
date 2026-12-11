@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { DeviceAccessStore } from "./device-access.js";
 
@@ -108,4 +109,103 @@ it("classifies native Firestore transport failure as retryable instead of revoke
   await expect(store.enrollIos("owner",input)).rejects.toMatchObject({statusCode:503});
   await expect(store.exchange("owner","00000000-0000-4000-8000-000000000001","a".repeat(43),true)).rejects.toMatchObject({statusCode:503});
   await expect(store.exchange("owner","00000000-0000-4000-8000-000000000001","a".repeat(43))).rejects.toThrow("synthetic transport");
+});
+
+describe("first iPad write admission", () => {
+  const operation = (byte: number) => Buffer.alloc(32, byte).toString("base64url");
+  const enroll = (n: number) => ({ name: "Fixture iPad", platform: "ios" as const, operationId: operation(n) });
+  const marker = (id: string) => `internalIosWriteAdmissions/${id}`;
+  const proof = (deviceId: string, credential: string, key: number) => ({ deviceId, credential, operationId: operation(key) });
+
+  it("only creates eligibility within an explicitly admitted fresh iPad enrollment transaction", async () => {
+    const { store, documents } = fixture();
+    const historical = await store.enrollIos("owner", enroll(10));
+    expect(documents.has(marker(historical.device.id))).toBe(false);
+    expect(await store.enrollIos("owner", enroll(10), true)).toEqual(historical);
+    expect(documents.has(marker(historical.device.id))).toBe(false);
+    await expect(store.admitIosWrite("owner", proof(historical.device.id, historical.credential, 11))).rejects.toMatchObject({ statusCode: 409 });
+
+    const current = await store.enrollIos("owner", enroll(12), true);
+    expect(documents.get(marker(current.device.id))).toMatchObject({
+      protocolVersion: 1, phase: "eligible", uid: "owner", deviceId: current.device.id, grantVersion: 1,
+    });
+    expect(await store.enrollIos("owner", enroll(12))).toEqual(current);
+    expect(documents.get(marker(current.device.id))).toMatchObject({ phase: "eligible" });
+    const android = await store.enroll("owner", { name: "Phone", platform: "android" });
+    expect(documents.has(marker(android.device.id))).toBe(false);
+    await expect(store.admitIosWrite("owner", proof(android.device.id, android.credential, 11))).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it("admits exactly one contender and re-acknowledges the winning operation after a lost response", async () => {
+    const { store, documents } = fixture();
+    const { device, credential } = await store.enrollIos("owner", enroll(13), true);
+    const before = new Map(documents);
+    const accepted = proof(device.id, credential, 14), losing = proof(device.id, credential, 15);
+    const [winner, loser] = await Promise.allSettled([
+      store.admitIosWrite("owner", accepted), store.admitIosWrite("owner", losing),
+    ]);
+    expect(winner?.status).toBe("fulfilled");
+    expect(loser).toMatchObject({ status: "rejected", reason: { statusCode: 409 } });
+    const grant = await store.admitIosWrite("owner", accepted);
+    expect(winner).toEqual({ status: "fulfilled", value: grant });
+    expect(grant).toEqual({ protocolVersion: 1, admissionId: expect.stringMatching(/^[a-f0-9-]{36}$/) });
+    expect(documents.size).toBe(before.size);
+    for (const [path, data] of before) {
+      if (path !== marker(device.id)) expect(documents.get(path)).toEqual(data);
+    }
+    const committed = documents.get(marker(device.id));
+    expect(committed).toMatchObject({ phase: "consumed", admissionId: grant.admissionId });
+    expect(JSON.stringify([...documents])).not.toContain(credential);
+    expect(JSON.stringify([...documents])).not.toContain(accepted.operationId);
+    expect(JSON.stringify([...documents])).not.toContain(losing.operationId);
+  });
+
+  it("denies missing/malformed, other-owner, rotated, and changed/revoked live grant evidence", async () => {
+    const { store, documents } = fixture();
+    const { device, credential } = await store.enrollIos("owner", enroll(16), true);
+    const path = `users/owner/devices/${device.id}`, privatePath = `internalDeviceCredentials/${device.id}`;
+    const initial = documents.get(path)!;
+    const eligible = documents.get(marker(device.id))!;
+    const secret = documents.get(privatePath)!;
+    const request = proof(device.id, credential, 17);
+    await expect(store.admitIosWrite("other", request)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(store.admitIosWrite("owner", {...request, credential: operation(99)})).rejects.toMatchObject({ statusCode: 403 });
+    documents.set(marker(device.id), { ...eligible, unused: "unknown marker field" });
+    await expect(store.admitIosWrite("owner", request)).rejects.toMatchObject({ statusCode: 409 });
+    documents.set(marker(device.id), { ...eligible, grantVersion: 3 });
+    documents.set(path, { ...initial, version: 3 });
+    await expect(store.admitIosWrite("owner", request)).rejects.toMatchObject({ statusCode: 409 });
+    documents.set(marker(device.id), eligible);
+
+    for (const changed of [{ mode: "all", version: 1 }, { mode: "own", version: 3 }, { platform: "desktop" }]) {
+      documents.set(path, {...initial, ...changed});
+      await expect(store.admitIosWrite("owner", request)).rejects.toMatchObject({ statusCode: 403 });
+      expect(documents.get(marker(device.id))).toEqual(eligible);
+    }
+    documents.set(path, initial);
+    await store.rename({ uid: "owner", deviceId: device.id }, { name: "Renamed iPad" });
+    const admitted = await store.admitIosWrite("owner", request);
+    expect(admitted.protocolVersion).toBe(1);
+
+    documents.set(path,{...initial,mode:"own",version:2});
+    await expect(store.admitIosWrite("owner",request)).rejects.toMatchObject({statusCode:403});
+    documents.set(path,initial);
+    const rotated = operation(88);
+    documents.set(privatePath,{...secret,digest:createHash("sha256").update(rotated).digest("hex")});
+    await expect(store.admitIosWrite("owner",request)).rejects.toMatchObject({statusCode:403});
+    await expect(store.admitIosWrite("owner",{...request,credential:rotated})).rejects.toMatchObject({statusCode:403});
+    documents.set(privatePath,secret);
+    documents.delete(path);
+    await expect(store.admitIosWrite("owner",request)).rejects.toMatchObject({statusCode:403});
+    expect(documents.get(marker(device.id))).toMatchObject({phase:"consumed",admissionId:admitted.admissionId});
+    await expect(store.enrollIos("owner",enroll(16),true)).rejects.toMatchObject({statusCode:403});
+    expect(documents.has(path)).toBe(false);
+  });
+
+  it("fails closed on transport loss rather than reclassifying the installation", async () => {
+    const db = { doc: () => ({}), runTransaction: async () => { throw new Error("synthetic transport"); } };
+    const store = new DeviceAccessStore(db as never, {} as never);
+    await expect(store.admitIosWrite("owner", proof("00000000-0000-4000-8000-000000000001", operation(3), 4)))
+      .rejects.toMatchObject({ statusCode: 503 });
+  });
 });

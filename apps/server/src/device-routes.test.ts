@@ -131,3 +131,59 @@ it("isolates iPad OAuth bearer, exact enrollment and proof exchange from all leg
   expect((await app.inject({url:"/api/device",headers:{authorization:"Bearer firebase"}})).json()).toEqual(iosDevice);
   expect((await disabled.inject({url:"/api/device",headers:{authorization:"Bearer firebase"}})).statusCode).toBe(401);
 });
+
+it("exposes first-write admission only to the independently enabled iPad test cohort", async () => {
+  const { backend, devices, device } = fixture();
+  const validID = "abcdef00-0000-4000-8000-000000000010";
+  const admissionID = "00000000-0000-4000-8000-000000000020";
+  const credential = Buffer.alloc(32,18).toString("base64url");
+  const enrollIos = vi.fn(async () => ({ device:{...device,id:validID,platform:"ios" as const},credential }));
+  const admitIosWrite = vi.fn(async () => ({ protocolVersion: 1 as const, admissionId: admissionID }));
+  const iosAuth = {publicConfig:{auth0:{domain:config.auth0.domain,audience:"api",
+    clientId:"ios",connection:"google-oauth2" as const},redirectUri:"com.example.ipad://callback/native"},
+    allowedOwners:new Set(["owner","another"])};
+  const options = {publicConfig:config, backend, devices:{...devices,enrollIos,admitIosWrite}, iosAuth,
+    verifier:async(token:string)=>{if(token!=="google")throw Error();return {uid:"owner",subject:"google-oauth2|synthetic",azp:"native"};},
+    iosVerifier:async(token:string)=>{
+      if(!["ipad","non-cohort","native-azp"].includes(token))throw Error();
+      return {uid:token==="non-cohort"?"another":"owner",subject:"google-oauth2|synthetic",azp:token==="native-azp"?"native":"ios"};
+    }
+  };
+  const enabled=buildServer({...options,iosWriteAdmissionTestOwners:new Set(["owner"])});
+  const disabled=buildServer(options);
+  const {iosAuth:_noIosAuth,...optionsWithoutIosAuth}=options;
+  const flagOnly=buildServer({...optionsWithoutIosAuth,iosWriteAdmissionTestOwners:new Set(["owner"])});
+  servers.push(enabled,disabled,flagOnly);
+  const ipad={authorization:"Bearer ipad"}, nonCohort={authorization:"Bearer non-cohort"};
+  const op=Buffer.alloc(32,19).toString("base64url");
+  const input={deviceId:validID,credential,operationId:op};
+  const enrollInput={name:"Fixture iPad",platform:"ios",operationId:op};
+  const url="/api/device/ios-write-admission";
+  const admit=(app:typeof enabled, headers:Record<string,string>,payload:object=input)=>app.inject({method:"POST",url,headers,payload});
+  expect((await admit(disabled,ipad)).statusCode).toBe(404);
+  expect((await admit(flagOnly,ipad)).statusCode).toBe(404);
+  for (const headers of [{},{authorization:"Bearer firebase"},google,{authorization:"Bearer native-azp"},nonCohort,
+    {...ipad,cookie:"forged=1"},{...ipad,origin:config.appOrigin},{...ipad,origin:"null"}]) {
+    expect((await admit(enabled,headers)).statusCode).toBe(403);
+  }
+  for (const payload of [{...input,uid:"owner"}, {...input,deviceId:validID.toUpperCase()}, {...input,credential:"a".repeat(43)},
+                         {...input,operationId:"a".repeat(43)}, {...input,proof:credential}]) {
+    expect((await admit(enabled,ipad,payload)).statusCode).toBe(400);
+  }
+  expect(admitIosWrite).not.toHaveBeenCalled();
+  expect((await disabled.inject({method:"POST",url:"/api/devices/enroll",headers:ipad,payload:enrollInput})).statusCode).toBe(201);
+  expect(enrollIos).toHaveBeenLastCalledWith("owner",enrollInput);
+  expect((await enabled.inject({method:"POST",url:"/api/devices/enroll",headers:nonCohort,payload:enrollInput})).statusCode).toBe(201);
+  expect(enrollIos).toHaveBeenLastCalledWith("another",enrollInput);
+  expect((await enabled.inject({method:"POST",url:"/api/devices/enroll",headers:ipad,payload:enrollInput})).statusCode).toBe(201);
+  expect(enrollIos).toHaveBeenLastCalledWith("owner",enrollInput,true);
+
+  const response=await admit(enabled,ipad);
+  expect(response.statusCode).toBe(200);
+  expect(response.headers["cache-control"]).toBe("no-store");
+  expect(response.json()).toEqual({protocolVersion:1,admissionId:admissionID});
+  expect(admitIosWrite).toHaveBeenCalledExactlyOnceWith("owner",input);
+  expect(backend.createCustomToken).not.toHaveBeenCalled();
+  expect((await enabled.inject("/api/config")).json()).toEqual(config);
+  expect((await enabled.inject("/api/config/ios")).json()).toEqual(iosAuth.publicConfig);
+});

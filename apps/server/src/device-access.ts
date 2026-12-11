@@ -3,6 +3,11 @@ import { AccessDeviceSchema, DeviceEnrollmentSchema, DeviceRenameSchema, IosEnro
 import type { Auth } from "firebase-admin/auth";
 import { Timestamp, type Firestore, type Transaction } from "firebase-admin/firestore";
 import { DependencyUnavailable, IoWatchdog, type DependencyGuard } from "./io-watchdog.js";
+import {
+  IosWriteAdmissionRequestSchema, IosWriteAdmissionUnavailable, initialIosWriteAdmission,
+  iosWriteAdmissionOperationDigest, iosWriteAdmissionPath, parseIosWriteAdmission, validAdmissionOwner,
+  type IosWriteAdmissionRequest, type IosWriteAdmissionResponse,
+} from "./ios-write-admission.js";
 
 export class DeviceUnauthorized extends Error { statusCode = 401; }
 export class DeviceForbidden extends Error { statusCode = 403; }
@@ -12,7 +17,8 @@ export type DeviceIdentity = Pick<DevicePrincipal, "uid"> & { deviceId: string }
 export const deviceIdentity = (principal: DevicePrincipal): DeviceIdentity => ({ uid: principal.uid, deviceId: principal.device.id });
 export interface DeviceAccessPort {
   enroll(uid: string, input: { name: string; platform: "browser" | "desktop" | "android" }): Promise<{ device: AccessDevice; credential: string }>;
-  enrollIos?(uid: string, input: IosEnrollment): Promise<{ device: AccessDevice; credential: string }>;
+  enrollIos?(uid: string, input: IosEnrollment, eligibleForWriteAdmission?: true): Promise<{ device: AccessDevice; credential: string }>;
+  admitIosWrite?(uid: string, input: IosWriteAdmissionRequest): Promise<IosWriteAdmissionResponse>;
   exchange(uid: string, id: string, credential: string, ios?: true): Promise<AccessDevice>;
   rename(identity: DeviceIdentity, input: { name: string }): Promise<AccessDevice>;
   authenticate(token: string): Promise<DevicePrincipal>;
@@ -66,8 +72,9 @@ export class DeviceAccessStore implements DeviceAccessPort {
     });
     return { device: accessDevice(id, data), credential };
   }
-  async enrollIos(uid: string, input: IosEnrollment) {
+  async enrollIos(uid: string, input: IosEnrollment, eligibleForWriteAdmission?: true) {
     const { name, operationId } = IosEnrollmentSchema.parse(input);
+    if (eligibleForWriteAdmission === true && !validAdmissionOwner(uid)) throw new DeviceForbidden();
     // The operation ID is a high-entropy secret, retained by the device until
     // proof is durably stored. Firestore retains digests, never either capability.
     const operationRef = this.db.doc(`internalIosEnrollments/${digest(operationId).toString("hex")}`);
@@ -96,10 +103,52 @@ export class DeviceAccessStore implements DeviceAccessPort {
       }
       const credential = restoreProof(freshId);
       const data = {name, platform:"ios", mode:"own", version:1, createdAt:now, updatedAt:now};
+      const proofDigest = digest(credential).toString("hex");
       tx.create(this.db.doc(`users/${uid}/devices/${freshId}`), data);
-      tx.create(this.db.doc(`internalDeviceCredentials/${freshId}`), {uid, digest:digest(credential).toString("hex")});
+      tx.create(this.db.doc(`internalDeviceCredentials/${freshId}`), {uid, digest:proofDigest});
       tx.create(operationRef, {uid, platform:"ios", originalName:name, deviceId:freshId});
+      if (eligibleForWriteAdmission === true) {
+        // Fresh, explicitly approved enrollment only. The replay branch above
+        // does not backfill eligibility, even if a test cohort changes later.
+        tx.create(this.db.doc(iosWriteAdmissionPath(freshId)), initialIosWriteAdmission(uid, freshId, proofDigest));
+      }
       return {device:accessDevice(freshId,data),credential};
+    }));
+  }
+  async admitIosWrite(uid: string, input: IosWriteAdmissionRequest): Promise<IosWriteAdmissionResponse> {
+    const parsed = IosWriteAdmissionRequestSchema.safeParse(input);
+    if (!validAdmissionOwner(uid) || !parsed.success) throw new DeviceForbidden();
+    const {deviceId, credential, operationId} = parsed.data;
+    const target = this.db.doc(`users/${uid}/devices/${deviceId}`);
+    const secret = this.db.doc(`internalDeviceCredentials/${deviceId}`);
+    const admission = this.db.doc(iosWriteAdmissionPath(deviceId));
+    const operationDigest = iosWriteAdmissionOperationDigest(uid, deviceId, operationId);
+    const freshAdmissionId = randomUUID();
+    return this.iosFirestore(() => this.db.runTransaction(async tx => {
+      // Proof, live policy and the monotonic marker share one transaction;
+      // neither an earlier API read nor a cached Firebase identity is authority.
+      const [deviceDoc, secretDoc, admissionDoc] = await Promise.all([tx.get(target), tx.get(secret), tx.get(admission)]);
+      const stored = secretDoc.data();
+      if (stored?.uid !== uid || typeof stored.digest !== "string" || stored.digest.length !== 64 ||
+          !/^[a-f0-9]{64}$/.test(stored.digest) ||
+          !timingSafeEqual(Buffer.from(stored.digest, "hex"), digest(credential))) throw new DeviceForbidden();
+      let device: AccessDevice;
+      try { device = accessDevice(deviceId, deviceDoc.data()); }
+      catch { throw new DeviceForbidden(); }
+      if (device.id !== deviceId || device.platform !== "ios" || device.mode !== "own") throw new DeviceForbidden();
+
+      const marker = parseIosWriteAdmission(admissionDoc.data());
+      if (!marker) throw new IosWriteAdmissionUnavailable();
+      if (marker.uid !== uid || marker.deviceId !== device.id || marker.proofDigest !== stored.digest ||
+          marker.grantVersion !== device.version) throw new DeviceForbidden();
+      if (marker.phase === "consumed") {
+        if (!timingSafeEqual(Buffer.from(marker.operationDigest, "hex"), Buffer.from(operationDigest, "hex"))) {
+          throw new IosWriteAdmissionUnavailable();
+        }
+        return { protocolVersion: 1, admissionId: marker.admissionId };
+      }
+      tx.update(admission, { phase: "consumed", operationDigest, admissionId: freshAdmissionId });
+      return { protocolVersion: 1, admissionId: freshAdmissionId };
     }));
   }
   async exchange(uid: string, id: string, credential: string, ios?: true): Promise<AccessDevice> {
@@ -109,7 +158,8 @@ export class DeviceAccessStore implements DeviceAccessPort {
     try {
       return await this.io.run("device-auth-firestore", call);
     } catch (error) {
-      if (error instanceof DeviceForbidden || error instanceof DeviceUnauthorized || error instanceof DependencyUnavailable) throw error;
+      if (error instanceof DeviceForbidden || error instanceof DeviceUnauthorized ||
+          error instanceof IosWriteAdmissionUnavailable || error instanceof DependencyUnavailable) throw error;
       throw new DependencyUnavailable();
     }
   }
