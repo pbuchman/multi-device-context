@@ -143,8 +143,38 @@ Compare deployed and candidate inputs before following the
 server before the hosted interface; when server inputs are identical, record
 the server as unchanged and skip reinstallation and restart unless static asset
 registration requires one. Verify public `uiBuild` and served asset hashes
-against the exact candidate, readiness, and older client compatibility. Then
-publish the complete release as a **prerelease**.
+against the exact candidate, readiness, and older client compatibility.
+Publish the complete release as a **prerelease** only after its additional
+acceptance gates below pass.
+
+For 0.10.3, the release APK uses code 42. Verify an in-place upgrade from the
+official 0.10.2/code 41 APK, the same package identity and signer, and retained
+queued work. Use the existing signing procedure, not a new identity. Verify
+the macOS and Windows candidates against the previous published installers.
+The optional DUDU companion is unchanged; 0.10.3 does not ship a new companion
+or add telemetry to any client.
+
+The 0.10.3 hosted rollout also requires a working backend integration, not
+just passing CI and a Preview draft. Follow the
+[SentryBox deployment gate](operations/deployment.md#backend-error-reporting-to-sentrybox).
+Require both checks before publishing the public Preview or promoting the
+update feed. A private draft can be prepared while these checks are pending:
+
+1. Run the exact release-candidate backend sender in a disposable, approved
+   test process. Send a controlled synthetic event with a dedicated staging
+   key to the approved deployed ingest service. Match the exact event ID and
+   the sanitized download in the private operator interface.
+2. Separately verify the live MDC revision and readiness, the enabled intended
+   reporting configuration in its protected runtime package, and the approved
+   mixed profile without disturbing unrelated projects or destinations.
+   Record only redacted status and revision evidence. The staging sender does
+   not prove that the live service loaded its protected configuration.
+
+Do not switch the live MDC process to a staging key or induce a failure in a
+production user workflow. An isolated fixture, healthy endpoint, draft or SDK
+flush alone does not establish that the deployed integration is active.
+Both integration checks and the exact installer acceptance must pass before
+either publication or feed promotion.
 
 For the 0.10.2 candidate, verify that Android code 41 updates the official
 0.10.1/code 40 and earlier locally signed DUDU APKs (codes 38 and 39) in place.

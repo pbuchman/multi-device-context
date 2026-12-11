@@ -102,13 +102,13 @@ update a privately signed installation.
 
 Set an explicit positive `MDC_ANDROID_VERSION_CODE` for every device build and
 increase it for each update. It is not automatically incremented. Keep the
-application ID and signing key unchanged. Version 0.10.2 uses code 41. It can
-update the official 0.10.1/code 40 and earlier local DUDU builds with codes 38 or 39
-in place when signed with the same key. Reserve published codes for their
-original releases.
+application ID and signing key unchanged. The 0.10.3 build uses code 42. A
+higher code can update an older installation in place only when signed with the
+same key. Verify the 0.10.2/code 41 to 0.10.3/code 42 path on the exact accepted
+release APK. Reserve published codes for their original releases.
 
 ```sh
-export MDC_ANDROID_VERSION_CODE=41
+export MDC_ANDROID_VERSION_CODE=42
 pnpm --filter @mdc/mobile android:release
 ```
 
