@@ -208,7 +208,7 @@ public struct NativeFirebasePreparedWrite: Sendable {
 
     private func exactItem(_ item: NativeFirebaseItem?, id: String, text: String) -> Bool {
         guard let item, item.id == id, item.contextID == command.contextID, item.deviceID == deviceID,
-              writeDigest(item.deviceName) == expectedDeviceNameDigest,
+              nativeFirebaseWriteDigest(item.deviceName) == expectedDeviceNameDigest,
               item.ready, case .text(let body) = item.content else { return false }
         return Self.exact(body, text)
     }
@@ -314,17 +314,17 @@ struct NativeFirebaseWriteReceipt: Codable, Equatable, Sendable {
             switch command {
             case let .createText(_, _, title, text, manualTitle):
                 kind = .create
-                resultDigest = writeDigest(text)
-                createTitleDigest = writeDigest(title)
+                resultDigest = nativeFirebaseWriteDigest(text)
+                createTitleDigest = nativeFirebaseWriteDigest(title)
                 createManualTitle = manualTitle
             case let .replyText(_, _, text):
                 kind = .reply
-                resultDigest = writeDigest(text)
+                resultDigest = nativeFirebaseWriteDigest(text)
                 createTitleDigest = nil
                 createManualTitle = nil
             case let .rename(_, _, title):
                 kind = .rename
-                resultDigest = writeDigest(title)
+                resultDigest = nativeFirebaseWriteDigest(title)
                 createTitleDigest = nil
                 createManualTitle = nil
             }
@@ -343,17 +343,17 @@ struct NativeFirebaseWriteReceipt: Codable, Equatable, Sendable {
             guard let parent = observed.parent, parent.id == contextID, !parent.deleting,
                   probe.mode != .own || parent.originDeviceID == probe.deviceID else { return false }
             if kind == .rename {
-                return parent.titleState == "manual" && writeDigest(parent.title) == resultDigest
+                return parent.titleState == "manual" && nativeFirebaseWriteDigest(parent.title) == resultDigest
             }
             if kind == .create {
                 guard parent.originDeviceID == probe.deviceID, parent.firstItemID == itemID, parent.ready == true,
                       let manual = createManualTitle else { return false }
                 if manual {
-                    guard parent.titleState == "manual", writeDigest(parent.title) == createTitleDigest else { return false }
+                    guard parent.titleState == "manual", nativeFirebaseWriteDigest(parent.title) == createTitleDigest else { return false }
                 } else {
                     switch parent.titleState {
                     case "pending":
-                        guard writeDigest(parent.title) == createTitleDigest else { return false }
+                        guard nativeFirebaseWriteDigest(parent.title) == createTitleDigest else { return false }
                     case "generated", "fallback":
                         // The normal title worker may legitimately replace a
                         // pending title. The immutable first-item link, signed
@@ -364,9 +364,9 @@ struct NativeFirebaseWriteReceipt: Codable, Equatable, Sendable {
                 }
             }
             guard let itemID, let item = observed.item, item.id == itemID, item.contextID == contextID,
-                  item.deviceID == probe.deviceID, item.ready, writeDigest(item.deviceName) == deviceNameDigest,
+                  item.deviceID == probe.deviceID, item.ready, nativeFirebaseWriteDigest(item.deviceName) == deviceNameDigest,
                   case .text(let text) = item.content else { return false }
-            return writeDigest(text) == resultDigest
+            return nativeFirebaseWriteDigest(text) == resultDigest
         }
     }
 }
@@ -378,12 +378,16 @@ protocol NativeFirebaseWriteReceiptStorage: AnyObject {
     func clear(_ receipt: NativeFirebaseWriteReceipt, for key: String) throws
 }
 
-private func writeDigest(_ value: String) -> String {
+func nativeFirebaseWriteDigest(_ value: String) -> String {
     SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
 }
 
-private func validWriteDigest(_ value: String) -> Bool {
+func validWriteDigest(_ value: String) -> Bool {
     value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+}
+
+func nativeFirebaseWriteScopeKey(origin: String, owner: String, installationID: String) -> String {
+    nativeFirebaseWriteDigest([origin, owner, installationID].joined(separator: "\0"))
 }
 
 /// This-device, non-syncing data-protection Keychain. A receipt is reserved
@@ -403,45 +407,53 @@ final class NativeFirebaseWriteKeychain: NativeFirebaseWriteReceiptStorage {
         [kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
     }
 
-    /// A valid idle marker is not the same as a missing Keychain item. There
-    /// is deliberately no first-enable or reinitialization path in this slice.
+    /// Legacy readback can preserve or clear old evidence; it never
+    /// produces the versioned admitted state needed for a new reservation.
     nonisolated static var idleMarker: Data { Data("MDC-FIREBASE-WRITE-IDLE-v2".utf8) }
 
-    nonisolated static func decodeStored(_ bytes: Data?) throws -> NativeFirebaseWriteReceipt? {
-        guard let bytes, (1...768).contains(bytes.count) else { throw NativeFirebaseWriteSession.Failure.unavailable }
-        if bytes == idleMarker { return nil }
-        guard let receipt = try? JSONDecoder().decode(NativeFirebaseWriteReceipt.self, from: bytes), receipt.valid else {
-            throw NativeFirebaseWriteSession.Failure.unavailable
+    nonisolated static func decodeStored(_ bytes: Data?, key: String? = nil) throws -> NativeFirebaseWriteReceipt? {
+        switch try NativeFirebaseWriteState.decode(bytes, key: key) {
+        case .legacyIdle, .admittedIdle: return nil
+        case let .legacyPending(receipt), let .admittedPending(_, receipt): return receipt
+        case .fresh, .enabling: throw NativeFirebaseWriteSession.Failure.unavailable
         }
-        return receipt
     }
 
-    func receipt(for key: String) throws -> NativeFirebaseWriteReceipt? {
+    private func bytes(for key: String) throws -> Data? {
         var query = Self.query(key)
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         query[kSecReturnData as String] = true
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
-        if status == errSecItemNotFound { return try Self.decodeStored(nil) }
-        guard status == errSecSuccess else { throw NativeFirebaseWriteSession.Failure.unavailable }
-        return try Self.decodeStored(item as? Data)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let bytes = item as? Data else {
+            throw NativeFirebaseWriteSession.Failure.unavailable
+        }
+        return bytes
+    }
+
+    func receipt(for key: String) throws -> NativeFirebaseWriteReceipt? {
+        try Self.decodeStored(bytes(for: key), key: key)
     }
 
     func reserve(_ receipt: NativeFirebaseWriteReceipt, for key: String) throws -> Bool {
         guard receipt.valid else { throw NativeFirebaseWriteSession.Failure.unavailable }
-        // Only this application has this Keychain access group. Read/update
-        // synchronously on the main actor; never add a missing state record.
-        guard try self.receipt(for: key) == nil else { return false }
-        try update(JSONEncoder().encode(receipt), for: key)
+        // These journal operations remain synchronous on the main actor.
+        // This slice does not implement a Keychain first-enable store.
+        let state = try NativeFirebaseWriteState.decode(bytes(for: key), key: key)
+        switch state {
+        case .legacyIdle, .fresh, .enabling: throw NativeFirebaseWriteSession.Failure.unavailable
+        default: break
+        }
+        guard let next = state.reserving(receipt) else { return false }
+        try update(next.encode(key: key), for: key)
         return true
     }
 
     func clear(_ receipt: NativeFirebaseWriteReceipt, for key: String) throws {
-        // Keep the state record. Later loss must not be interpreted as clean.
-        guard let stored = try self.receipt(for: key), stored == receipt else {
-            throw NativeFirebaseWriteSession.Failure.outcomeUnknown
-        }
-        try update(Self.idleMarker, for: key)
+        let state = try NativeFirebaseWriteState.decode(bytes(for: key), key: key)
+        guard let next = state.clearing(receipt) else { throw NativeFirebaseWriteSession.Failure.outcomeUnknown }
+        try update(next.encode(key: key), for: key)
     }
 
     private func update(_ bytes: Data, for key: String) throws {
@@ -565,7 +577,7 @@ public final class NativeFirebaseWriteSession {
         // including legacy receipts and requests repeating the same UUIDs.
         guard try readReceipt(location) == nil else { throw Failure.outcomeUnknown }
         let fingerprint = command.fingerprint
-        let nameDigest = writeDigest(device.name)
+        let nameDigest = nativeFirebaseWriteDigest(device.name)
         let request = NativeFirebasePreparedWrite(command: command, grant: grant, mode: device.mode,
             itemDeviceName: device.name, expectedDeviceNameDigest: nameDigest,
             lease: lease, authorize: require)
@@ -623,7 +635,7 @@ public final class NativeFirebaseWriteSession {
     }
 
     private func receiptKey(_ grant: FirebaseVerifiedGrant) -> String {
-        writeDigest([apiOrigin, grant.uid, grant.mdcDeviceId].joined(separator: "\0"))
+        nativeFirebaseWriteScopeKey(origin: apiOrigin, owner: grant.uid, installationID: grant.mdcDeviceId)
     }
 
     private func readReceipt(_ location: String) throws -> NativeFirebaseWriteReceipt? {
