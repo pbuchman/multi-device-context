@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### 0.10.4 — Native iPad sign-in pilot and desktop updater maintenance
+
+- Includes the native iPad sign-in implementation and the operator procedure
+  for a one-owner, read-only pilot. The completed private pilot was installed,
+  signed in, refreshed and retired on an iPad 7. iPad sign-in remains disabled
+  by default; this Preview does not include an iPad installer or iPad updates.
+- The public Preview continues to distribute Mac, Windows and Android
+  installers. The optional DUDU companion is unchanged.
+
 ### 0.10.3 — Optional backend error reporting
 
 - Self-hosted operators can opt in to SentryBox error reporting for unexpected API failures using the [deployment guide](docs/operations/deployment.md#backend-error-reporting-to-sentrybox). Reporting is off by default and does not include request bodies, account identifiers, files or recordings.
