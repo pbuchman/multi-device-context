@@ -7,12 +7,17 @@ public final class NativeAttachmentStagedFile: Sendable {
     public let url: URL
     private let root: NativeStagedFileProtection.DirectoryIdentity
     private let directory: NativeStagedFileProtection.DirectoryIdentity
+    private let identity: NativeStagedFileProtection.Identity
+    private let byteCount: Int
 
     fileprivate init(url: URL, root: NativeStagedFileProtection.DirectoryIdentity,
-                     directory: NativeStagedFileProtection.DirectoryIdentity) {
+                     directory: NativeStagedFileProtection.DirectoryIdentity,
+                     identity: NativeStagedFileProtection.Identity, byteCount: Int) {
         self.url = url
         self.root = root
         self.directory = directory
+        self.identity = identity
+        self.byteCount = byteCount
     }
 
     fileprivate func requireDirectories() throws {
@@ -20,10 +25,17 @@ public final class NativeAttachmentStagedFile: Sendable {
         try directory.requireStillOwned()
     }
 
+    /// Native-only, synchronous check immediately before UIKit receives the URL.
+    public func requireShareable() throws {
+        try requireDirectories()
+        try NativeStagedFileProtection.requireProtected(url, identity: identity, byteCount: byteCount)
+    }
+
     public func cleanup() throws {
         do {
             try requireDirectories()
-            try FileManager.default.removeItem(at: directory.url)
+            try NativeStagedFileProtection.removeFile(url, identity: identity)
+            try NativeStagedFileProtection.removeEmptyDirectory(directory)
         } catch NativeStagedFileProtection.Failure.missing {}
         catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {}
     }
@@ -194,14 +206,20 @@ public final class NativeAttachmentDownload {
             let url = directory.appendingPathComponent(metadata.name, isDirectory: false)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                     attributes: [.posixPermissions: 0o700])
-            let staging = NativeAttachmentStagedFile(url: url, root: root,
-                                                       directory: try NativeStagedFileProtection.DirectoryIdentity(directory))
-            staged = staging
-            try staging.requireDirectories()
-            try NativeStagedFileProtection.excludeFromBackup(directory)
-            let (candidate, identity) = try NativeStagedFileProtection.createProtectedEmpty(url)
-            handle = candidate
-            fileIdentity = identity
+            let owned = try NativeStagedFileProtection.DirectoryIdentity(directory)
+            do {
+                try root.requireStillOwned()
+                try owned.requireStillOwned()
+                try NativeStagedFileProtection.excludeFromBackup(directory)
+                let (candidate, identity) = try NativeStagedFileProtection.createProtectedEmpty(url)
+                staged = NativeAttachmentStagedFile(url: url, root: root, directory: owned,
+                                                    identity: identity, byteCount: metadata.size)
+                handle = candidate
+                fileIdentity = identity
+            } catch {
+                if (try? root.requireStillOwned()) != nil { try? NativeStagedFileProtection.removeEmptyDirectory(owned) }
+                throw error
+            }
         }
 
         func append(_ chunk: Data) throws {
@@ -215,11 +233,10 @@ public final class NativeAttachmentDownload {
         }
 
         func finish() throws -> NativeAttachmentStagedFile {
-            guard count == metadata.size, let staged, let handle, let fileIdentity else { throw Failure.invalidResponse }
+            guard count == metadata.size, let staged, let handle else { throw Failure.invalidResponse }
             try handle.close()
             self.handle = nil
-            try staged.requireDirectories()
-            try NativeStagedFileProtection.requireProtected(staged.url, identity: fileIdentity)
+            try staged.requireShareable()
             self.staged = nil
             return staged
         }

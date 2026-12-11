@@ -43,10 +43,11 @@ enum NativeStagedFileProtection {
         return info
     }
 
-    private static func regularIdentity(_ url: URL, checkMode: Bool) throws -> Identity {
+    private static func regularIdentity(_ url: URL, checkMode: Bool, byteCount: Int? = nil) throws -> Identity {
         let info = try metadata(url)
         guard (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG), info.st_nlink == 1,
-              !checkMode || (info.st_mode & 0o7777) == 0o600 else { throw Failure.unavailable }
+              !checkMode || (info.st_mode & 0o7777) == 0o600,
+              byteCount.map({ info.st_size == off_t($0) }) ?? true else { throw Failure.unavailable }
         return Identity(info)
     }
 
@@ -55,12 +56,15 @@ enum NativeStagedFileProtection {
         let fd = Darwin.open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw Failure.unavailable }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var owned: Identity?
         do {
             let identity = try regularIdentity(url, checkMode: true)
             try requireOpenFile(handle, identity: identity)
+            owned = identity
             try protect(url, expected: identity)
             return (handle, identity)
         } catch {
+            if let owned { try? removeFile(url, identity: owned) }
             try? handle.close()
             throw error
         }
@@ -81,8 +85,8 @@ enum NativeStagedFileProtection {
         return initial
     }
 
-    static func requireProtected(_ url: URL, identity: Identity? = nil) throws {
-        let current = try regularIdentity(url, checkMode: true)
+    static func requireProtected(_ url: URL, identity: Identity? = nil, byteCount: Int? = nil) throws {
+        let current = try regularIdentity(url, checkMode: true, byteCount: byteCount)
         if let identity, current != identity { throw Failure.unavailable }
         #if os(iOS)
         // Do not re-use URL's cached properties when comparing an effective class.
@@ -92,6 +96,21 @@ enum NativeStagedFileProtection {
             throw Failure.unavailable
         }
         #endif
+    }
+
+    static func removeFile(_ url: URL, identity: Identity) throws {
+        do {
+            guard try regularIdentity(url, checkMode: false) == identity else { throw Failure.unavailable }
+            guard Darwin.unlink(url.path) == 0 || errno == ENOENT else { throw Failure.unavailable }
+        } catch Failure.missing {}
+    }
+
+    /// Does not recursively remove unexpected entries, even under an owned directory.
+    static func removeEmptyDirectory(_ directory: DirectoryIdentity) throws {
+        do {
+            try directory.requireStillOwned()
+            guard Darwin.rmdir(directory.url.path) == 0 || errno == ENOENT else { throw Failure.unavailable }
+        } catch Failure.missing {}
     }
 
     static func requireOpenFile(_ handle: FileHandle, identity: Identity) throws {

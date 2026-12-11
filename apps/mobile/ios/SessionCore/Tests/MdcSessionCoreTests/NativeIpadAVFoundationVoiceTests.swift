@@ -167,7 +167,7 @@ final class NativeIpadAVFoundationVoiceTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: sentinel), Data("keep".utf8))
         let originalAttrs = try manager.attributesOfItem(atPath: sentinel.path)
         XCTAssertEqual((originalAttrs[.posixPermissions] as? NSNumber)?.intValue, 0o644)
-        XCTAssertTrue(try leftovers(root).isEmpty)
+        XCTAssertEqual(try leftovers(root).count, 1, "Foreign leaf is quarantined, not destructively swept during the take")
     }
 
     func testNativeQuotaCompletesCoreTakeWithMediaDurationWithoutUserStop() async throws {
@@ -301,6 +301,57 @@ final class NativeIpadAVFoundationVoiceTests: XCTestCase {
     }
     #endif
 
+    func testFinalizeRejectsPlayableReplacementLeafAndPreservesBothPaths() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = VoiceAdapterFixture()
+        fixture.holdCompletion = true
+        let driver = try adapter(root, fixture: fixture)
+        let id = UUID()
+        try driver.begin(id: id, scope: owner, durationLimit: .seconds(2), byteLimit: 2_000_000)
+        let backend = try XCTUnwrap(fixture.recorder)
+        let finisher = Task { @MainActor in try await driver.finish(id: id) }
+        await backend.awaitStop()
+        let moved = root.appendingPathComponent("outside-take.m4a")
+        try FileManager.default.moveItem(at: backend.url, to: moved)
+        let replacement = FixtureAudioRecorder(url: backend.url, seconds: 0.25, holdCompletion: false) { _ in }
+        replacement.stop()
+        try NativeStagedFileProtection.protect(backend.url)
+        let replacementBytes = try Data(contentsOf: backend.url)
+        XCTAssertGreaterThan(replacementBytes.count, 100)
+        backend.emit(.completed(success: true))
+        do { _ = try await finisher.value; XCTFail("Replaced playable M4A became a native receipt") }
+        catch {}
+        XCTAssertEqual(try Data(contentsOf: backend.url), replacementBytes)
+        XCTAssertEqual(try Data(contentsOf: moved), Data())
+    }
+
+    func testExpiredValidatorCannotWinDeliveryBeforeTheWatchdogIsScheduled() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = VoiceAdapterFixture()
+        let barrier = HeldVoiceValidation()
+        let driver = try NativeIpadAVFoundationVoice(
+            scratchRoot: root, currentScope: { self.owner }, foreground: { true }, permissionGranted: { true },
+            finalizationNow: { .now.advanced(by: fixture.finalizationOffset) },
+            validate: { stage, duration, bytes in
+                let media = try stage.confirmPlayable(maximumDuration: duration, byteLimit: bytes)
+                await barrier.wait()
+                return media
+            }
+        ) { url, emit in FixtureAudioRecorder(url: url, seconds: 0.25, holdCompletion: false, emit: emit) }
+        let id = UUID()
+        try driver.begin(id: id, scope: owner, durationLimit: .seconds(2), byteLimit: 2_000_000)
+        let finisher = Task { @MainActor in try await driver.finish(id: id) }
+        await barrier.awaitReady()
+        // Leap the decision clock without waking the real watchdog.
+        fixture.finalizationOffset = .seconds(4)
+        await barrier.release()
+        do { _ = try await finisher.value; XCTFail("Expired validation returned a receipt") }
+        catch { XCTAssertEqual(error as? NativeIpadAVFoundationVoice.Failure, .unavailable) }
+        XCTAssertTrue(try leftovers(root).isEmpty)
+    }
+
     private func adapter(_ root: URL, fixture: VoiceAdapterFixture, budgetBytesPerSecond: Double = 32_768) throws -> NativeIpadAVFoundationVoice {
         try .init(scratchRoot: root, currentScope: { self.owner }, foreground: { fixture.foreground }, permissionGranted: { true }, budgetBytesPerSecond: budgetBytesPerSecond) {
             url, emit in
@@ -329,6 +380,7 @@ final class NativeIpadAVFoundationVoiceTests: XCTestCase {
     var holdCompletion = false
     var foreground = true
     var scopeAllowed = true
+    var finalizationOffset: Duration = .zero
 }
 
 @MainActor private final class FixtureAudioRecorder: NativeIpadAudioRecorderBackend {

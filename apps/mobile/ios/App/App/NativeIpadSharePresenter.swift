@@ -40,10 +40,12 @@ final class NativeIpadSharePresenter: NSObject, UIAdaptivePresentationController
             try await withCheckedThrowingContinuation { (reply: CheckedContinuation<NativeAttachmentShareOutcome, any Error>) in
                 guard !Task.isCancelled, foregroundActive, let webView,
                       let root = webView.window?.rootViewController, root.presentedViewController == nil,
-                      !root.isBeingDismissed, FileManager.default.fileExists(atPath: file.url.path) else {
+                      !root.isBeingDismissed else {
                     reply.resume(throwing: NativeAttachmentDownload.Failure.unavailable)
                     return
                 }
+                do { try file.requireShareable() }
+                catch { reply.resume(throwing: NativeAttachmentDownload.Failure.unavailable); return }
                 let controller = UIActivityViewController(activityItems: [file.url], applicationActivities: nil)
                 controller.modalPresentationStyle = .popover
                 guard let popover = controller.popoverPresentationController else {
@@ -60,6 +62,8 @@ final class NativeIpadSharePresenter: NSObject, UIAdaptivePresentationController
                         error == nil ? .success(completed ? .completed : .cancelled) : .failure(NativeAttachmentDownload.Failure.unavailable)
                     Task { @MainActor [weak self] in self?.finish(id, outcome: outcome, dismiss: false) }
                 }
+                do { try file.requireShareable() }
+                catch { reply.resume(throwing: NativeAttachmentDownload.Failure.unavailable); return }
                 let timeout = Task { @MainActor [weak self] in
                     do { try await Task.sleep(for: .seconds(120)) }
                     catch { return }

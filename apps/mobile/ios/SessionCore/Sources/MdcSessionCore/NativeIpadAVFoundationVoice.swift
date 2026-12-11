@@ -44,6 +44,7 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
         var validationWorker: Task<Void, Never>?
         var monitor: Task<Void, Never>?
         var timeout: Task<Void, Never>?
+        var expiresAt: ContinuousClock.Instant?
 
         init(id: UUID, instance: UUID, scope: NativeIpadVoiceScope, stage: NativeIpadVoiceStage,
              backend: any NativeIpadAudioRecorderBackend, durationLimit: TimeInterval, byteLimit: Int, stop: Duration,
@@ -67,6 +68,7 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
     private let factory: Factory
     private let budgetBytesPerSecond: Double
     private let validate: Validator
+    private let finalizationNow: @MainActor () -> ContinuousClock.Instant
     private var active: Take?
     private var validatingInstance: UUID?
 
@@ -90,17 +92,19 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
     convenience init(scratchRoot: URL, sweep: Bool = true, currentScope: @escaping @MainActor () -> NativeIpadVoiceScope?,
          foreground: @escaping @MainActor () -> Bool, permissionGranted: @escaping @MainActor () -> Bool,
          budgetBytesPerSecond: Double = 32_768,
+         finalizationNow: @escaping @MainActor () -> ContinuousClock.Instant = { .now },
          validate: @escaping Validator = { try $0.confirmPlayable(maximumDuration: $1, byteLimit: $2) },
          factory: @escaping Factory) throws {
         try self.init(root: NativeIpadVoiceStage.prepareRoot(scratchRoot, create: false, sweep: sweep),
                       currentScope: currentScope, foreground: foreground, permissionGranted: permissionGranted,
-                      budgetBytesPerSecond: budgetBytesPerSecond, validate: validate, factory: factory)
+                      budgetBytesPerSecond: budgetBytesPerSecond, finalizationNow: finalizationNow, validate: validate, factory: factory)
     }
 
     private init(root: NativeIpadVoiceStage.DirectoryIdentity,
                  currentScope: @escaping @MainActor () -> NativeIpadVoiceScope?,
                  foreground: @escaping @MainActor () -> Bool, permissionGranted: @escaping @MainActor () -> Bool,
                  budgetBytesPerSecond: Double = 32_768,
+                 finalizationNow: @escaping @MainActor () -> ContinuousClock.Instant = { .now },
                  validate: @escaping Validator = { try $0.confirmPlayable(maximumDuration: $1, byteLimit: $2) },
                  factory: @escaping Factory) throws {
         try root.requireStillOwned()
@@ -111,6 +115,7 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
         self.factory = factory
         self.budgetBytesPerSecond = budgetBytesPerSecond
         self.validate = validate
+        self.finalizationNow = finalizationNow
     }
 
     deinit {
@@ -199,6 +204,7 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
         take.finishing = true
         do {
             try require(take)
+            try take.stage.requireProtected()
             if !take.completed {
                 let instance = take.instance
                 try await withTaskCancellationHandler {
@@ -219,10 +225,10 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
                 }
             }
             try require(take)
-            let mediaIdentity = try take.stage.restrictFile()
+            try take.stage.restrictFile()
             let validation = try await validateMedia(take)
             try require(take)
-            try take.stage.requireProtected(identity: mediaIdentity)
+            try take.stage.requireProtected()
             guard validation.bytes == (try take.stage.size()) else { throw Failure.invalidMedia }
             take.saved = true
             take.monitor?.cancel()
@@ -254,13 +260,15 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
         guard let take = active, take.id == id, take.instance == instance, !take.completed else { return }
         do {
             try require(take)
-            guard case .completed(success: true) = event else { throw Failure.unavailable }
+            guard case .completed(success: true) = event,
+                  take.expiresAt.map({ finalizationNow() < $0 }) ?? true else { throw Failure.unavailable }
             let spontaneousLimit = !take.reachedStop &&
                 ContinuousClock.now >= take.deadline.advanced(by: .milliseconds(-100))
             guard take.reachedStop || spontaneousLimit else { throw Failure.unavailable }
             take.completed = true
             take.timeout?.cancel()
             take.timeout = nil
+            take.expiresAt = nil
             let waiter = take.waiter
             take.waiter = nil
             waiter?.resume()
@@ -303,8 +311,13 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
         guard validatingInstance == instance else { return }
         validatingInstance = nil
         guard let take = active, take.instance == instance else { return }
+        guard let expiresAt = take.expiresAt, finalizationNow() < expiresAt else {
+            fail(take, error: Failure.unavailable)
+            return
+        }
         take.timeout?.cancel()
         take.timeout = nil
+        take.expiresAt = nil
         take.validationWorker = nil
         let reply = take.validationReply
         take.validationReply = nil
@@ -313,8 +326,10 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
 
     private func armCompletionTimeout(_ take: Take) {
         guard take.timeout == nil else { return }
+        let expiresAt = finalizationNow().advanced(by: .seconds(3))
+        take.expiresAt = expiresAt
         take.timeout = Task { @MainActor [weak self, weak take] in
-            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            do { try await Task.sleep(until: expiresAt, clock: .continuous) } catch { return }
             if let self, let take { self.fail(take, error: Failure.unavailable) }
         }
     }

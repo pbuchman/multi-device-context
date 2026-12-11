@@ -109,6 +109,43 @@ final class NativeAttachmentDownloadTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: control), Data([42]))
     }
 
+    func testNativeShareAdmissionRejectsReplacedLeafAndDoesNotDeleteIt() async throws {
+        let root = try fixtureRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let downloader = try NativeAttachmentDownload(origin: origin, scratchRoot: root) { request, head, body in
+            try await head(.init(url: request.url, status: 200, length: "4", type: "application/pdf", encoding: nil))
+            try await body(Data([1, 2, 3, 4]))
+        }
+        let file = try await downloader.download(item: fixture(), bearer: "firebase-fixture")
+        try file.requireShareable()
+        let fm = FileManager.default
+        let moved = root.appendingPathComponent("outside-take")
+        try fm.moveItem(at: file.url, to: moved)
+        let replacement = Data([4, 3, 2, 1])
+        try replacement.write(to: file.url)
+        try NativeStagedFileProtection.protect(file.url)
+        XCTAssertThrowsError(try file.requireShareable())
+        XCTAssertThrowsError(try file.cleanup())
+        XCTAssertEqual(try Data(contentsOf: file.url), replacement)
+        XCTAssertEqual(try Data(contentsOf: moved), Data([1, 2, 3, 4]))
+    }
+
+    func testNativeShareAdmissionRejectsSameInodeLengthChange() async throws {
+        let root = try fixtureRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let downloader = try NativeAttachmentDownload(origin: origin, scratchRoot: root) { request, head, body in
+            try await head(.init(url: request.url, status: 200, length: "4", type: "application/pdf", encoding: nil))
+            try await body(Data([1, 2, 3, 4]))
+        }
+        let file = try await downloader.download(item: fixture(), bearer: "firebase-fixture")
+        let handle = try FileHandle(forWritingTo: file.url)
+        try handle.truncate(atOffset: 3)
+        try handle.close()
+        XCTAssertThrowsError(try file.requireShareable())
+        try file.cleanup()
+        XCTAssertTrue(try leftovers(root).isEmpty)
+    }
+
     private func fixture(name: String = "Fixture.pdf", contextID: String? = nil, itemID: String? = nil,
                          ready: Bool = true) -> NativeFirebaseItem {
         .init(id: itemID ?? item, contextID: contextID ?? context, deviceID: context, deviceName: "Synthetic",

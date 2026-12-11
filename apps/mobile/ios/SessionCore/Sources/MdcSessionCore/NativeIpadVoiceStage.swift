@@ -8,6 +8,7 @@ final class NativeIpadVoiceStage: Sendable {
 
     private let root: DirectoryIdentity
     private let directory: DirectoryIdentity
+    private let fileIdentity: NativeStagedFileProtection.Identity
 
     static func prepareRoot(_ source: URL, create: Bool, sweep: Bool) throws -> DirectoryIdentity {
         guard source.isFileURL else { throw NativeIpadAVFoundationVoice.Failure.unavailable }
@@ -44,14 +45,18 @@ final class NativeIpadVoiceStage: Sendable {
         url = child.appendingPathComponent("voice.m4a", isDirectory: false)
         let manager = FileManager.default
         try manager.createDirectory(at: child, withIntermediateDirectories: false, attributes: Self.attributes(0o700))
-        directory = try DirectoryIdentity(child)
+        let owned = try DirectoryIdentity(child)
+        directory = owned
         do {
-            try requireDirectories()
+            try root.requireStillOwned()
+            try owned.requireStillOwned()
             try NativeStagedFileProtection.excludeFromBackup(child)
-            let (handle, _) = try NativeStagedFileProtection.createProtectedEmpty(url)
-            try handle.close()
+            let (handle, identity) = try NativeStagedFileProtection.createProtectedEmpty(url)
+            fileIdentity = identity
+            do { try handle.close() }
+            catch { try? NativeStagedFileProtection.removeFile(url, identity: identity); throw error }
         } catch {
-            try? cleanup()
+            if (try? root.requireStillOwned()) != nil { try? NativeStagedFileProtection.removeEmptyDirectory(owned) }
             throw error
         }
     }
@@ -61,15 +66,16 @@ final class NativeIpadVoiceStage: Sendable {
         try directory.requireStillOwned()
     }
 
-    @discardableResult
-    func restrictFile() throws -> NativeStagedFileProtection.Identity {
+    /// The recorder must open and finalize the sealed inode in place.
+    /// Any system recorder that rewrites via atomic replacement is unsupported.
+    func restrictFile() throws {
         try requireDirectories()
-        return try NativeStagedFileProtection.protect(url)
+        try NativeStagedFileProtection.protect(url, expected: fileIdentity)
     }
 
-    func requireProtected(identity: NativeStagedFileProtection.Identity? = nil) throws {
+    func requireProtected() throws {
         try requireDirectories()
-        try NativeStagedFileProtection.requireProtected(url, identity: identity)
+        try NativeStagedFileProtection.requireProtected(url, identity: fileIdentity)
     }
 
     func size() throws -> Int {
@@ -86,6 +92,7 @@ final class NativeIpadVoiceStage: Sendable {
         guard (12...byteLimit).contains(bytes) else { throw NativeIpadAVFoundationVoice.Failure.invalidMedia }
         let headerFile = try FileHandle(forReadingFrom: url)
         defer { try? headerFile.close() }
+        try NativeStagedFileProtection.requireOpenFile(headerFile, identity: fileIdentity)
         guard let header = try headerFile.read(upToCount: 12), header.count == 12,
               Array(header[4..<8]) == Array("ftyp".utf8) else { throw NativeIpadAVFoundationVoice.Failure.invalidMedia }
         let file: AVAudioFile
@@ -114,7 +121,8 @@ final class NativeIpadVoiceStage: Sendable {
         // Never unlink a moved/replaced directory or follow a replaced root.
         do {
             try requireDirectories()
-            try FileManager.default.removeItem(at: directory.url)
+            try NativeStagedFileProtection.removeFile(url, identity: fileIdentity)
+            try NativeStagedFileProtection.removeEmptyDirectory(directory)
         } catch NativeStagedFileProtection.Failure.missing {}
         catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {}
     }
