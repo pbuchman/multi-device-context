@@ -34,7 +34,7 @@
     "yaml": "2.9.1"
   },
   "dependencies": {
-    "pm2": "7.1.2"
+    "pm2": "7.1.4"
   },
   "license": "MIT",
   "pnpm": {
