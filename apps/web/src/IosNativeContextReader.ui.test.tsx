@@ -57,3 +57,26 @@ it("clears previously rendered data and avoids SDK error details after an unavai
   expect(screen.queryByText("Old data")).toBeNull();
   expect(screen.queryByText("synthetic private raw error")).toBeNull();
 });
+
+it("offers native Share only when explicitly available and doesn't dispatch concurrent actions", async () => {
+  const attachment: IosReadItem = {
+    id: "00000000-0000-4000-8000-000000000004", contextId: first, createdAt: 2,
+    content: { kind: "attachment", name: "Synthetic.pdf", contentType: "application/pdf", size: 12 },
+  };
+  let resolve!: (outcome: "completed" | "cancelled") => void;
+  const port = { contexts: vi.fn(async () => contexts), items: vi.fn(async () => [attachment]) };
+  const share = vi.fn(() => new Promise<"completed" | "cancelled">(r => { resolve = r; }));
+  const { rerender } = render(<IosNativeContextReader port={port} />);
+  await userEvent.click(await screen.findByRole("button", { name: "First context" }));
+  expect(await screen.findByText("Synthetic.pdf (file)")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Share Synthetic.pdf" })).toBeNull();
+  rerender(<IosNativeContextReader port={port} share={share} />);
+  const button = screen.getByRole<HTMLButtonElement>("button", { name: "Share Synthetic.pdf" });
+  await userEvent.click(button);
+  await userEvent.click(button);
+  expect(button.disabled).toBe(true);
+  expect(share).toHaveBeenCalledExactlyOnceWith(first, attachment.id);
+  await act(async () => { resolve("cancelled"); });
+  expect(button.disabled).toBe(false);
+  expect(screen.queryByRole("alert")).toBeNull();
+});

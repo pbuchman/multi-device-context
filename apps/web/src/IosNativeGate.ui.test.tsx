@@ -2,14 +2,16 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { IosNativeGate, type IosNativeSessionPort, type IosNativePhase } from "./IosNativeGate.js";
+import { IosNativeGate, type IosNativeSessionPort } from "./IosNativeGate.js";
+
+import type { IosNativeSessionPhase, IosNativeSessionView } from "./ios.js";
 
 afterEach(cleanup);
-function fixture(initial: IosNativePhase = "signedOut") {
+function fixture(initial: IosNativeSessionPhase = "signedOut") {
   return {
-    read: vi.fn(async (): Promise<IosNativePhase> => initial),
-    signIn: vi.fn(async (_options: { selectAccount?: boolean }): Promise<IosNativePhase> => "ready"),
-    signOut: vi.fn(async (): Promise<IosNativePhase> => "signedOut"),
+    read: vi.fn(async (): Promise<IosNativeSessionView> => ({ phase: initial })),
+    signIn: vi.fn(async (_options: { selectAccount?: boolean }): Promise<IosNativeSessionView> => ({ phase: "ready" })),
+    signOut: vi.fn(async (): Promise<IosNativeSessionView> => ({ phase: "signedOut" })),
   } satisfies IosNativeSessionPort;
 }
 
@@ -27,12 +29,12 @@ it("uses the native port only after an explicit sign-in and clears the ready vie
   await userEvent.click(await screen.findByRole("button", { name: "Continue with Google" }));
   expect(port.signIn).toHaveBeenLastCalledWith({});
   expect(await screen.findByRole("heading", { name: "Signed in on this iPad" })).toBeTruthy();
-  let resolve!: (phase: IosNativePhase) => void;
+  let resolve!: (view: IosNativeSessionView) => void;
   port.signIn.mockImplementationOnce(() => new Promise(value => { resolve = value; }));
   await userEvent.click(screen.getByRole("button", { name: "Switch account" }));
   expect(port.signIn).toHaveBeenLastCalledWith({ selectAccount: true });
   expect(screen.queryByRole("heading", { name: "Signed in on this iPad" })).toBeNull();
-  await act(async () => { resolve("signedOut"); });
+  await act(async () => { resolve({ phase: "signedOut" }); });
   expect(await screen.findByRole("button", { name: "Continue with Google" })).toBeTruthy();
 });
 
@@ -40,7 +42,7 @@ it("revalidates on return and hides a now-unavailable native session", async () 
   const port = fixture("ready");
   render(<IosNativeGate port={port} />);
   expect(await screen.findByRole("heading", { name: "Signed in on this iPad" })).toBeTruthy();
-  port.read.mockResolvedValue("unavailable");
+  port.read.mockResolvedValue({ phase: "unavailable" });
   await act(async () => { window.dispatchEvent(new Event("focus")); });
   await waitFor(() => expect(port.read).toHaveBeenCalledTimes(2));
   expect(await screen.findByText("The iPad app is not ready to sign in.")).toBeTruthy();
@@ -60,7 +62,7 @@ it("uses the native sign-out path and does not show internal rejection details",
 
 it("rechecks a working native session after a view reload without starting another sign-in", async () => {
   const port = fixture("ready");
-  port.read.mockResolvedValueOnce("working");
+  port.read.mockResolvedValueOnce({ phase: "working" });
   render(<IosNativeGate port={port} />);
   expect(screen.queryByRole("heading", { name: "Signed in on this iPad" })).toBeNull();
   expect(await screen.findByRole("heading", { name: "Signed in on this iPad" }, { timeout: 2_500 })).toBeTruthy();

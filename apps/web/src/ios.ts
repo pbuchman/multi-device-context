@@ -8,6 +8,7 @@ type IosRequest =
   | { operation: "bootstrap" | "status" | "signOut" | "contexts" }
   | { operation: "signIn"; selectAccount: boolean }
   | { operation: "items"; contextId: string }
+  | { operation: "shareAttachment"; contextId: string; itemId: string }
   | { operation: "write"; command: IosNativeWriteCommand };
 
 type IpadWebKit = {
@@ -26,23 +27,26 @@ const nativeBootstrap: IosBootstrapPlugin = {
 
 export type IosNativeSessionPhase = "unavailable" | "signedOut" | "working" | "ready";
 
-async function requestPhase(request: IosRequest): Promise<IosNativeSessionPhase> {
+export type IosNativeSessionView = { phase: IosNativeSessionPhase; attachmentSharing?: true };
+
+async function requestView(request: IosRequest): Promise<IosNativeSessionView> {
   let response: unknown;
   try { response = await postIosRequest(request); }
   catch { throw new Error("The iPad app bridge is unavailable."); }
-  if (!response || typeof response !== "object" || Object.keys(response).length !== 2
-    || !("protocolVersion" in response) || response.protocolVersion !== 1 || !("phase" in response)
-    || (response.phase !== "unavailable" && response.phase !== "signedOut"
-      && response.phase !== "working" && response.phase !== "ready")) {
-    throw new Error("The iPad app bridge is incompatible.");
+  if (exact(response, ["protocolVersion", "phase", "attachmentSharing"]) &&
+    response.protocolVersion === 1 && response.phase === "ready" && response.attachmentSharing === true) {
+    return { phase: "ready", attachmentSharing: true };
   }
-  return response.phase;
+  if (!exact(response, ["protocolVersion", "phase"]) || response.protocolVersion !== 1
+    || (response.phase !== "unavailable" && response.phase !== "signedOut"
+      && response.phase !== "working" && response.phase !== "ready")) throw incompatible();
+  return { phase: response.phase };
 }
 
-export const readIosNativeSession = () => requestPhase({ operation: "status" });
+export const readIosNativeSession = () => requestView({ operation: "status" });
 export const signInIosNative = ({ selectAccount = false }: { selectAccount?: boolean } = {}) =>
-  requestPhase({ operation: "signIn", selectAccount });
-export const signOutIosNative = () => requestPhase({ operation: "signOut" });
+  requestView({ operation: "signIn", selectAccount });
+export const signOutIosNative = () => requestView({ operation: "signOut" });
 
 export type IosNativeContext = { id: string; title: string; createdAt: number; updatedAt: number };
 export type IosNativeItem = {
@@ -95,6 +99,16 @@ export async function readIosNativeItems(contextID: string): Promise<IosNativeIt
     }
     throw incompatible();
   });
+}
+
+export async function shareIosNativeAttachment(contextId: string, itemId: string): Promise<"completed" | "cancelled"> {
+  if (!uuid(contextId) || !uuid(itemId)) throw incompatible();
+  let response: unknown;
+  try { response = await postIosRequest({ operation: "shareAttachment", contextId, itemId }); }
+  catch { throw new Error("The iPad could not share this attachment."); }
+  if (!exact(response, ["protocolVersion", "outcome"]) || response.protocolVersion !== 1
+    || (response.outcome !== "completed" && response.outcome !== "cancelled")) throw incompatible();
+  return response.outcome;
 }
 
 export type IosNativeWriteCommand =

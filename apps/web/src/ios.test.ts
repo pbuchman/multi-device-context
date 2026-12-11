@@ -56,9 +56,9 @@ it("validates the credential-free native phase and sends only predefined operati
   vi.stubGlobal("webkit", { messageHandlers: { mdcIosBootstrap: { postMessage } } });
   try {
     const { readIosNativeSession, signInIosNative, signOutIosNative } = await import("./ios.js");
-    expect(await readIosNativeSession()).toBe("unavailable");
-    expect(await signInIosNative({ selectAccount: true })).toBe("unavailable");
-    expect(await signOutIosNative()).toBe("unavailable");
+    expect(await readIosNativeSession()).toEqual({ phase: "unavailable" });
+    expect(await signInIosNative({ selectAccount: true })).toEqual({ phase: "unavailable" });
+    expect(await signOutIosNative()).toEqual({ phase: "unavailable" });
     expect(postMessage.mock.calls).toEqual([
       [{ operation: "status" }], [{ operation: "signIn", selectAccount: true }], [{ operation: "signOut" }],
     ]);
@@ -105,5 +105,26 @@ it("writes only fixed text commands and never retries ambiguous writes", async (
     expect(postMessage).toHaveBeenCalledTimes(2);
     postMessage.mockResolvedValueOnce({ protocolVersion: 1, contextId: id, itemId: id });
     await expect(writeIosNative(command)).rejects.toThrow("The iPad app bridge is incompatible.");
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("offers attachment sharing only in a ready native session and never accepts file bytes or paths", async () => {
+  const contextId = "11111111-1111-4111-8111-111111111111";
+  const itemId = "22222222-2222-4222-8222-222222222222";
+  const postMessage = vi.fn<(_: unknown) => Promise<unknown>>(async () => ({ protocolVersion: 1, phase: "ready", attachmentSharing: true }));
+  vi.stubGlobal("webkit", { messageHandlers: { mdcIosBootstrap: { postMessage } } });
+  try {
+    const { readIosNativeSession, shareIosNativeAttachment } = await import("./ios.js");
+    expect(await readIosNativeSession()).toEqual({ phase: "ready", attachmentSharing: true });
+    postMessage.mockResolvedValueOnce({ protocolVersion: 1, phase: "signedOut", attachmentSharing: true });
+    await expect(readIosNativeSession()).rejects.toThrow("The iPad app bridge is incompatible.");
+    postMessage.mockResolvedValueOnce({ protocolVersion: 1, outcome: "cancelled" });
+    expect(await shareIosNativeAttachment(contextId, itemId)).toBe("cancelled");
+    expect(postMessage).toHaveBeenLastCalledWith({ operation: "shareAttachment", contextId, itemId });
+    const realCalls = postMessage.mock.calls.length;
+    await expect(shareIosNativeAttachment(contextId, "file:///synthetic")).rejects.toThrow("The iPad app bridge is incompatible.");
+    expect(postMessage).toHaveBeenCalledTimes(realCalls);
+    postMessage.mockResolvedValueOnce({ protocolVersion: 1, outcome: "completed", path: "file:///synthetic" });
+    await expect(shareIosNativeAttachment(contextId, itemId)).rejects.toThrow("The iPad app bridge is incompatible.");
   } finally { vi.unstubAllGlobals(); }
 });

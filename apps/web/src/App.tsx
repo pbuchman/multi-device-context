@@ -7,7 +7,7 @@ import { Capacitor } from "@capacitor/core";
 import { mobileBuild } from "./api.js";
 import { IosNativeGate, type IosNativeSessionPort } from "./IosNativeGate.js";
 import { IosNativeContextReader, type IosNativeReadPort } from "./IosNativeContextReader.js";
-import { readIosNativeContexts, readIosNativeItems, readIosNativeSession, signInIosNative, signOutIosNative } from "./ios.js";
+import { readIosNativeContexts, readIosNativeItems, readIosNativeSession, shareIosNativeAttachment, signInIosNative, signOutIosNative } from "./ios.js";
 import { isAccessPageRequest } from "./browser-identity.js";
 import { applyLocalAccess, confirmOwnContexts, readLocalAccess } from "./local-access.js";
 import { createAccountSignOut, type AccountSignOut, type SignOutSummary } from "./account-signout.js";
@@ -2075,7 +2075,8 @@ const iosReadPort: IosNativeReadPort = { contexts: readIosNativeContexts, items:
 export default function App() {
   // A bundled iPad app may not enter the hosted/browser credential path.
   if (mobileBuild && Capacitor.isNativePlatform() && Capacitor.getPlatform() === "ios") {
-    return <IosNativeGate port={iosSessionPort} readyContent={<IosNativeContextReader port={iosReadPort} />} />;
+    return <IosNativeGate port={iosSessionPort} readyContent={({ attachmentSharing }) =>
+      <IosNativeContextReader port={iosReadPort} {...(attachmentSharing ? { share: shareIosNativeAttachment } : {})} />} />;
   }
   return isAccessPageRequest() ? <AccessPage /> : <WorkspaceApp />;
 }
