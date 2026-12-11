@@ -207,11 +207,15 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
 
 extension NativeFirebaseSDKAdapter: NativeFirebaseWriteDriver {
     func observe(_ request: NativeFirebasePreparedWrite) async throws -> NativeFirebaseWriteObservation {
+        try await observePending(request.probe)
+    }
+
+    func observePending(_ request: NativeFirebaseWriteProbe) async throws -> NativeFirebaseWriteObservation {
         try await authenticateWrite(request)
         try request.requireCurrent()
-        let contexts = writeContexts(request)
+        let contexts = writeContexts(uid: request.uid)
         var query = contexts.whereField("deleting", isEqualTo: false)
-            .whereField(FieldPath.documentID(), isEqualTo: request.command.contextID)
+            .whereField(FieldPath.documentID(), isEqualTo: request.contextID)
         if request.mode == .own {
             query = query.whereField("originDeviceId", isEqualTo: request.deviceID)
         }
@@ -221,8 +225,8 @@ extension NativeFirebaseSDKAdapter: NativeFirebaseWriteDriver {
         guard parents.documents.count <= 1 else { throw NativeFirebaseWriteSession.Failure.unavailable }
         guard let parentDocument = parents.documents.first else { return .init() }
         let parent = try Self.writeParent(parentDocument)
-        guard let itemID = request.command.itemID else { return .init(parent: parent) }
-        guard parent.id == request.command.contextID,
+        guard let itemID = request.itemID else { return .init(parent: parent) }
+        guard parent.id == request.contextID,
               request.mode != .own || parent.originDeviceID == request.deviceID else {
             throw NativeFirebaseWriteSession.Failure.denied
         }
@@ -237,7 +241,7 @@ extension NativeFirebaseSDKAdapter: NativeFirebaseWriteDriver {
         let observedItem: NativeFirebaseItem?
         if let document = items.documents.first {
             try requireServer(document.metadata)
-            observedItem = try item(document, contextID: request.command.contextID)
+            observedItem = try item(document, contextID: request.contextID)
         } else {
             observedItem = nil
         }
@@ -245,13 +249,13 @@ extension NativeFirebaseSDKAdapter: NativeFirebaseWriteDriver {
     }
 
     func commit(_ request: NativeFirebasePreparedWrite) async throws {
-        try await authenticateWrite(request)
+        try await authenticateWrite(request.probe)
         try request.requireCurrent()
         guard activeWrite == nil else { throw NativeFirebaseWriteSession.Failure.busy }
         activeWrite = request
         defer { activeWrite = nil }
 
-        let parent = writeContexts(request).document(request.command.contextID)
+        let parent = writeContexts(uid: request.uid).document(request.command.contextID)
         let item = request.command.itemID.map { parent.collection("items").document($0) }
         let options = TransactionOptions()
         options.maxAttempts = 1
@@ -303,7 +307,7 @@ extension NativeFirebaseSDKAdapter: NativeFirebaseWriteDriver {
         }
     }
 
-    private func authenticateWrite(_ request: NativeFirebasePreparedWrite) async throws {
+    private func authenticateWrite(_ request: NativeFirebaseWriteProbe) async throws {
         try request.requireCurrent()
         let grant = try await signedGrant(forcingRefresh: false)
         try request.requireCurrent()
@@ -312,8 +316,8 @@ extension NativeFirebaseSDKAdapter: NativeFirebaseWriteDriver {
         }
     }
 
-    private func writeContexts(_ request: NativeFirebasePreparedWrite) -> CollectionReference {
-        firestore.collection("users").document(request.uid).collection("contexts")
+    private func writeContexts(uid: String) -> CollectionReference {
+        firestore.collection("users").document(uid).collection("contexts")
     }
 
     private nonisolated static func textItem(_ request: NativeFirebasePreparedWrite, text: String) -> [String: Any] {

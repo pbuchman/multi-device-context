@@ -61,6 +61,11 @@ public enum NativeFirebaseWriteCommand: Equatable, Sendable {
 
 public enum NativeFirebaseWriteResult: Equatable, Sendable { case applied, unchanged }
 
+/// The only recovery result permitted across the native presentation boundary.
+public enum NativeFirebasePendingWriteReview: Equatable, Sendable {
+    case noPending, confirmed, unconfirmed, legacyReceipt
+}
+
 /// Only the exact server-verified fields needed to compare a fixed write.
 public struct NativeFirebaseWriteParent: Sendable {
     public let id: String
@@ -98,6 +103,29 @@ public struct NativeFirebaseWriteObservation: Sendable {
     }
 }
 
+/// Native-only fixed selectors for a server observation. It has no write
+/// permit, executable command, saved draft, or bridge encoder.
+public struct NativeFirebaseWriteProbe: Sendable {
+    public let contextID: String
+    public let itemID: String?
+    public let uid: String
+    public let deviceID: String
+    public let mode: InstallationDevice.Mode
+    private let authorize: @MainActor @Sendable () throws -> Void
+
+    fileprivate init(contextID: String, itemID: String?, uid: String, deviceID: String,
+                     mode: InstallationDevice.Mode, authorize: @escaping @MainActor @Sendable () throws -> Void) {
+        self.contextID = contextID
+        self.itemID = itemID
+        self.uid = uid
+        self.deviceID = deviceID
+        self.mode = mode
+        self.authorize = authorize
+    }
+
+    @MainActor public func requireCurrent() throws { try authorize() }
+}
+
 /// A sealed native request tied to a validated Firebase grant and a freshly read
 /// installation policy. The SDK transaction callback may be off the main actor.
 public struct NativeFirebasePreparedWrite: Sendable {
@@ -124,6 +152,11 @@ public struct NativeFirebasePreparedWrite: Sendable {
     }
 
     @MainActor public func requireCurrent() throws { try authorize() }
+
+    public var probe: NativeFirebaseWriteProbe {
+        .init(contextID: command.contextID, itemID: command.itemID, uid: uid, deviceID: deviceID,
+              mode: mode, authorize: authorize)
+    }
 
     /// The SDK must call this once inside a single-attempt, online-only
     /// transaction before assembling a mutation. Retrying the closure is refused.
@@ -191,7 +224,15 @@ public struct NativeFirebasePreparedWrite: Sendable {
 @MainActor
 public protocol NativeFirebaseWriteDriver: AnyObject {
     func observe(_ request: NativeFirebasePreparedWrite) async throws -> NativeFirebaseWriteObservation
+    func observePending(_ probe: NativeFirebaseWriteProbe) async throws -> NativeFirebaseWriteObservation
     func commit(_ request: NativeFirebasePreparedWrite) async throws
+}
+
+public extension NativeFirebaseWriteDriver {
+    func observePending(_ probe: NativeFirebaseWriteProbe) async throws -> NativeFirebaseWriteObservation {
+        // Never translate a metadata-only request into a write-capable request.
+        throw NativeFirebaseWriteSession.Failure.unavailable
+    }
 }
 
 fileprivate final class NativeFirebaseWriteLease: @unchecked Sendable {
@@ -243,17 +284,89 @@ struct NativeFirebaseWriteReceipt: Codable, Equatable, Sendable {
     let reservation: UUID
     let commandDigest: String
     let deviceNameDigest: String
+    let evidence: Evidence?
 
-    init(commandDigest: String, deviceNameDigest: String) {
-        version = 1
+    init(commandDigest: String, deviceNameDigest: String, evidence: Evidence? = nil) {
+        version = evidence == nil ? 1 : 2
         reservation = UUID()
         self.commandDigest = commandDigest
         self.deviceNameDigest = deviceNameDigest
+        self.evidence = evidence
     }
 
     var valid: Bool {
-        version == 1 && [commandDigest, deviceNameDigest].allSatisfy {
-            $0.utf8.count == 64 && $0.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+        [commandDigest, deviceNameDigest].allSatisfy(validWriteDigest) &&
+            (version == 1 ? evidence == nil : version == 2 && evidence?.valid == true)
+    }
+
+    struct Evidence: Codable, Equatable, Sendable {
+        enum Kind: String, Codable, Sendable { case create, reply, rename }
+        let kind: Kind
+        let contextID: String
+        let itemID: String?
+        let resultDigest: String
+        let createTitleDigest: String?
+        let createManualTitle: Bool?
+
+        init(_ command: NativeFirebaseWriteCommand) {
+            contextID = command.contextID
+            itemID = command.itemID
+            switch command {
+            case let .createText(_, _, title, text, manualTitle):
+                kind = .create
+                resultDigest = writeDigest(text)
+                createTitleDigest = writeDigest(title)
+                createManualTitle = manualTitle
+            case let .replyText(_, _, text):
+                kind = .reply
+                resultDigest = writeDigest(text)
+                createTitleDigest = nil
+                createManualTitle = nil
+            case let .rename(_, _, title):
+                kind = .rename
+                resultDigest = writeDigest(title)
+                createTitleDigest = nil
+                createManualTitle = nil
+            }
+        }
+
+        var valid: Bool {
+            NativeFirebaseIdentifiers.uuid(contextID) && validWriteDigest(resultDigest) &&
+                (kind == .rename ? itemID == nil : itemID.map(NativeFirebaseIdentifiers.uuid) == true) &&
+                (kind == .create
+                 ? createTitleDigest.map(validWriteDigest) == true && createManualTitle != nil
+                 : createTitleDigest == nil && createManualTitle == nil)
+        }
+
+        func isConfirmed(by observed: NativeFirebaseWriteObservation, probe: NativeFirebaseWriteProbe,
+                         deviceNameDigest: String) -> Bool {
+            guard let parent = observed.parent, parent.id == contextID, !parent.deleting,
+                  probe.mode != .own || parent.originDeviceID == probe.deviceID else { return false }
+            if kind == .rename {
+                return parent.titleState == "manual" && writeDigest(parent.title) == resultDigest
+            }
+            if kind == .create {
+                guard parent.originDeviceID == probe.deviceID, parent.firstItemID == itemID, parent.ready == true,
+                      let manual = createManualTitle else { return false }
+                if manual {
+                    guard parent.titleState == "manual", writeDigest(parent.title) == createTitleDigest else { return false }
+                } else {
+                    switch parent.titleState {
+                    case "pending":
+                        guard writeDigest(parent.title) == createTitleDigest else { return false }
+                    case "generated", "fallback":
+                        // The normal title worker may legitimately replace a
+                        // pending title. The immutable first-item link, signed
+                        // device and exact note still prove the create below.
+                        break
+                    default: return false
+                    }
+                }
+            }
+            guard let itemID, let item = observed.item, item.id == itemID, item.contextID == contextID,
+                  item.deviceID == probe.deviceID, item.ready, writeDigest(item.deviceName) == deviceNameDigest,
+                  case .text(let text) = item.content else { return false }
+            return writeDigest(text) == resultDigest
         }
     }
 }
@@ -267,6 +380,10 @@ protocol NativeFirebaseWriteReceiptStorage: AnyObject {
 
 private func writeDigest(_ value: String) -> String {
     SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+}
+
+private func validWriteDigest(_ value: String) -> Bool {
+    value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
 }
 
 /// This-device, non-syncing data-protection Keychain. A receipt is reserved
@@ -286,41 +403,50 @@ final class NativeFirebaseWriteKeychain: NativeFirebaseWriteReceiptStorage {
         [kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
     }
 
+    /// A valid idle marker is not the same as a missing Keychain item. There
+    /// is deliberately no first-enable or reinitialization path in this slice.
+    nonisolated static var idleMarker: Data { Data("MDC-FIREBASE-WRITE-IDLE-v2".utf8) }
+
+    nonisolated static func decodeStored(_ bytes: Data?) throws -> NativeFirebaseWriteReceipt? {
+        guard let bytes, (1...768).contains(bytes.count) else { throw NativeFirebaseWriteSession.Failure.unavailable }
+        if bytes == idleMarker { return nil }
+        guard let receipt = try? JSONDecoder().decode(NativeFirebaseWriteReceipt.self, from: bytes), receipt.valid else {
+            throw NativeFirebaseWriteSession.Failure.unavailable
+        }
+        return receipt
+    }
+
     func receipt(for key: String) throws -> NativeFirebaseWriteReceipt? {
         var query = Self.query(key)
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         query[kSecReturnData as String] = true
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let bytes = item as? Data, (1...512).contains(bytes.count),
-              let receipt = try? JSONDecoder().decode(NativeFirebaseWriteReceipt.self, from: bytes), receipt.valid else {
-            throw NativeFirebaseWriteSession.Failure.unavailable
-        }
-        return receipt
+        if status == errSecItemNotFound { return try Self.decodeStored(nil) }
+        guard status == errSecSuccess else { throw NativeFirebaseWriteSession.Failure.unavailable }
+        return try Self.decodeStored(item as? Data)
     }
 
     func reserve(_ receipt: NativeFirebaseWriteReceipt, for key: String) throws -> Bool {
         guard receipt.valid else { throw NativeFirebaseWriteSession.Failure.unavailable }
-        let bytes = try JSONEncoder().encode(receipt)
-        let attributes = Self.query(key).merging(Self.attributes) { _, rhs in rhs }
-            .merging([kSecValueData as String: bytes]) { _, rhs in rhs }
-        let status = SecItemAdd(attributes as CFDictionary, nil)
-        if status == errSecDuplicateItem { return false }
-        guard status == errSecSuccess else { throw NativeFirebaseWriteSession.Failure.unavailable }
+        // Only this application has this Keychain access group. Read/update
+        // synchronously on the main actor; never add a missing state record.
+        guard try self.receipt(for: key) == nil else { return false }
+        try update(JSONEncoder().encode(receipt), for: key)
         return true
     }
 
     func clear(_ receipt: NativeFirebaseWriteReceipt, for key: String) throws {
-        // The application is the only Keychain access group for this service.
-        // Compare and remove synchronously on the main actor; never delete a
-        // different reservation or silently recover malformed Keychain state.
-        guard let stored = try self.receipt(for: key) else { return }
-        guard stored == receipt else { throw NativeFirebaseWriteSession.Failure.outcomeUnknown }
-        let status = SecItemDelete(Self.query(key) as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw NativeFirebaseWriteSession.Failure.unavailable
+        // Keep the state record. Later loss must not be interpreted as clean.
+        guard let stored = try self.receipt(for: key), stored == receipt else {
+            throw NativeFirebaseWriteSession.Failure.outcomeUnknown
         }
+        try update(Self.idleMarker, for: key)
+    }
+
+    private func update(_ bytes: Data, for key: String) throws {
+        let status = SecItemUpdate(Self.query(key) as CFDictionary, [kSecValueData as String: bytes] as CFDictionary)
+        guard status == errSecSuccess else { throw NativeFirebaseWriteSession.Failure.unavailable }
     }
 }
 
@@ -357,6 +483,56 @@ public final class NativeFirebaseWriteSession {
     /// Native coordinator must call this before sign-out, session replacement or suspension.
     public func invalidate() { active?.close() }
 
+    /// Call only from an explicit user review action. The admission callback
+    /// originates in the native foreground/bundle gate, never in the renderer.
+    /// No path through this method can arm a transaction or send a mutation.
+    public func reconcilePending(installation: InstallationSessionResult,
+                                 nativeAdmission: @escaping @MainActor @Sendable () -> Bool) async throws -> NativeFirebasePendingWriteReview {
+        try Task.checkCancellation()
+        guard nativeAdmission() else { throw Failure.unavailable }
+        guard active == nil else { throw Failure.busy }
+        guard let grant = session.currentGrant else { throw Failure.unavailable }
+        do { try installation.requireSignedFirebaseGrant(uid: grant.uid, mdcDeviceId: grant.mdcDeviceId) }
+        catch { throw Failure.authorityRevoked }
+        let epoch = session.generation
+        let lease = NativeFirebaseWriteLease()
+        active = lease
+        defer { lease.close(); active = nil }
+        let require: @MainActor @Sendable () throws -> Void = { [weak self] in
+            try Task.checkCancellation()
+            try lease.requireActive()
+            guard nativeAdmission(), let self, self.active === lease, self.session.generation == epoch,
+                  self.session.currentGrant == grant else { throw Failure.stale }
+        }
+        return try await withTaskCancellationHandler {
+            let device = try await policy(installation, grant: grant, require: require)
+            let key = receiptKey(grant)
+            guard let receipt = try readReceipt(key) else { return .noPending }
+            guard let evidence = receipt.evidence else { return .legacyReceipt }
+            let probe = NativeFirebaseWriteProbe(contextID: evidence.contextID, itemID: evidence.itemID,
+                uid: grant.uid, deviceID: grant.mdcDeviceId, mode: device.mode, authorize: require)
+            let observed: NativeFirebaseWriteObservation
+            do {
+                try require()
+                observed = try await driver.observePending(probe)
+                try require()
+            } catch {
+                try require()
+                if error as? Failure == .authorityRevoked { throw Failure.authorityRevoked }
+                return .unconfirmed
+            }
+            let latest = try await policy(installation, grant: grant, require: require)
+            try require()
+            guard samePolicy(device, latest), !observed.fromCache, !observed.hasPendingWrites,
+                  evidence.isConfirmed(by: observed, probe: probe, deviceNameDigest: receipt.deviceNameDigest) else {
+                return .unconfirmed
+            }
+            do { try receipts.clear(receipt, for: key) }
+            catch { throw Failure.unavailable }
+            return .confirmed
+        } onCancel: { lease.close() }
+    }
+
     public func execute(_ command: NativeFirebaseWriteCommand, installation: InstallationSessionResult) async throws -> NativeFirebaseWriteResult {
         try Task.checkCancellation()
         guard command.valid else { throw Failure.invalidInput }
@@ -384,38 +560,25 @@ public final class NativeFirebaseWriteSession {
         let device = try await policy(installation, grant: grant, require: require)
         // A single outstanding command fences the installation after relaunch,
         // even if a renderer has lost its old draft and invents new UUIDs.
-        let location = writeDigest([apiOrigin, grant.uid, grant.mdcDeviceId].joined(separator: "\0"))
-        let outstanding: NativeFirebaseWriteReceipt?
-        do { outstanding = try receipts.receipt(for: location) }
-        catch { throw Failure.unavailable }
+        let location = receiptKey(grant)
+        // A normal submit never clears or replays an unresolved command,
+        // including legacy receipts and requests repeating the same UUIDs.
+        guard try readReceipt(location) == nil else { throw Failure.outcomeUnknown }
         let fingerprint = command.fingerprint
-        if let outstanding, outstanding.commandDigest != fingerprint { throw Failure.outcomeUnknown }
         let nameDigest = writeDigest(device.name)
         let request = NativeFirebasePreparedWrite(command: command, grant: grant, mode: device.mode,
-            itemDeviceName: device.name, expectedDeviceNameDigest: outstanding?.deviceNameDigest ?? nameDigest,
+            itemDeviceName: device.name, expectedDeviceNameDigest: nameDigest,
             lease: lease, authorize: require)
-        let before: NativeFirebaseWriteObservation
-        do {
-            before = try await observe(request)
-        } catch {
-            if outstanding != nil { throw Failure.outcomeUnknown }
-            throw error
-        }
-        if request.isConfirmed(by: before) {
-            if let outstanding {
-                do { try receipts.clear(outstanding, for: location) }
-                catch { throw Failure.outcomeUnknown }
-            }
-            return .unchanged
-        }
-        // Never retry a mutation after dispatch with an unconfirmed outcome.
-        guard outstanding == nil else { throw Failure.outcomeUnknown }
+        let before = try await observe(request)
+        if request.isConfirmed(by: before) { return .unchanged }
         try request.validateNewWrite(using: before)
-        let receipt = NativeFirebaseWriteReceipt(commandDigest: fingerprint, deviceNameDigest: nameDigest)
+        let receipt = NativeFirebaseWriteReceipt(commandDigest: fingerprint, deviceNameDigest: nameDigest,
+                                                 evidence: .init(command))
         let reserved: Bool
         do { reserved = try receipts.reserve(receipt, for: location) }
         catch { throw Failure.unavailable }
         guard reserved else { throw Failure.outcomeUnknown }
+        var acknowledged = false
         do {
             // Another writer may already have confirmed and cleared its
             // reservation between our first observation and our reservation.
@@ -432,6 +595,7 @@ public final class NativeFirebaseWriteSession {
             try await driver.commit(request)
             try request.requireCurrent()
             guard lease.mayHaveMutated else { throw Failure.unavailable }
+            acknowledged = true
         } catch {
             if !lease.mayHaveMutated {
                 do { try receipts.clear(receipt, for: location) }
@@ -445,7 +609,10 @@ public final class NativeFirebaseWriteSession {
             try require()
             let observed = try await observe(request)
             let after = try await policy(installation, grant: grant, require: require)
-            guard samePolicy(device, after), request.isConfirmed(by: observed) else { throw Failure.outcomeUnknown }
+            let matches = acknowledged ? request.isConfirmed(by: observed)
+                : receipt.evidence?.isConfirmed(by: observed, probe: request.probe,
+                                                deviceNameDigest: receipt.deviceNameDigest) == true
+            guard samePolicy(device, after), matches else { throw Failure.outcomeUnknown }
             try receipts.clear(receipt, for: location)
             return .applied
         } catch {
@@ -453,6 +620,18 @@ public final class NativeFirebaseWriteSession {
                session.currentGrant == grant { try? session.signOut() }
             throw Failure.outcomeUnknown
         }
+    }
+
+    private func receiptKey(_ grant: FirebaseVerifiedGrant) -> String {
+        writeDigest([apiOrigin, grant.uid, grant.mdcDeviceId].joined(separator: "\0"))
+    }
+
+    private func readReceipt(_ location: String) throws -> NativeFirebaseWriteReceipt? {
+        do {
+            let receipt = try receipts.receipt(for: location)
+            guard receipt?.valid != false else { throw Failure.unavailable }
+            return receipt
+        } catch { throw Failure.unavailable }
     }
 
     private func observe(_ request: NativeFirebasePreparedWrite) async throws -> NativeFirebaseWriteObservation {

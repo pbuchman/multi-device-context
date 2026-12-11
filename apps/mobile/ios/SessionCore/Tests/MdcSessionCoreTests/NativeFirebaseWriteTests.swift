@@ -55,10 +55,12 @@ final class NativeFirebaseWriteTests: XCTestCase {
         await rejects(f, and: create(), as: .outcomeUnknown)
         await rejects(f, and: create(), as: .outcomeUnknown)
         XCTAssertEqual(f.driver.commits, 1)
-        f.driver.observation = .init(parent: makeParent(origin: FirebaseTestAuth.deviceID),
+        f.driver.observation = .init(parent: makeParent(origin: FirebaseTestAuth.deviceID, titleState: "manual"),
             item: .init(id: reply, contextID: context, deviceID: FirebaseTestAuth.deviceID,
                         deviceName: "Fixture", createdAt: 123, ready: true, content: .text("Synthetic note")))
-        try await assertWrite(f, command: create(), result: .unchanged)
+        await rejects(f, and: create(), as: .outcomeUnknown)
+        let reviewed = try await f.writer.reconcilePending(installation: f.installation, nativeAdmission: { true })
+        XCTAssertEqual(reviewed, .confirmed)
         XCTAssertEqual(f.driver.commits, 1)
     }
 
@@ -134,10 +136,11 @@ final class NativeFirebaseWriteTests: XCTestCase {
         await rejects(afterRelaunch, and: .createText(contextID: foreign, itemID: context, title: "Fixture",
                                                      text: "Synthetic note", manualTitle: true), as: .outcomeUnknown)
         XCTAssertEqual(afterRelaunch.driver.commits, 0)
-        afterRelaunch.driver.observation = .init(parent: makeParent(origin: FirebaseTestAuth.deviceID),
+        afterRelaunch.driver.observation = .init(parent: makeParent(origin: FirebaseTestAuth.deviceID, titleState: "manual"),
             item: .init(id: reply, contextID: context, deviceID: FirebaseTestAuth.deviceID,
                         deviceName: "Fixture", createdAt: 123, ready: true, content: .text("Synthetic note")))
-        try await assertWrite(afterRelaunch, command: create(), result: .unchanged)
+        let reviewed = try await afterRelaunch.writer.reconcilePending(installation: afterRelaunch.installation, nativeAdmission: { true })
+        XCTAssertEqual(reviewed, .confirmed)
         XCTAssertTrue(f.receipts.records.isEmpty)
         XCTAssertEqual(afterRelaunch.driver.commits, 0)
     }
@@ -171,10 +174,12 @@ final class NativeFirebaseWriteTests: XCTestCase {
         f.driver.commitError = true
         await rejects(f, and: create(), as: .outcomeUnknown)
         f.policy.device = try device(name: "Renamed iPad")
-        f.driver.observation = .init(parent: makeParent(origin: FirebaseTestAuth.deviceID),
+        f.driver.observation = .init(parent: makeParent(origin: FirebaseTestAuth.deviceID, titleState: "manual"),
             item: .init(id: reply, contextID: context, deviceID: FirebaseTestAuth.deviceID,
                         deviceName: "Fixture", createdAt: 123, ready: true, content: .text("Synthetic note")))
-        try await assertWrite(f, command: create(), result: .unchanged)
+        await rejects(f, and: create(), as: .outcomeUnknown)
+        let reviewed = try await f.writer.reconcilePending(installation: f.installation, nativeAdmission: { true })
+        XCTAssertEqual(reviewed, .confirmed)
         f.driver.commitError = false
         f.driver.observation = .init(parent: makeParent(origin: FirebaseTestAuth.deviceID))
         try await assertWrite(f, command: .replyText(contextID: context, itemID: foreign, text: "new reply"), result: .applied)
@@ -198,27 +203,165 @@ final class NativeFirebaseWriteTests: XCTestCase {
         XCTAssertNil(f.auth.currentGrant)
     }
 
+    func testExplicitContinuationConfirmsUnknownCreateWithoutTheOriginalDraft() async throws {
+        let f = try await fixture()
+        f.driver.commitError = true
+        await rejects(f, and: create(), as: .outcomeUnknown)
+        let stored = try XCTUnwrap(f.receipts.records.values.first)
+        XCTAssertEqual(stored.version, 2)
+        let decoded = try JSONDecoder().decode(NativeFirebaseWriteReceipt.self, from: JSONEncoder().encode(stored))
+        let wire = String(decoding: try JSONEncoder().encode(decoded), as: UTF8.self)
+        XCTAssertFalse(wire.contains("Synthetic note"))
+        XCTAssertFalse(wire.contains("Fixture"))
+        XCTAssertFalse(wire.contains("fixture-owner"))
+        let relaunched = try await fixture(receipts: f.receipts)
+        await rejects(relaunched, and: .createText(contextID: foreign, itemID: context, title: "Fixture",
+                                                  text: "Synthetic note", manualTitle: true), as: .outcomeUnknown)
+        let missing = try await relaunched.writer.reconcilePending(installation: relaunched.installation, nativeAdmission: { true })
+        XCTAssertEqual(missing, .unconfirmed)
+        XCTAssertEqual(relaunched.receipts.records.count, 1)
+        let item = NativeFirebaseItem(id: reply, contextID: context, deviceID: FirebaseTestAuth.deviceID,
+                                      deviceName: "Fixture", createdAt: 123, ready: true, content: .text("Synthetic note"))
+        relaunched.driver.observation = .init(parent: makeParent(origin: FirebaseTestAuth.deviceID, titleState: "manual", title: "Not the requested title"),
+                                             item: item)
+        let wrongTitle = try await relaunched.writer.reconcilePending(installation: relaunched.installation, nativeAdmission: { true })
+        XCTAssertEqual(wrongTitle, .unconfirmed)
+        relaunched.driver.observation = .init(parent: makeParent(origin: FirebaseTestAuth.deviceID, titleState: "manual"), item: item)
+        let recovered = try await relaunched.writer.reconcilePending(installation: relaunched.installation, nativeAdmission: { true })
+        XCTAssertEqual(recovered, .confirmed)
+        XCTAssertEqual(relaunched.driver.lastProbe?.contextID, context)
+        XCTAssertEqual(relaunched.driver.lastProbe?.itemID, reply)
+        XCTAssertEqual(relaunched.driver.commits, 0)
+        XCTAssertTrue(relaunched.receipts.records.isEmpty)
+    }
+
+    func testAutomaticTitleWorkerDoesNotHideExactFirstItemAfterRelaunch() async throws {
+        let f = try await fixture()
+        f.driver.commitError = true
+        await rejects(f, and: .createText(contextID: context, itemID: reply, title: "Pending title",
+                                          text: "Synthetic note", manualTitle: false), as: .outcomeUnknown)
+        let relaunched = try await fixture(receipts: f.receipts)
+        let recovered = NativeFirebaseItem(id: reply, contextID: context, deviceID: FirebaseTestAuth.deviceID,
+                                           deviceName: "Fixture", createdAt: 123, ready: true, content: .text("Synthetic note"))
+        relaunched.driver.observation = .init(parent: makeParent(origin: FirebaseTestAuth.deviceID, titleState: "pending",
+                                                                title: "Wrong pending title"), item: recovered)
+        let changedWithoutWorker = try await relaunched.writer.reconcilePending(installation: relaunched.installation, nativeAdmission: { true })
+        XCTAssertEqual(changedWithoutWorker, .unconfirmed)
+        relaunched.driver.observation = .init(parent: makeParent(origin: FirebaseTestAuth.deviceID, titleState: "generated",
+                                                                title: "Generated title"), item: recovered)
+        let changedByWorker = try await relaunched.writer.reconcilePending(installation: relaunched.installation, nativeAdmission: { true })
+        XCTAssertEqual(changedByWorker, .confirmed)
+        XCTAssertEqual(relaunched.driver.commits, 0)
+    }
+
+    func testContinuationCanReadOnlyConfirmReplyAndRename() async throws {
+        let f = try await fixture()
+        let replyCommand = NativeFirebaseWriteCommand.replyText(contextID: context, itemID: reply, text: "new reply")
+        f.driver.observation = .init(parent: makeParent(origin: FirebaseTestAuth.deviceID))
+        f.driver.commitError = true
+        await rejects(f, and: replyCommand, as: .outcomeUnknown)
+
+        let relaunched = try await fixture(receipts: f.receipts)
+        relaunched.driver.observation = .init(parent: makeParent(origin: FirebaseTestAuth.deviceID),
+            item: .init(id: reply, contextID: context, deviceID: FirebaseTestAuth.deviceID,
+                        deviceName: "Fixture", createdAt: 123, ready: true, content: .text("new reply")))
+        let replied = try await relaunched.writer.reconcilePending(installation: relaunched.installation, nativeAdmission: { true })
+        XCTAssertEqual(replied, .confirmed)
+
+        relaunched.driver.commitError = true
+        let rename = NativeFirebaseWriteCommand.rename(contextID: context, expectedTitle: "Fixture", title: "Reviewed title")
+        relaunched.driver.observation = .init(parent: makeParent(origin: FirebaseTestAuth.deviceID))
+        await rejects(relaunched, and: rename, as: .outcomeUnknown)
+        let nextLaunch = try await fixture(receipts: f.receipts)
+        nextLaunch.driver.observation = .init(parent: .init(id: context, title: "Reviewed title",
+            originDeviceID: FirebaseTestAuth.deviceID, firstItemID: reply, titleState: "pending", ready: true, deleting: false))
+        let guessed = try await nextLaunch.writer.reconcilePending(installation: nextLaunch.installation, nativeAdmission: { true })
+        XCTAssertEqual(guessed, .unconfirmed)
+        nextLaunch.driver.observation = .init(parent: .init(id: context, title: "Reviewed title",
+            originDeviceID: FirebaseTestAuth.deviceID, firstItemID: reply, titleState: "manual", ready: true, deleting: false))
+        let renamed = try await nextLaunch.writer.reconcilePending(installation: nextLaunch.installation, nativeAdmission: { true })
+        XCTAssertEqual(renamed, .confirmed)
+        XCTAssertEqual(nextLaunch.driver.commits, 0)
+        XCTAssertNil(nextLaunch.driver.lastProbe?.itemID)
+    }
+
+    func testContinuationIsNotAdmittedForDisabledOrDetachedPrincipal() async throws {
+        let f = try await fixture()
+        f.driver.commitError = true
+        await rejects(f, and: create(), as: .outcomeUnknown)
+        let disabled = try await fixture(receipts: f.receipts)
+        let storedReads = f.receipts.reads
+        do {
+            _ = try await disabled.writer.reconcilePending(installation: disabled.installation, nativeAdmission: { false })
+            XCTFail("disabled reconciliation accessed a private receipt")
+        } catch { XCTAssertEqual(error as? NativeFirebaseWriteSession.Failure, .unavailable) }
+        XCTAssertEqual(disabled.policy.requests, 0)
+        XCTAssertEqual(f.receipts.reads, storedReads)
+        XCTAssertEqual(disabled.driver.observations, 0)
+
+        for other in [try await fixture(receipts: f.receipts, uid: "other-fixture-owner"),
+                      try await fixture(receipts: f.receipts, apiOrigin: "https://different.example.test"),
+                      try await fixture(receipts: f.receipts, deviceID: foreign)] {
+            let mismatch = try await other.writer.reconcilePending(installation: other.installation, nativeAdmission: { true })
+            XCTAssertEqual(mismatch, .noPending)
+            XCTAssertEqual(other.driver.observations, 0)
+            XCTAssertEqual(other.driver.commits, 0)
+        }
+        XCTAssertEqual(f.receipts.records.count, 1)
+    }
+
+    func testLegacyCorruptedOrLostSecureStateDoesNotGuessOrDispatch() async throws {
+        let f = try await fixture()
+        f.driver.commitError = true
+        await rejects(f, and: create(), as: .outcomeUnknown)
+        let row = try XCTUnwrap(f.receipts.records.first)
+        f.receipts.records[row.key] = .init(commandDigest: row.value.commandDigest, deviceNameDigest: row.value.deviceNameDigest)
+        let relaunched = try await fixture(receipts: f.receipts)
+        let legacy = try await relaunched.writer.reconcilePending(installation: relaunched.installation, nativeAdmission: { true })
+        XCTAssertEqual(legacy, .legacyReceipt)
+        await rejects(relaunched, and: create(), as: .outcomeUnknown)
+        XCTAssertEqual(relaunched.driver.observations, 0)
+        XCTAssertEqual(f.receipts.records.count, 1)
+
+        XCTAssertNil(try NativeFirebaseWriteKeychain.decodeStored(NativeFirebaseWriteKeychain.idleMarker))
+        for invalid in [nil, Data("damaged receipt".utf8)] {
+            XCTAssertThrowsError(try NativeFirebaseWriteKeychain.decodeStored(invalid))
+        }
+        f.receipts.failRead = true
+        do {
+            _ = try await relaunched.writer.reconcilePending(installation: relaunched.installation, nativeAdmission: { true })
+            XCTFail("missing Keychain state looked idle")
+        } catch { XCTAssertEqual(error as? NativeFirebaseWriteSession.Failure, .unavailable) }
+        await rejects(relaunched, and: create(), as: .unavailable)
+        XCTAssertEqual(relaunched.driver.observations, 0)
+        XCTAssertEqual(relaunched.driver.commits, 0)
+    }
+
     private func create() -> NativeFirebaseWriteCommand {
         .createText(contextID: context, itemID: reply, title: "Fixture", text: "Synthetic note", manualTitle: true)
     }
 
-    private func makeParent(origin: String) -> NativeFirebaseWriteParent {
-        .init(id: context, title: "Fixture", originDeviceID: origin, firstItemID: reply,
-              titleState: "pending", ready: true, deleting: false)
+    private func makeParent(origin: String, titleState: String = "pending", title: String = "Fixture") -> NativeFirebaseWriteParent {
+        .init(id: context, title: title, originDeviceID: origin, firstItemID: reply,
+              titleState: titleState, ready: true, deleting: false)
     }
 
     private typealias Fixture = (writer: NativeFirebaseWriteSession, auth: NativeFirebaseSession,
                                  policy: TestPolicy, driver: TestWriteDriver, installation: InstallationSessionResult,
                                  receipts: TestReceipts)
 
-    private func fixture(receipts: TestReceipts? = nil) async throws -> Fixture {
-        let auth = NativeFirebaseSession(driver: FirebaseTestAuth())
+    private func fixture(receipts: TestReceipts? = nil, uid: String = "fixture-owner",
+                         apiOrigin: String = "https://mdc.example.test", deviceID: String = FirebaseTestAuth.deviceID) async throws -> Fixture {
+        let sdk = FirebaseTestAuth()
+        sdk.uid = uid
+        sdk.grant = .init(uid: uid, mdcDeviceId: deviceID)
+        let auth = NativeFirebaseSession(driver: sdk)
         _ = try await auth.signIn(customToken: "fixture-custom-token")
-        let device = try self.device()
+        let device = try self.device(id: deviceID)
         let policy = TestPolicy(device: device)
         let driver = TestWriteDriver()
         let receipts = receipts ?? TestReceipts()
-        let writer = NativeFirebaseWriteSession(session: auth, driver: driver, apiOrigin: "https://mdc.example.test",
+        let writer = NativeFirebaseWriteSession(session: auth, driver: driver, apiOrigin: apiOrigin,
                                                 receipts: receipts) { _, bearer in
             XCTAssertEqual(bearer, "fixture-native-bearer")
             return try policy.next()
@@ -228,14 +371,14 @@ final class NativeFirebaseWriteTests: XCTestCase {
         let proof = try InstallationProof.recovered(
             from: Data("{\"device\":\(raw),\"credential\":\"\(String(repeating: "A", count: 43))\"}".utf8))
         let installation = try InstallationSessionResult.validate(
-            Data("{\"uid\":\"fixture-owner\",\"device\":\(raw),\"customToken\":\"fixture-custom-token\"}".utf8),
-            owner: "fixture-owner", proof: proof)
+            Data("{\"uid\":\"\(uid)\",\"device\":\(raw),\"customToken\":\"fixture-custom-token\"}".utf8),
+            owner: uid, proof: proof)
         return (writer, auth, policy, driver, installation, receipts)
     }
 
-    private func device(version: Int = 1, name: String = "Fixture") throws -> InstallationDevice {
+    private func device(version: Int = 1, name: String = "Fixture", id: String = FirebaseTestAuth.deviceID) throws -> InstallationDevice {
         let raw = """
-        {"id":"\(FirebaseTestAuth.deviceID)","name":"\(name)","platform":"ios","mode":"own","version":\(version),"createdAt":0,"updatedAt":1}
+        {"id":"\(id)","name":"\(name)","platform":"ios","mode":"own","version":\(version),"createdAt":0,"updatedAt":1}
         """
         return try JSONDecoder().decode(InstallationDevice.self, from: Data(raw.utf8))
     }
@@ -273,6 +416,7 @@ private final class TestWriteDriver: NativeFirebaseWriteDriver {
     var observation = NativeFirebaseWriteObservation()
     var commits = 0
     var observations = 0
+    var lastProbe: NativeFirebaseWriteProbe?
     var commitError = false
     var applyBeforeError = false
     var onObserve: (() -> Void)?
@@ -281,6 +425,14 @@ private final class TestWriteDriver: NativeFirebaseWriteDriver {
     func observe(_ request: NativeFirebasePreparedWrite) async throws -> NativeFirebaseWriteObservation {
         try request.requireCurrent()
         observations += 1
+        onObserve?()
+        return observation
+    }
+
+    func observePending(_ probe: NativeFirebaseWriteProbe) async throws -> NativeFirebaseWriteObservation {
+        try probe.requireCurrent()
+        observations += 1
+        lastProbe = probe
         onObserve?()
         return observation
     }
@@ -316,8 +468,14 @@ private final class TestReceipts: NativeFirebaseWriteReceiptStorage {
     var records: [String: NativeFirebaseWriteReceipt] = [:]
     var rejectReservation = false
     var failReserve = false
+    var failRead = false
+    var reads = 0
 
-    func receipt(for key: String) throws -> NativeFirebaseWriteReceipt? { records[key] }
+    func receipt(for key: String) throws -> NativeFirebaseWriteReceipt? {
+        reads += 1
+        if failRead { throw NativeFirebaseWriteSession.Failure.unavailable }
+        return records[key]
+    }
 
     func reserve(_ receipt: NativeFirebaseWriteReceipt, for key: String) throws -> Bool {
         if failReserve { throw NativeFirebaseWriteSession.Failure.unavailable }
