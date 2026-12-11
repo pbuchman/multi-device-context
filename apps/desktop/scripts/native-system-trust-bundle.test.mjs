@@ -262,3 +262,18 @@ test("only a completed, live packaged recovery document can be hidden during TLS
     assert.equal(calls, expected ? 1 : 0);
   }
 });
+
+test("the packaged GUI launch does not suppress the workspace window required by the trust probe", async () => {
+  const executable = resolve("Multi Device Context.exe");
+  const profile = resolve("owned phase");
+  const child = Object.assign(new EventEmitter(), { stderr: new PassThrough() });
+  const app = await harness.launchPackagedElectron(executable, profile, (command, args, options) => {
+    assert.equal(command, executable);
+    assert.ok(args.includes(`--user-data-dir=${profile}`));
+    assert.ok(!args.includes("--background"));
+    assert.ok(!options.windowsHide, "a GUI readiness check must not request SW_HIDE");
+    queueMicrotask(() => child.stderr.end("Debugger listening on ws://127.0.0.1:1234/test\n"));
+    return child;
+  });
+  assert.equal(app.child, child);
+});

@@ -506,19 +506,20 @@ export async function closeElectronApplication(application) {
   }
 }
 
-function launchPackagedElectron(electronPath, userDataPath) {
+export function launchPackagedElectron(electronPath, userDataPath, spawnApp = spawn) {
   const electronEnvironment = { ...process.env, ELECTRON_ENABLE_LOGGING: "1" };
   delete electronEnvironment.ELECTRON_RUN_AS_NODE;
   delete electronEnvironment.NODE_OPTIONS;
   return new Promise((resolvePromise, reject) => {
-    const child = spawn(electronPath, [
+    const child = spawnApp(electronPath, [
       "--inspect=0",
       `--user-data-dir=${userDataPath}`,
       "--enable-logging=stderr",
     ], {
       env: electronEnvironment,
       stdio: ["ignore", "ignore", "pipe"],
-      windowsHide: true,
+      // Unlike console helpers, the inspected GUI must be able to show its workspace.
+      windowsHide: false,
     });
     let stderr = "";
     let stderrBytes = 0;
