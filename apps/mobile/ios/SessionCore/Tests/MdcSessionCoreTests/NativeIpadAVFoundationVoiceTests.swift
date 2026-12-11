@@ -169,8 +169,52 @@ final class NativeIpadAVFoundationVoiceTests: XCTestCase {
         XCTAssertTrue(try leftovers(root).isEmpty)
     }
 
-    private func adapter(_ root: URL, fixture: VoiceAdapterFixture) throws -> NativeIpadAVFoundationVoice {
-        try .init(scratchRoot: root, currentScope: { self.owner }, foreground: { fixture.foreground }, permissionGranted: { true }) {
+    func testNativeQuotaCompletesCoreTakeWithMediaDurationWithoutUserStop() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = VoiceAdapterFixture()
+        let driver = try adapter(root, fixture: fixture, budgetBytesPerSecond: 262_144_000)
+        let core = NativeIpadVoiceCapture(driver: driver, clock: NativeIpadMonotonicVoiceClock(),
+                                         currentScope: { self.owner })
+        core.enteredForeground()
+        try await core.start()
+        XCTAssertEqual(core.snapshot().phase, .recording)
+        for _ in 0..<40 where core.snapshot().phase != .saved {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let saved = try XCTUnwrap(core.snapshot().recording)
+        let file = try AVAudioFile(forReading: XCTUnwrap(fixture.recorder?.url))
+        let actualMs = Int((Double(file.length) / file.processingFormat.sampleRate * 1000).rounded())
+        XCTAssertEqual(saved.durationMs, actualMs)
+        XCTAssertLessThan(saved.durationMs, 350)
+    }
+
+    func testCompletedCoreStageSurvivesBackgroundUntilScopeLoss() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = VoiceAdapterFixture()
+        let driver = try adapter(root, fixture: fixture)
+        let core = NativeIpadVoiceCapture(driver: driver, clock: NativeIpadMonotonicVoiceClock(),
+                                         currentScope: { fixture.scopeAllowed ? self.owner : nil })
+        core.enteredForeground()
+        try await core.start()
+        let saved = try await core.stopAndSave(id: XCTUnwrap(core.snapshot().id))
+        let staged = try XCTUnwrap(fixture.recorder?.url)
+        let bytes = try Data(contentsOf: staged)
+        fixture.foreground = false
+        core.enteredBackground()
+        try await Task.sleep(for: .milliseconds(250))
+        fixture.foreground = true
+        core.enteredForeground()
+        XCTAssertEqual(core.snapshot().recording, saved)
+        XCTAssertEqual(try Data(contentsOf: staged), bytes)
+        fixture.scopeAllowed = false
+        XCTAssertEqual(core.snapshot().phase, .idle)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staged.path))
+    }
+
+    private func adapter(_ root: URL, fixture: VoiceAdapterFixture, budgetBytesPerSecond: Double = 32_768) throws -> NativeIpadAVFoundationVoice {
+        try .init(scratchRoot: root, currentScope: { self.owner }, foreground: { fixture.foreground }, permissionGranted: { true }, budgetBytesPerSecond: budgetBytesPerSecond) {
             url, emit in
             let recorder = FixtureAudioRecorder(url: url, seconds: fixture.seconds, holdCompletion: fixture.holdCompletion, emit: emit)
             fixture.recorder = recorder
@@ -196,6 +240,7 @@ final class NativeIpadAVFoundationVoiceTests: XCTestCase {
     var seconds = 0.25
     var holdCompletion = false
     var foreground = true
+    var scopeAllowed = true
 }
 
 @MainActor private final class FixtureAudioRecorder: NativeIpadAudioRecorderBackend {

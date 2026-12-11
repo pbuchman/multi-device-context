@@ -30,7 +30,10 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
         let durationLimit: TimeInterval
         let byteLimit: Int
         let deadline: ContinuousClock.Instant
+        let onEnded: @MainActor @Sendable (UUID, NativeIpadVoiceRecorderEnd) -> Void
         var reachedStop = false
+        var limitStop = false
+        var finishing = false
         var completed = false
         var saved = false
         var waiter: CheckedContinuation<Void, any Error>?
@@ -38,7 +41,8 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
         var timeout: Task<Void, Never>?
 
         init(id: UUID, instance: UUID, scope: NativeIpadVoiceScope, stage: NativeIpadVoiceStage,
-             backend: any NativeIpadAudioRecorderBackend, durationLimit: TimeInterval, byteLimit: Int, stop: Duration) {
+             backend: any NativeIpadAudioRecorderBackend, durationLimit: TimeInterval, byteLimit: Int, stop: Duration,
+             onEnded: @escaping @MainActor @Sendable (UUID, NativeIpadVoiceRecorderEnd) -> Void) {
             self.id = id
             self.instance = instance
             self.scope = scope
@@ -46,6 +50,7 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
             self.backend = backend
             self.durationLimit = durationLimit
             self.byteLimit = byteLimit
+            self.onEnded = onEnded
             self.deadline = ContinuousClock.now.advanced(by: stop)
         }
     }
@@ -55,6 +60,7 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
     private let foreground: @MainActor () -> Bool
     private let permissionGranted: @MainActor () -> Bool
     private let factory: Factory
+    private let budgetBytesPerSecond: Double
     private var active: Take?
 
     #if os(iOS)
@@ -76,12 +82,13 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
 
     init(scratchRoot: URL, sweep: Bool = true, currentScope: @escaping @MainActor () -> NativeIpadVoiceScope?,
          foreground: @escaping @MainActor () -> Bool, permissionGranted: @escaping @MainActor () -> Bool,
-         factory: @escaping Factory) throws {
+         budgetBytesPerSecond: Double = 32_768, factory: @escaping Factory) throws {
         root = try NativeIpadVoiceStage.prepareRoot(scratchRoot, create: false, sweep: sweep)
         self.currentScope = currentScope
         self.foreground = foreground
         self.permissionGranted = permissionGranted
         self.factory = factory
+        self.budgetBytesPerSecond = budgetBytesPerSecond
     }
 
     deinit {
@@ -99,7 +106,8 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
 
     public func requestPermission() async -> Bool { foreground() && permissionGranted() }
 
-    public func begin(id: UUID, scope: NativeIpadVoiceScope, durationLimit: Duration, byteLimit: Int) throws {
+    public func begin(id: UUID, scope: NativeIpadVoiceScope, durationLimit: Duration, byteLimit: Int,
+                      onEnded: @escaping @MainActor @Sendable (UUID, NativeIpadVoiceRecorderEnd) -> Void = { _, _ in }) throws {
         try Task.checkCancellation()
         guard active == nil, !scope.owner.isEmpty, foreground(), permissionGranted(), currentScope() == scope,
               durationLimit > .zero, durationLimit <= NativeIpadVoiceCapture.maximumDuration,
@@ -109,13 +117,13 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
         // At fixed 32 kb/s choose a deliberately much larger 256 kb/s
         // budget envelope plus a container allowance. This is not a claim
         // about instantaneous filesystem writes under a faulty recorder.
-        let stopAfter = min(maximum - 0.1, Double(byteLimit - 32_768) / 32_768)
+        let stopAfter = min(maximum - 0.1, Double(byteLimit - 32_768) / budgetBytesPerSecond)
         guard stopAfter.isFinite, stopAfter > 0 else { throw Failure.limitExceeded }
         let instance = UUID()
         let stage = try NativeIpadVoiceStage(root: root, id: instance)
         let backend = try factory(stage.url) { [weak self] in self?.receive($0, id: id, instance: instance) }
         let take = Take(id: id, instance: instance, scope: scope, stage: stage, backend: backend, durationLimit: maximum,
-                        byteLimit: byteLimit, stop: .seconds(stopAfter))
+                        byteLimit: byteLimit, stop: .seconds(stopAfter), onEnded: onEnded)
         active = take
         do {
             try backend.prepare()
@@ -133,9 +141,11 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
                         guard bytes <= take.byteLimit else { throw Failure.limitExceeded }
                         if !take.reachedStop, !take.completed,
                            ContinuousClock.now >= take.deadline || bytes >= take.byteLimit - 32_768 {
+                            take.limitStop = true
+                            self.armCompletionTimeout(take)
                             self.stop(take)
                         }
-                    } catch { self.abandon(take, error: error); return }
+                    } catch { self.fail(take, error: error); return }
                 }
             }
         } catch {
@@ -159,7 +169,8 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
     }
 
     public func finish(id: UUID) async throws -> NativeIpadVoiceArtifact {
-        guard let take = active, take.id == id, take.waiter == nil, !take.saved else { throw Failure.unavailable }
+        guard let take = active, take.id == id, !take.finishing, !take.saved else { throw Failure.unavailable }
+        take.finishing = true
         do {
             try require(take)
             if !take.completed {
@@ -171,10 +182,7 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
                             return
                         }
                         take.waiter = reply
-                        take.timeout = Task { @MainActor [weak self, weak take] in
-                            do { try await Task.sleep(for: .seconds(3)) } catch { return }
-                            if let self, let take { self.abandon(take, error: Failure.unavailable) }
-                        }
+                        armCompletionTimeout(take)
                         stop(take)
                     }
                 } onCancel: { [weak self] in
@@ -185,10 +193,12 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
                 }
             }
             try require(take)
-            let bytes = try take.stage.confirmPlayable(maximumDuration: take.durationLimit, byteLimit: take.byteLimit)
+            let validation = try take.stage.confirmPlayable(maximumDuration: take.durationLimit, byteLimit: take.byteLimit)
             try require(take)
             take.saved = true
-            return .init(byteCount: bytes, contentType: "audio/mp4")
+            take.monitor?.cancel()
+            take.monitor = nil
+            return .init(byteCount: validation.bytes, contentType: "audio/mp4", durationMs: validation.durationMs)
         } catch {
             abandon(take, error: error)
             throw error
@@ -216,13 +226,32 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
         do {
             try require(take)
             guard case .completed(success: true) = event else { throw Failure.unavailable }
+            let spontaneousLimit = !take.reachedStop &&
+                ContinuousClock.now >= take.deadline.advanced(by: .milliseconds(-100))
+            guard take.reachedStop || spontaneousLimit else { throw Failure.unavailable }
             take.completed = true
             take.timeout?.cancel()
             take.timeout = nil
             let waiter = take.waiter
             take.waiter = nil
             waiter?.resume()
-        } catch { abandon(take, error: error) }
+            if !take.finishing && (take.limitStop || spontaneousLimit) { take.onEnded(id, .limitReached) }
+        } catch { fail(take, error: error) }
+    }
+
+    private func armCompletionTimeout(_ take: Take) {
+        guard take.timeout == nil else { return }
+        take.timeout = Task { @MainActor [weak self, weak take] in
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            if let self, let take { self.fail(take, error: Failure.unavailable) }
+        }
+    }
+
+    private func fail(_ take: Take, error: any Error) {
+        guard active === take else { return }
+        let notifyCore = !take.finishing && !take.saved
+        abandon(take, error: error)
+        if notifyCore { take.onEnded(take.id, .failed) }
     }
 
     private func abandon(_ take: Take, error: any Error) {

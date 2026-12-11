@@ -63,7 +63,7 @@ final class NativeIpadVoiceStage: Sendable {
         return size
     }
 
-    func confirmPlayable(maximumDuration: TimeInterval, byteLimit: Int) throws -> Int {
+    func confirmPlayable(maximumDuration: TimeInterval, byteLimit: Int) throws -> (bytes: Int, durationMs: Int) {
         try restrictFile()
         let bytes = try size()
         guard (12...byteLimit).contains(bytes) else { throw NativeIpadAVFoundationVoice.Failure.invalidMedia }
@@ -90,7 +90,7 @@ final class NativeIpadVoiceStage: Sendable {
             try file.read(into: buffer)
             guard buffer.frameLength > 0, bytes == (try size()) else { throw NativeIpadAVFoundationVoice.Failure.invalidMedia }
         } catch { throw NativeIpadAVFoundationVoice.Failure.invalidMedia }
-        return bytes
+        return (bytes, Int((duration * 1_000).rounded()))
     }
 
     func cleanup() throws {

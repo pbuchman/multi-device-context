@@ -21,23 +21,33 @@ public struct NativeIpadVoiceProgress: Equatable, Sendable {
     public init(byteCount: Int, level: Double) { self.byteCount = byteCount; self.level = level }
 }
 
+public enum NativeIpadVoiceRecorderEnd: Equatable, Sendable { case limitReached, failed }
+
 public struct NativeIpadVoiceArtifact: Equatable, Sendable {
     public let byteCount: Int
     public let contentType: String
-    public init(byteCount: Int, contentType: String) { self.byteCount = byteCount; self.contentType = contentType }
+    public let durationMs: Int
+    public init(byteCount: Int, contentType: String, durationMs: Int) {
+        self.byteCount = byteCount
+        self.contentType = contentType
+        self.durationMs = durationMs
+    }
 }
 
 /// The adapter owns the microphone and the file. It must create only a
 /// scope-bound protected, no-backup file, independently enforce duration and byte
-/// limits during capture, and verify finalized byte count/type before returning.
-/// Discard is synchronous and idempotent and removes only the given take.
+/// limits during capture, and verify finalized byte count/type and decoded
+/// media duration before returning. Report a spontaneous normal quota/time
+/// close or a failure exactly for its own take. Explicit finish/discard must
+/// not send another end event. Discard is synchronous and idempotent and removes only the given take.
 /// Finalization must suspend rather than block the MainActor. A finish
 /// completing after discard must not leave a file; the controller also
 /// discards a late result. No paths or bytes cross this port.
 @MainActor
 public protocol NativeIpadVoiceCaptureDriver: AnyObject {
     func requestPermission() async -> Bool
-    func begin(id: UUID, scope: NativeIpadVoiceScope, durationLimit: Duration, byteLimit: Int) throws
+    func begin(id: UUID, scope: NativeIpadVoiceScope, durationLimit: Duration, byteLimit: Int,
+               onEnded: @escaping @MainActor @Sendable (UUID, NativeIpadVoiceRecorderEnd) -> Void) throws
     func progress(id: UUID) throws -> NativeIpadVoiceProgress
     func finish(id: UUID) async throws -> NativeIpadVoiceArtifact
     func discard(id: UUID)
@@ -144,8 +154,13 @@ public final class NativeIpadVoiceCapture {
             take = nil
             throw Failure.permissionDenied
         }
-        do { try driver.begin(id: id, scope: scope, durationLimit: Self.maximumDuration, byteLimit: Self.maximumByteCount) }
-        catch {
+        do {
+            try driver.begin(id: id, scope: scope, durationLimit: Self.maximumDuration, byteLimit: Self.maximumByteCount,
+                             onEnded: { [weak self] reported, outcome in
+                guard reported == id else { return }
+                self?.recorderEnded(id: id, outcome: outcome)
+            })
+        } catch {
             abandon(id)
             throw Failure.unavailable
         }
@@ -169,6 +184,26 @@ public final class NativeIpadVoiceCapture {
             self.deadline = nil
             // Do not cancel the task that is now performing the finalization.
             _ = try? await self.stopAndSave(id: id)
+        }
+    }
+
+    private func recorderEnded(id: UUID, outcome: NativeIpadVoiceRecorderEnd) {
+        guard let active = take, active.id == id, active.phase != .saved else { return }
+        guard authorized(id), foregroundActive else {
+            abandon(id)
+            return
+        }
+        switch outcome {
+        case .failed:
+            abandon(id, cause: .unavailable)
+        case .limitReached:
+            guard active.phase == .recording || active.phase == .requestingPermission else { return }
+            // Even a driver closing synchronously during begin is serialized
+            // after begin returns. Stop itself rechecks scope and phase.
+            Task { @MainActor [weak self] in
+                guard let self, self.take?.id == id, self.take?.phase == .recording else { return }
+                _ = try? await self.stopAndSave(id: id)
+            }
         }
     }
 
@@ -222,15 +257,14 @@ public final class NativeIpadVoiceCapture {
             abandon(active.id, cause: .cancelled)
             throw Failure.cancelled
         }
-        guard let elapsed = elapsed(for: active), elapsed > .zero else {
+        guard let elapsed = elapsed(for: active) else {
             abandon(active.id)
             throw Failure.invalidRecording
         }
         deadline?.cancel()
         deadline = nil
-        let length = max(1, milliseconds(elapsed))
         take?.phase = .saving
-        take?.elapsedMs = length
+        take?.elapsedMs = milliseconds(elapsed)
         take?.level = 0
         let expiresAt = clock.now + Self.finalizationTimeout
         let recording = try await withTaskCancellationHandler {
@@ -249,7 +283,7 @@ public final class NativeIpadVoiceCapture {
                     do { result = .success(try await driver.finish(id: id)) }
                     catch { result = .failure(error) }
                     guard let self else { driver.discard(id: id); return }
-                    self.finish(id: id, length: length, result: result)
+                    self.finish(id: id, result: result)
                 }
                 let timer = Task { @MainActor [weak self, clock] in
                     let cause: Failure
@@ -279,7 +313,7 @@ public final class NativeIpadVoiceCapture {
         return recording
     }
 
-    private func finish(id: UUID, length: Int, result: Result<NativeIpadVoiceArtifact, any Error>) {
+    private func finish(id: UUID, result: Result<NativeIpadVoiceArtifact, any Error>) {
         guard let pending = finalization, pending.id == id else {
             // The caller already exited; a late artifact still belongs to the old take only.
             driver.discard(id: id)
@@ -297,15 +331,17 @@ public final class NativeIpadVoiceCapture {
             abandon(id, cause: .unavailable)
             return
         }
-        guard artifact.contentType == "audio/mp4", (1...Self.maximumByteCount).contains(artifact.byteCount) else {
+        guard artifact.contentType == "audio/mp4", (1...Self.maximumByteCount).contains(artifact.byteCount),
+              (1...milliseconds(Self.maximumDuration)).contains(artifact.durationMs) else {
             abandon(id, cause: .invalidRecording)
             return
         }
-        let recording = Recording(id: id, durationMs: length, byteCount: artifact.byteCount,
+        let recording = Recording(id: id, durationMs: artifact.durationMs, byteCount: artifact.byteCount,
                                   contentType: artifact.contentType)
         finalization = nil
         pending.timer.cancel()
         take?.phase = .saved
+        take?.elapsedMs = artifact.durationMs
         take?.byteCount = artifact.byteCount
         take?.recording = recording
         pending.reply.resume(returning: recording)

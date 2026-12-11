@@ -61,6 +61,7 @@ final class NativeIpadVoiceCaptureTests: XCTestCase {
         let f = VoiceFixture()
         try await f.capture.start()
         await waitUntil { f.clock.deadlines == [.seconds(7200)] }
+        f.driver.artifact = .init(byteCount: 800, contentType: "audio/mp4", durationMs: 7_200_000)
         f.clock.time = .seconds(7201)
         await waitUntil { f.capture.snapshot().phase == .saved }
         XCTAssertEqual(f.capture.snapshot().recording?.durationMs, 7_200_000)
@@ -74,11 +75,11 @@ final class NativeIpadVoiceCaptureTests: XCTestCase {
         XCTAssertEqual(f.driver.durationLimits, [.seconds(7200)])
         f.clock.time = .seconds(1)
         f.driver.progress = .init(byteCount: 104_857_600, level: .nan)
-        f.driver.artifact = .init(byteCount: 104_857_601, contentType: "audio/mp4")
+        f.driver.artifact = .init(byteCount: 104_857_601, contentType: "audio/mp4", durationMs: 1_234)
         let overLimit = await f.capture.sample()
         XCTAssertEqual(overLimit.phase, .idle)
         XCTAssertEqual(f.driver.discarded.count, 1)
-        for artifact in [NativeIpadVoiceArtifact(byteCount: 0, contentType: "audio/mp4"), .init(byteCount: 42, contentType: "text/plain")] {
+        for artifact in [NativeIpadVoiceArtifact(byteCount: 0, contentType: "audio/mp4", durationMs: 1_234), .init(byteCount: 42, contentType: "text/plain", durationMs: 1_234)] {
             try await f.capture.start()
             f.clock.time += .seconds(1)
             f.driver.artifact = artifact
@@ -110,7 +111,7 @@ final class NativeIpadVoiceCaptureTests: XCTestCase {
         f.scope = VoiceFixture.makeScope(generation: 2, owner: "fixture-owner-two")
         f.capture.invalidate()
         try await f.capture.start()
-        f.driver.finishWaiter?.resume(returning: .init(byteCount: 700, contentType: "audio/mp4"))
+        f.driver.finishWaiter?.resume(returning: .init(byteCount: 700, contentType: "audio/mp4", durationMs: 1_234))
         do { _ = try await saving.value; XCTFail("Late old-owner save was admitted") }
         catch { XCTAssertEqual(error as? NativeIpadVoiceCapture.Failure, .notAuthorized) }
         XCTAssertEqual(f.capture.snapshot().phase, .recording)
@@ -207,6 +208,78 @@ final class NativeIpadVoiceCaptureTests: XCTestCase {
         f.capture.cancel(id: replacement)
     }
 
+    func testNativeQuotaEndUsesBoundedFinalizationAndMeasuredDurationWithoutProgressPoll() async throws {
+        let f = VoiceFixture()
+        try await f.capture.start()
+        let id = try XCTUnwrap(f.capture.snapshot().id)
+        f.clock.time = .seconds(120)
+        f.driver.artifact = .init(byteCount: 6_400, contentType: "audio/mp4", durationMs: 108_250)
+        f.driver.end(id, as: .limitReached)
+        f.driver.end(id, as: .limitReached)
+        await waitUntil { f.capture.snapshot().phase == .saved }
+        XCTAssertEqual(f.driver.finished, [id])
+        XCTAssertEqual(f.capture.snapshot().recording?.durationMs, 108_250)
+        XCTAssertEqual(f.capture.snapshot().elapsedMs, 108_250)
+    }
+
+    func testDelayedOrRevokedNativeEndCannotAffectReplacementOrFinishUnauthorizedTake() async throws {
+        let f = VoiceFixture()
+        try await f.capture.start()
+        let old = try XCTUnwrap(f.capture.snapshot().id)
+        f.capture.invalidate()
+        f.scope = VoiceFixture.makeScope(generation: 2)
+        try await f.capture.start()
+        let current = try XCTUnwrap(f.capture.snapshot().id)
+        f.clock.time = .seconds(60)
+        f.driver.end(old, as: .limitReached)
+        f.driver.end(old, as: .limitReached, reporting: current)
+        f.driver.end(old, as: .failed, reporting: current)
+        try await Task.sleep(for: .milliseconds(5))
+        XCTAssertEqual(f.capture.snapshot().id, current)
+        XCTAssertEqual(f.capture.snapshot().phase, .recording)
+        f.scope = nil
+        f.driver.end(current, as: .limitReached)
+        await waitUntil { f.driver.discarded.contains(current) }
+        XCTAssertEqual(f.capture.snapshot().phase, .idle)
+        XCTAssertTrue(f.driver.finished.isEmpty)
+    }
+
+    func testExplicitStopRequiresBoundedMeasuredAudioEvenWhenMonotonicTimeElapsed() async throws {
+        let f = VoiceFixture()
+        for duration in [0, -1, 7_200_001] {
+            try await f.capture.start()
+            let id = try XCTUnwrap(f.capture.snapshot().id)
+            f.clock.time += .seconds(1)
+            f.driver.artifact = .init(byteCount: 800, contentType: "audio/mp4", durationMs: duration)
+            do { _ = try await f.capture.stopAndSave(id: id); XCTFail("Wall clock passed unverified media") }
+            catch { XCTAssertEqual(error as? NativeIpadVoiceCapture.Failure, .invalidRecording) }
+            XCTAssertEqual(f.capture.snapshot().phase, .idle)
+        }
+    }
+
+    func testNativeFailureWhileFinishingDiscardsAndIgnoresLateArtifact() async throws {
+        let f = VoiceFixture()
+        try await f.capture.start()
+        let id = try XCTUnwrap(f.capture.snapshot().id)
+        f.clock.time = .seconds(2)
+        f.driver.waitFinish = true
+        var failure: NativeIpadVoiceCapture.Failure?
+        let stop = Task { @MainActor in
+            do { _ = try await f.capture.stopAndSave(id: id) }
+            catch { failure = error as? NativeIpadVoiceCapture.Failure }
+        }
+        await waitUntil { f.driver.finishWaiter != nil }
+        f.driver.end(id, as: .failed)
+        await waitUntil { failure != nil }
+        XCTAssertEqual(failure, .unavailable)
+        XCTAssertEqual(f.capture.snapshot().phase, .idle)
+        XCTAssertEqual(f.driver.discarded, [id])
+        f.driver.finishWaiter?.resume(returning: f.driver.artifact)
+        await stop.value
+        await waitUntil { f.driver.discarded.count == 2 }
+        XCTAssertNil(f.capture.snapshot().recording)
+    }
+
     private func waitUntil(_ predicate: @MainActor () -> Bool) async {
         for _ in 0..<300 {
             if predicate() { return }
@@ -238,17 +311,23 @@ final class NativeIpadVoiceCaptureTests: XCTestCase {
     var waitFinish = false
     var finishWaiter: CheckedContinuation<NativeIpadVoiceArtifact, Never>?
     var started: [UUID] = []
+    var endings: [UUID: @MainActor @Sendable (UUID, NativeIpadVoiceRecorderEnd) -> Void] = [:]
+    func end(_ id: UUID, as outcome: NativeIpadVoiceRecorderEnd, reporting claimedID: UUID? = nil) {
+        endings[id]?(claimedID ?? id, outcome)
+    }
     var maximums: [Int] = []
     var durationLimits: [Duration] = []
     var finished: [UUID] = []
     var discarded: [UUID] = []
     var progress = NativeIpadVoiceProgress(byteCount: 800, level: 0)
-    var artifact = NativeIpadVoiceArtifact(byteCount: 800, contentType: "audio/mp4")
+    var artifact = NativeIpadVoiceArtifact(byteCount: 800, contentType: "audio/mp4", durationMs: 1_234)
     func requestPermission() async -> Bool {
         guard waitPermission else { return permission }
         return await withCheckedContinuation { permissionWaiter = $0 }
     }
-    func begin(id: UUID, scope: NativeIpadVoiceScope, durationLimit: Duration, byteLimit: Int) throws {
+    func begin(id: UUID, scope: NativeIpadVoiceScope, durationLimit: Duration, byteLimit: Int,
+               onEnded: @escaping @MainActor @Sendable (UUID, NativeIpadVoiceRecorderEnd) -> Void) throws {
+        endings[id] = onEnded
         started.append(id)
         maximums.append(byteLimit)
         durationLimits.append(durationLimit)
