@@ -6,6 +6,7 @@ import type { AuthVerifier } from "./auth.js";
 import type { Backend } from "./server.js";
 import { BackendConflictError, BackendNotFoundError } from "./backend-errors.js";
 import { DependencyUnavailable } from "./io-watchdog.js";
+import { reportUnexpected, type ReportServerError } from "./error-reporting.js";
 
 export type AgentPort = Pick<AgentStore, "createKey" | "listKeys" | "revokeKey" | "authenticate" | "getContext" | "listContexts" | "listDevices" | "listItems" | "writeItem" | "updateContext" | "download" | "upload">;
 function bearer(request: FastifyRequest): string {
@@ -36,7 +37,7 @@ function contextOptions(request: FastifyRequest): AgentContextListOptions {
   return { order, ...(query.deviceId === undefined ? {} : { deviceId: id(query.deviceId) }),
     ...(query.sort === undefined ? {} : { sort: query.sort as "created" | "pinned" }), ...(query.pinned === undefined ? {} : { pinned: true }) };
 }
-export function registerAgentRoutes(app: FastifyInstance, store: AgentPort, verifier: AuthVerifier, backend: Backend, allowOwner: (request: FastifyRequest, uid: string) => void = () => {}) {
+export function registerAgentRoutes(app: FastifyInstance, store: AgentPort, verifier: AuthVerifier, backend: Backend, allowOwner: (request: FastifyRequest, uid: string) => void = () => {}, reportError?: ReportServerError) {
   const keyCreation = new WindowLimit(5);
   // Auth0-only key administration. Agent tokens deliberately do not enter this verifier.
   void app.register(async admin => {
@@ -67,6 +68,7 @@ export function registerAgentRoutes(app: FastifyInstance, store: AgentPort, veri
       const candidate = (error as { statusCode?: unknown }).statusCode;
       const status = error instanceof DependencyUnavailable ? 503 : error instanceof BackendNotFoundError ? 404 : error instanceof BackendConflictError ? 409
         : typeof candidate === "number" && candidate >= 400 && candidate < 500 ? candidate : 500;
+      reportUnexpected(reportError, "agent_api", status);
       return reply.code(status).send({ error: status === 404 ? "Not Found" : status === 409 ? "Conflict" : status === 400 ? "Bad Request" : status === 503 ? "Service Unavailable" : "Request Failed" });
     });
     const owner = (r: FastifyRequest) => (r as FastifyRequest & { ownerUid: string }).ownerUid;

@@ -22,9 +22,11 @@ import { VoiceStore } from "./voice-store.js";
 import { TitleWorker } from "./titles.js";
 import { RecoveryLifecycle } from "./lifecycle.js";
 import { DependencyUnavailable, type IoOperation } from "./io-watchdog.js";
+import { createErrorReporter } from "./error-reporting.js";
 
 export async function startServer(env: NodeJS.ProcessEnv = process.env, lifecycle?: RecoveryLifecycle) {
   const config = readServerConfig(env);
+  const reporter = createErrorReporter(env);
   const adminApp = initializeApp({
     credential: applicationDefault(),
     projectId: config.publicConfig.firebase.projectId,
@@ -44,6 +46,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env, lifecycl
   const transcription = new TranscriptionWorker(voice, env.MDC_SPEECHMATICS_API_KEY && env.MDC_TRANSCRIPTION_PAUSED !== "true"
     ? new SpeechmaticsTranscriptionAdapter(env.MDC_SPEECHMATICS_API_KEY) : undefined, backend.dependencyGuard, Boolean(titleKey));
   const server = buildServer({
+    ...(reporter ? { reportError: reporter.report, flushErrorReports: reporter.drain } : {}),
     voice,
     settings,
     publicConfig: config.publicConfig,
