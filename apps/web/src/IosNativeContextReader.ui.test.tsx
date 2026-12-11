@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { IosNativeContextReader, type IosReadItem } from "./IosNativeContextReader.js";
@@ -86,4 +86,49 @@ it("offers native Share only when explicitly available and doesn't dispatch conc
   await act(async () => { resolve("cancelled"); });
   expect(button.disabled).toBe(false);
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("reloads an invalidated live view only through its typed read and clears on authority loss", async () => {
+  const port = { contexts: vi.fn(async () => contexts), items: vi.fn(async () => []) };
+  let signal!: (value: { event: "changed"; freshnessMs: 12000 } | { event: "unavailable"; freshnessMs: 0 }) => void;
+  const live = {
+    start: vi.fn(async () => ({ handle: first, freshnessMs: 12_000 })),
+    next: vi.fn(() => new Promise<{ event: "changed"; freshnessMs: 12000 } | { event: "unavailable"; freshnessMs: 0 }>(resolve => { signal = resolve; })),
+    stop: vi.fn(async () => {}),
+  };
+  render(<IosNativeContextReader port={port} live={live} />);
+  expect(await screen.findByRole("button", { name: "First context" })).toBeTruthy();
+  expect(port.contexts).toHaveBeenCalledTimes(1);
+  expect(live.start).toHaveBeenCalledExactlyOnceWith({ kind: "contexts" });
+  port.contexts.mockResolvedValueOnce([{ ...contexts[0]!, title: "Refreshed contexts from typed read" }]);
+  await act(async () => { signal({ event: "changed", freshnessMs: 12_000 }); });
+  expect(await screen.findByRole("button", { name: "Refreshed contexts from typed read" })).toBeTruthy();
+  expect(port.contexts).toHaveBeenCalledTimes(2);
+  await waitFor(() => expect(live.next).toHaveBeenCalledTimes(2));
+  await act(async () => { signal({ event: "unavailable", freshnessMs: 0 }); });
+  expect(screen.queryByRole("button", { name: "Refreshed contexts from typed read" })).toBeNull();
+  expect(screen.getByRole("alert")).toBeTruthy();
+  expect(live.stop).toHaveBeenCalledExactlyOnceWith(first);
+});
+
+it("stops a hidden live view and ignores the old native signal", async () => {
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  try {
+    const port = { contexts: vi.fn(async () => contexts), items: vi.fn(async () => []) };
+    let signal!: (value: { event: "changed"; freshnessMs: 12000 }) => void;
+    const live = {
+      start: vi.fn(async () => ({ handle: first, freshnessMs: 12_000 })),
+      next: vi.fn(() => new Promise<{ event: "changed"; freshnessMs: 12000 }>(resolve => { signal = resolve; })),
+      stop: vi.fn(async () => {}),
+    };
+    render(<IosNativeContextReader port={port} live={live} />);
+    expect(await screen.findByRole("button", { name: "First context" })).toBeTruthy();
+    await waitFor(() => expect(live.next).toHaveBeenCalledTimes(1));
+    hidden.mockReturnValue(true);
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(screen.queryByRole("button", { name: "First context" })).toBeNull();
+    await act(async () => { signal({ event: "changed", freshnessMs: 12_000 }); });
+    expect(port.contexts).toHaveBeenCalledTimes(1);
+    expect(live.stop).toHaveBeenCalledExactlyOnceWith(first);
+  } finally { hidden.mockRestore(); }
 });

@@ -145,3 +145,29 @@ it("treats missing attachment sharing readiness as false and rejects malformed r
     await expect(readIosNativeItems(id)).rejects.toThrow("The iPad app bridge is incompatible.");
   } finally { vi.unstubAllGlobals(); }
 });
+
+it("starts exactly one named view protocol and validates live invalidation replies without content", async () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const handle = "22222222-2222-4222-8222-222222222222";
+  const postMessage = vi.fn<(_: unknown) => Promise<unknown>>(async () => ({ protocolVersion: 1, phase: "ready", liveSync: true, attachmentSharing: true }));
+  vi.stubGlobal("webkit", { messageHandlers: { mdcIosBootstrap: { postMessage } } });
+  try {
+    const { readIosNativeSession, startIosNativeLiveView, nextIosNativeLiveChange, stopIosNativeLiveView } = await import("./ios.js");
+    expect(await readIosNativeSession()).toEqual({ phase: "ready", liveSync: true, attachmentSharing: true });
+    postMessage.mockResolvedValueOnce({ protocolVersion: 1, handle, freshnessMs: 12000 });
+    expect(await startIosNativeLiveView({ kind: "items", contextId: id })).toEqual({ handle, freshnessMs: 12000 });
+    expect(postMessage).toHaveBeenLastCalledWith({ operation: "startLiveView", view: "items", contextId: id });
+    postMessage.mockResolvedValueOnce({ protocolVersion: 1, event: "idle", freshnessMs: 12_000 });
+    expect(await nextIosNativeLiveChange(handle)).toEqual({ event: "idle", freshnessMs: 12_000 });
+    postMessage.mockResolvedValueOnce({ protocolVersion: 1, event: "unavailable", freshnessMs: 0 });
+    expect(await nextIosNativeLiveChange(handle)).toEqual({ event: "unavailable", freshnessMs: 0 });
+    postMessage.mockResolvedValueOnce({ protocolVersion: 1, event: "changed", freshnessMs: 12_000, data: [{ secret: 5 }] });
+    await expect(nextIosNativeLiveChange(handle)).rejects.toThrow("The iPad app bridge is incompatible.");
+    postMessage.mockResolvedValueOnce({ protocolVersion: 1, stopped: true });
+    await expect(stopIosNativeLiveView(handle)).resolves.toBeUndefined();
+    expect(postMessage).toHaveBeenLastCalledWith({ operation: "stopLiveView", handle });
+    const calls = postMessage.mock.calls.length;
+    await expect(startIosNativeLiveView({ kind: "items", contextId: "file:///synthetic" })).rejects.toThrow("The iPad app bridge is incompatible.");
+    expect(postMessage).toHaveBeenCalledTimes(calls);
+  } finally { vi.unstubAllGlobals(); }
+});

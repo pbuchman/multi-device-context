@@ -12,7 +12,7 @@ Follow the [implementation plan](../superpowers/plans/2026-12-11-ipad-native-aut
 
 ## Increment acceptance
 
-- Native attachment export uses the existing scoped download endpoint over pinned HTTPS. Test a known file from a displayed iPad context and compare its checksum with the source after saving through the system share sheet. Test not-ready and newly unauthorized attachments, changing context, sign-out, cancellation before handoff, and removal of private temporary bytes. A file already handed to a selected destination is outside the app's control.
+- Native attachment export uses the existing scoped download endpoint at the bundle-configured HTTPS origin. Test a known file from a displayed iPad context and compare its checksum with the source after saving through the system share sheet. Test not-ready and newly unauthorized attachments, changing context, sign-out, cancellation before handoff, and removal of private temporary bytes. A file already handed to a selected destination is outside the app's control.
 - Do not set `MdcNativeIpadWritesEnabled` yet. Before write enablement, qualify initial provisioning of the this-device-only write receipt state, distinct from a missing or corrupted prior state. Only explicit read-back may reconcile an uncertain write; neither restarting nor repeating a normal submit may resubmit it. Exercise create/reply/rename and lost-response/restart with the actual staged provider before exposing editing.
 
 ## What a successful local build proves

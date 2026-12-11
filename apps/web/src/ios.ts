@@ -9,6 +9,9 @@ type IosRequest =
   | { operation: "signIn"; selectAccount: boolean }
   | { operation: "items"; contextId: string }
   | { operation: "shareAttachment"; contextId: string; itemId: string }
+  | { operation: "startLiveView"; view: "contexts" }
+  | { operation: "startLiveView"; view: "items"; contextId: string }
+  | { operation: "nextLiveChange" | "stopLiveView"; handle: string }
   | { operation: "write"; command: IosNativeWriteCommand };
 
 type IpadWebKit = {
@@ -27,15 +30,27 @@ const nativeBootstrap: IosBootstrapPlugin = {
 
 export type IosNativeSessionPhase = "unavailable" | "signedOut" | "working" | "ready";
 
-export type IosNativeSessionView = { phase: IosNativeSessionPhase; attachmentSharing?: true };
+export type IosNativeSessionView = { phase: IosNativeSessionPhase; attachmentSharing?: true; liveSync?: true };
 
 async function requestView(request: IosRequest): Promise<IosNativeSessionView> {
   let response: unknown;
   try { response = await postIosRequest(request); }
   catch { throw new Error("The iPad app bridge is unavailable."); }
-  if (exact(response, ["protocolVersion", "phase", "attachmentSharing"]) &&
-    response.protocolVersion === 1 && response.phase === "ready" && response.attachmentSharing === true) {
-    return { phase: "ready", attachmentSharing: true };
+  if (response && typeof response === "object" && !Array.isArray(response)) {
+    const capabilities = [
+      ...("attachmentSharing" in response ? ["attachmentSharing"] : []),
+      ...("liveSync" in response ? ["liveSync"] : []),
+    ];
+    if (capabilities.length > 0) {
+      if (!exact(response, ["protocolVersion", "phase", ...capabilities]) ||
+        response.protocolVersion !== 1 || response.phase !== "ready" ||
+        capabilities.some(key => response[key] !== true)) throw incompatible();
+      return {
+        phase: "ready",
+        ...(response.attachmentSharing === true ? { attachmentSharing: true } : {}),
+        ...(response.liveSync === true ? { liveSync: true } : {}),
+      };
+    }
   }
   if (!exact(response, ["protocolVersion", "phase"]) || response.protocolVersion !== 1
     || (response.phase !== "unavailable" && response.phase !== "signedOut"
@@ -110,6 +125,38 @@ export async function shareIosNativeAttachment(contextId: string, itemId: string
   if (!exact(response, ["protocolVersion", "outcome"]) || response.protocolVersion !== 1
     || (response.outcome !== "completed" && response.outcome !== "cancelled")) throw incompatible();
   return response.outcome;
+}
+
+export type IosNativeLiveView = { kind: "contexts" } | { kind: "items"; contextId: string };
+export const IOS_NATIVE_LIVE_FRESHNESS_MS = 12_000;
+export type IosNativeLiveChange =
+  | { event: "changed" | "idle"; freshnessMs: typeof IOS_NATIVE_LIVE_FRESHNESS_MS }
+  | { event: "unavailable"; freshnessMs: 0 };
+
+export async function startIosNativeLiveView(view: IosNativeLiveView): Promise<{ handle: string; freshnessMs: number }> {
+  let request: IosRequest;
+  if (view.kind === "contexts") request = { operation: "startLiveView", view: view.kind };
+  else if (view.kind === "items" && uuid(view.contextId)) request = { operation: "startLiveView", view: view.kind, contextId: view.contextId };
+  else throw incompatible();
+  const response = await postIosRequest(request);
+  if (!exact(response, ["protocolVersion", "handle", "freshnessMs"]) || response.protocolVersion !== 1 ||
+    !uuid(response.handle) || response.freshnessMs !== IOS_NATIVE_LIVE_FRESHNESS_MS) throw incompatible();
+  return { handle: response.handle, freshnessMs: response.freshnessMs };
+}
+
+export async function nextIosNativeLiveChange(handle: string): Promise<IosNativeLiveChange> {
+  if (!uuid(handle)) throw incompatible();
+  const response = await postIosRequest({ operation: "nextLiveChange", handle });
+  if (!exact(response, ["protocolVersion", "event", "freshnessMs"]) || response.protocolVersion !== 1) throw incompatible();
+  if (response.event === "unavailable" && response.freshnessMs === 0) return { event: response.event, freshnessMs: 0 };
+  if ((response.event !== "changed" && response.event !== "idle") || response.freshnessMs !== IOS_NATIVE_LIVE_FRESHNESS_MS) throw incompatible();
+  return { event: response.event, freshnessMs: response.freshnessMs };
+}
+
+export async function stopIosNativeLiveView(handle: string): Promise<void> {
+  if (!uuid(handle)) throw incompatible();
+  const response = await postIosRequest({ operation: "stopLiveView", handle });
+  if (!exact(response, ["protocolVersion", "stopped"]) || response.protocolVersion !== 1 || response.stopped !== true) throw incompatible();
 }
 
 export type IosNativeWriteCommand =
