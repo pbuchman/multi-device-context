@@ -23,11 +23,15 @@ service cloud.firestore {
 
     function activePilot(uid) {
       let path = /databases/$(database)/documents/internalIosPilotInstallations/$(request.auth.token.mdcDeviceId);
+      let slot = /databases/$(database)/documents/internalIosPilotOwners/$(uid);
       return 'mdcIosPilotEpoch' in request.auth.token && isUuid(request.auth.token.mdcIosPilotEpoch)
         && device(uid).data.platform == 'ios' && device(uid).data.mode == 'own'
         && exists(path) && get(path).data.keys().hasOnly(['uid', 'deviceId', 'epoch', 'state'])
         && get(path).data.uid == uid && get(path).data.deviceId == request.auth.token.mdcDeviceId
-        && get(path).data.state == 'active' && get(path).data.epoch == request.auth.token.mdcIosPilotEpoch;
+        && get(path).data.state == 'active' && get(path).data.epoch == request.auth.token.mdcIosPilotEpoch
+        && exists(slot) && get(slot).data.keys().hasOnly(['deviceId', 'epoch'])
+        && get(slot).data.deviceId == request.auth.token.mdcDeviceId
+        && get(slot).data.epoch == request.auth.token.mdcIosPilotEpoch;
     }
 
     function validPilotScope(uid) {

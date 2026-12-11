@@ -1,4 +1,4 @@
-import { iosPilotMarkerPath, iosPilotSlotPath, isActiveIosPilot } from "./ios-pilot.js";
+import { iosPilotMarkerPath, iosPilotSlotPath, isActiveIosPilot, matchesIosPilotSlot } from "./ios-pilot.js";
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { AccessDeviceSchema, DeviceEnrollmentSchema, DeviceRenameSchema, IosEnrollmentSchema, IdSchema, type AccessDevice, type IosEnrollment } from "@mdc/contracts";
 import type { Auth } from "firebase-admin/auth";
@@ -40,18 +40,40 @@ export function accessDevice(id: string, value: Record<string, unknown> | undefi
   return AccessDeviceSchema.parse({ id, ...value, createdAt: millis(value?.createdAt), updatedAt: millis(value?.updatedAt) });
 }
 
+function liveAccessDevice(id: string, value: Record<string, unknown> | undefined): AccessDevice {
+  try { return accessDevice(id, value); } catch { throw new DeviceUnauthorized(); }
+}
+
+/** Read pilot authority at one current transaction point, even when the caller
+ * only reads. Separate reads can combine an active marker from before retirement
+ * with a corrected slot from after it. Use the default transaction mode without
+ * writes rather than the SDK's potentially stale read-only option. */
+async function readIosPilotAuthority(db: Firestore, tx: Transaction, uid: string, id: string) {
+  const [grant, marker, slot] = await tx.getAll(
+    db.doc(`users/${uid}/devices/${id}`), db.doc(iosPilotMarkerPath(id)), db.doc(iosPilotSlotPath(uid)),
+  );
+  const device = liveAccessDevice(id, grant?.data());
+  if (device.id !== id) throw new DeviceUnauthorized();
+  return { device, marker: marker?.data(), markerExists: marker?.exists === true, slot: slot?.data() };
+}
+
 /** Live policy is read again inside writes; a request's earlier mode is not a grant. */
 export async function assertDeviceContext(db: Firestore, identity: DeviceIdentity, context: Record<string, unknown> | undefined, transaction?: Transaction): Promise<void> {
-  const ref = db.doc(`users/${identity.uid}/devices/${identity.deviceId}`);
-  const snapshot = await (transaction ? transaction.get(ref) : ref.get());
-  let device: AccessDevice;
-  try { device = accessDevice(identity.deviceId, snapshot.data()); } catch { throw new DeviceUnauthorized(); }
-  if (identity.iosPilotEpoch !== undefined) {
-    const marker = db.doc(iosPilotMarkerPath(identity.deviceId));
-    if (!isActiveIosPilot(identity.uid, device, identity.iosPilotEpoch, (await (transaction ? transaction.get(marker) : marker.get())).data())) {
-      throw new DeviceUnauthorized();
-    }
+  const { uid, deviceId, iosPilotEpoch: epoch } = identity;
+  if (epoch !== undefined) {
+    const authorize = async (tx: Transaction) => {
+      const { device, marker, slot } = await readIosPilotAuthority(db, tx, uid, deviceId);
+      if (!isActiveIosPilot(uid, device, epoch, marker) || !matchesIosPilotSlot(deviceId, epoch, slot)) {
+        throw new DeviceUnauthorized();
+      }
+      if (!context || context.originDeviceId !== device.id) throw new DeviceContextNotFound();
+    };
+    await (transaction ? authorize(transaction) : db.runTransaction(authorize));
+    return;
   }
+  const ref = db.doc(`users/${uid}/devices/${deviceId}`);
+  const snapshot = await (transaction ? transaction.get(ref) : ref.get());
+  const device = liveAccessDevice(deviceId, snapshot.data());
   if (!context || (device.mode !== "all" && context.originDeviceId !== device.id)) throw new DeviceContextNotFound();
 }
 
@@ -128,7 +150,7 @@ export class DeviceAccessStore implements DeviceAccessPort {
         const priorEpoch = previous.iosPilotEpoch;
         if (pilot) {
           const marker = (await tx.get(this.db.doc(iosPilotMarkerPath(id)))).data();
-          if (existingSlot?.deviceId !== id || existingSlot?.epoch !== priorEpoch ||
+          if (!matchesIosPilotSlot(id, priorEpoch, existingSlot) ||
               secret.iosPilotEpoch !== priorEpoch || !isActiveIosPilot(uid, device, priorEpoch, marker)) throw new DeviceForbidden();
         } else if (priorEpoch !== undefined || secret.iosPilotEpoch !== undefined) throw new DeviceForbidden();
         return {device, credential};
@@ -138,6 +160,10 @@ export class DeviceAccessStore implements DeviceAccessPort {
       const proofDigest = digest(credential).toString("hex");
       if (slot && epoch) {
         if (existingSlot !== undefined) throw new DeviceForbidden();
+        // A missing slot is not fresh enrollment evidence if this owner has
+        // ever had a retained marker. Never infer permission to recreate.
+        const history = await tx.get(this.db.collection("internalIosPilotInstallations").where("uid", "==", uid).limit(1));
+        if (!history.empty) throw new DeviceForbidden();
         tx.create(slot, { deviceId: freshId, epoch });
         tx.create(this.db.doc(iosPilotMarkerPath(freshId)), { uid, deviceId: freshId, epoch, state: "active" });
       }
@@ -213,25 +239,37 @@ export class DeviceAccessStore implements DeviceAccessPort {
   }
 
   async exchange(uid: string, id: string, credential: string, ios?: true): Promise<AccessDevice> {
-    const read = async () => (await this.readProof(uid, id, credential, false)).device;
+    const read = async () => {
+      const stored = await this.readCredential(uid, id, credential);
+      const device = liveAccessDevice(id, (await this.db.doc(`users/${uid}/devices/${id}`).get()).data());
+      if (stored.iosPilotEpoch !== undefined) throw new DeviceForbidden();
+      return device;
+    };
     return ios ? this.iosFirestore(read) : read();
   }
   async exchangeIosPilot(uid: string, id: string, credential: string): Promise<{ device: AccessDevice; epoch: string }> {
-    return this.iosFirestore(async () => {
-      const result = await this.readProof(uid, id, credential, true);
-      if (!result.epoch) throw new DeviceForbidden();
-      return { device: result.device, epoch: result.epoch };
-    });
+    return this.iosFirestore(() => this.db.runTransaction(async tx => {
+      const stored = await this.readCredential(uid, id, credential, tx);
+      const { device, marker, slot } = await readIosPilotAuthority(this.db, tx, uid, id);
+      const epoch: unknown = stored.iosPilotEpoch;
+      if (!isActiveIosPilot(uid, device, epoch, marker) || !matchesIosPilotSlot(id, epoch, slot)) {
+        throw new DeviceForbidden();
+      }
+      // The route may issue a token only after runTransaction has returned.
+      // Every use of that token still independently checks the live binding.
+      return { device, epoch };
+    }));
   }
   /** Operator integration only; not exposed as an application endpoint. */
   async retireIosPilot(uid: string, deviceId: string, epoch: string): Promise<void> {
     if (!validAdmissionOwner(uid) || !IdSchema.safeParse(deviceId).success || !IdSchema.safeParse(epoch).success) throw new DeviceForbidden();
     return this.iosFirestore(() => this.db.runTransaction(async tx => {
       const ref = this.db.doc(iosPilotMarkerPath(deviceId));
-      const [marker, slot] = await Promise.all([tx.get(ref), tx.get(this.db.doc(iosPilotSlotPath(uid)))]);
-      const data = marker.data();
-      if (slot.data()?.deviceId !== deviceId || slot.data()?.epoch !== epoch ||
-          data?.uid !== uid || data.deviceId !== deviceId || data.epoch !== epoch ||
+      const data = (await tx.get(ref)).data();
+      // Retire only the exact independently identified marker. A broken
+      // owner slot must not prevent retirement and cause later resurrection.
+      if (!data || Object.keys(data).length !== 4 ||
+          data.uid !== uid || data.deviceId !== deviceId || data.epoch !== epoch ||
           (data.state !== "active" && data.state !== "retired")) throw new DeviceForbidden();
       if (data.state === "active") tx.update(ref, { state: "retired" });
     }));
@@ -245,41 +283,36 @@ export class DeviceAccessStore implements DeviceAccessPort {
       throw new DependencyUnavailable();
     }
   }
-  private async readProof(uid: string, id: string, credential: string, pilot: boolean): Promise<{ device: AccessDevice; epoch?: string }> {
+  private async readCredential(uid: string, id: string, credential: string, tx?: Transaction) {
     if (!IdSchema.safeParse(id).success || !/^[A-Za-z0-9_-]{43}$/.test(credential)) throw new DeviceUnauthorized();
-    const stored = (await this.db.doc(`internalDeviceCredentials/${id}`).get()).data();
+    const ref = this.db.doc(`internalDeviceCredentials/${id}`);
+    const stored = (await (tx ? tx.get(ref) : ref.get())).data();
     if (stored?.uid !== uid || typeof stored.digest !== "string" || !/^[a-f0-9]{64}$/.test(stored.digest)) throw new DeviceUnauthorized();
     if (!timingSafeEqual(Buffer.from(stored.digest, "hex"), digest(credential))) throw new DeviceUnauthorized();
-    const device = (await this.db.doc(`users/${uid}/devices/${id}`).get()).data();
-    let access: AccessDevice;
-    try { access = accessDevice(id, device); } catch { throw new DeviceUnauthorized(); }
-    const epoch = stored.iosPilotEpoch;
-    if (!pilot) {
-      if (epoch !== undefined) throw new DeviceForbidden();
-      return { device: access };
-    }
-    const [marker, slot] = await Promise.all([
-      this.db.doc(iosPilotMarkerPath(id)).get(), this.db.doc(iosPilotSlotPath(uid)).get(),
-    ]);
-    if (slot.data()?.deviceId !== id || slot.data()?.epoch !== epoch ||
-        !isActiveIosPilot(uid, access, epoch, marker.data())) throw new DeviceForbidden();
-    return { device: access, epoch };
+    return stored;
   }
   async authenticate(token: string): Promise<DevicePrincipal> {
     try {
       const claims = await this.io.run("device-auth-token", () => this.auth.verifyIdToken(token));
+      const { uid } = claims;
       const id = IdSchema.parse(claims.mdcDeviceId);
-      const snapshot = await this.io.run("device-auth-firestore", () => this.db.doc(`users/${claims.uid}/devices/${id}`).get());
-      const device = accessDevice(id, snapshot.data());
       const epoch: unknown = claims.mdcIosPilotEpoch;
-      if (device.platform === "ios" || epoch !== undefined) {
-        const marker = await this.io.run("device-auth-firestore", () => this.db.doc(iosPilotMarkerPath(id)).get());
-        if (marker.exists || epoch !== undefined) {
-          if (!isActiveIosPilot(claims.uid, device, epoch, marker.data())) throw new DeviceUnauthorized();
-          return { uid: claims.uid, device, iosPilotEpoch: epoch };
-        }
+      if (epoch === undefined) {
+        const snapshot = await this.io.run("device-auth-firestore", () => this.db.doc(`users/${uid}/devices/${id}`).get());
+        const device = liveAccessDevice(id, snapshot.data());
+        if (device.platform !== "ios") return { uid, device };
       }
-      return { uid: claims.uid, device };
+      return await this.iosFirestore(() => this.db.runTransaction(async tx => {
+        const { device, marker, markerExists, slot } = await readIosPilotAuthority(this.db, tx, uid, id);
+        if (epoch === undefined) {
+          if (device.platform !== "ios" || markerExists) throw new DeviceUnauthorized();
+          return { uid, device }; // historical, non-pilot iPad token
+        }
+        if (!isActiveIosPilot(uid, device, epoch, marker) || !matchesIosPilotSlot(id, epoch, slot)) {
+          throw new DeviceUnauthorized();
+        }
+        return { uid, device, iosPilotEpoch: epoch };
+      }));
     } catch (error) {
       if (error instanceof DependencyUnavailable) throw error;
       throw new DeviceUnauthorized();

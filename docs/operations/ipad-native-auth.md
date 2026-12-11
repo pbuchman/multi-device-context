@@ -48,8 +48,11 @@ Follow the [implementation plan](../superpowers/plans/2026-12-11-ipad-native-aut
   admission and only allows a new explicitly marked own installation or exact
   replay, never an old unmarked iPad proof or a second different enrollment.
 - Protect the private installation/owner slot and epoch; never expose or copy
-  them. Use the same signed epoch and currently active durable marker for direct
-  Firestore and device-aware API/file reads. If an operator or system writes
+  them. Direct Firestore Rules and device-aware API/file reads require the same
+  signed epoch, active durable marker and matching owner slot. The API reads
+  that authority in one current Firestore transaction for each protected check;
+  the session route issues a token only after a coherent proof/binding read
+  returns. A corrected slot does not reopen a retired marker. If an operator or system writes
   all onto the pilot grant, access fails closed rather than widening or
   silently downgrading. Native pilot account-settings/palette access is unused
   and blocked; browser/desktop/Android and unmarked iPad policies are unchanged.
@@ -60,6 +63,34 @@ Follow the [implementation plan](../superpowers/plans/2026-12-11-ipad-native-aut
   healthy peer before enabling real sign-in. Disabling config alone does not
   retire Firestore access; do not remove the marker to free the slot, revoke an
   entire account, or promise recall of a response already handed off.
+
+### Production exception is not rollout authorization
+
+- If the owner explicitly declines staging, document that exact exception for
+  the owner-only pilot plus the original scope. Keep independent local emulator
+  acceptance, the zero historical iPad preflight, trusted production Auth0 and
+  Firebase pin verification, approved assembly/signing and a separately
+  reviewed exact operator retirement procedure. No provider changes, paid
+  services, account access or rollout are implied by the exception.
+- A separately authorized trusted operator must report only aggregate counts
+  scoped to the verified owner: zero historical unmarked iPad devices and no
+  pre-existing pilot slot or marker, plus the missing/unknown platform audit.
+  Stop on a nonzero count. Old direct Firebase grants cannot be retired simply
+  by selecting this owner. Do not silently downgrade, migrate, or copy a
+  previous grant or remove existing data to pass this preflight.
+- Keep both iPad flags absent/off while applying reviewed Firestore Rules, then
+  verify the deployed Rules release ID/source, compatible Storage rules and
+  unaffected browser/Desktop/Android behavior. Deploy the matching API and
+  verify the actual service build separately from the UI build. Only then may
+  a separately approved exact runtime package select the owner and enable
+  the pilot. At exit retire the exact marker first, then withdraw selector and
+  iPad access; keep compatible denying Rules and verify already-issued
+  credentials on both enforcement layers and an unaffected peer.
+- The owner slot binds one logical enrollment/proof, not a physical device or
+  hardware attestation. Missing or drifting slot denies reads; a retained
+  installation marker prevents accidental new reservation. The independently
+  bound exact marker can still be retired while the slot is unavailable, and
+  restoring the slot must not restore retired authority.
 
 ## Increment acceptance
 

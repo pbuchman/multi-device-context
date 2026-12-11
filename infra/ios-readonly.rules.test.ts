@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from "@firebase/rules-unit-testing";
-import { doc, getDoc, serverTimestamp, setDoc, Timestamp, updateDoc } from "firebase/firestore";
+import { deleteDoc, doc, getDoc, serverTimestamp, setDoc, Timestamp, updateDoc } from "firebase/firestore";
 import { afterAll, beforeAll, beforeEach, it } from "vitest";
 import { emulatorAddress } from "./emulator-address.js";
 
@@ -80,6 +80,13 @@ it("does not turn a consumed test admission into a product grant", async () => {
 const pilotEpoch = "32000000-0000-4000-8000-000000000006";
 const foreignEpoch = "32000000-0000-4000-8000-000000000007";
 const pilotPath = `internalIosPilotInstallations/${device}`;
+const slotPath = `internalIosPilotOwners/${owner}`;
+async function pilotSlot(value?: { deviceId: string; epoch: string }) {
+  await env.withSecurityRulesDisabled(async context => {
+    const slot = doc(context.firestore(), slotPath);
+    if (value) await setDoc(slot, value); else await deleteDoc(slot);
+  });
+}
 async function markPilot(state: "active" | "retired", epoch = pilotEpoch) {
   await env.withSecurityRulesDisabled(async context => {
     await setDoc(doc(context.firestore(), pilotPath), { uid: owner, deviceId: device, state, epoch });
@@ -91,6 +98,7 @@ function pilotContext(epoch?: string) {
 }
 it("requires the exact active pilot epoch and denies all-scope drift with an issued token", async () => {
   await markPilot("active");
+  await pilotSlot({ deviceId: device, epoch: pilotEpoch });
   const target = doc(pilotContext(pilotEpoch), contextPath);
   await assertSucceeds(getDoc(target));
   await assertFails(getDoc(doc(pilotContext(), contextPath)));
@@ -105,4 +113,20 @@ it("denies a signed pilot token whose marker vanished without affecting an unmar
   await grant({ platform: "ios", mode: "all" });
   await assertFails(getDoc(doc(pilotContext(pilotEpoch), contextPath)));
   await assertSucceeds(getDoc(doc(pilotContext(), contextPath)));
+});
+
+it("denies an issued pilot token when its owner slot is missing or points to another epoch", async () => {
+  await markPilot("active");
+  const target = doc(pilotContext(pilotEpoch), contextPath);
+  const grant = doc(pilotContext(pilotEpoch), devicePath);
+  await assertFails(getDoc(target));
+  await assertFails(getDoc(grant));
+  await pilotSlot({ deviceId: device, epoch: foreignEpoch });
+  await assertFails(getDoc(target));
+  await pilotSlot({ deviceId: device, epoch: pilotEpoch });
+  await assertSucceeds(getDoc(target));
+  await assertFails(getDoc(doc(pilotContext(pilotEpoch), slotPath)));
+  await assertFails(getDoc(doc(pilotContext(pilotEpoch), pilotPath)));
+  await pilotSlot();
+  await assertFails(getDoc(target));
 });

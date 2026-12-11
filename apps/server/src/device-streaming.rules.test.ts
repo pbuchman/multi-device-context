@@ -152,6 +152,7 @@ it("binds exactly one pilot enrollment, never grants all, and fences issued toke
     expect(connected.statusCode).toBe(200);
     const token = connected.json().customToken;
     const grant = pilotTokens.get(token)!;
+    const issuedTokens = pilotTokens.size;
     const signed = { authorization: "Bearer " + token };
     const grantRef = db.doc(`users/${uid}/devices/${device.id}`);
     const contextId = randomUUID(), itemId = randomUUID(), foreignContext = randomUUID();
@@ -174,7 +175,20 @@ it("binds exactly one pilot enrollment, never grants all, and fences issued toke
     expect((await session(device.id, credential)).statusCode).toBe(403);
     await grantRef.update({ mode: "own" });
     const alreadyAuthenticated = { uid, deviceId: device.id, iosPilotEpoch: grant.mdcIosPilotEpoch };
+    const slotRef = db.doc(iosPilotSlotPath(uid));
+    const exactSlot = (await slotRef.get()).data()!;
+    await slotRef.set({ deviceId: device.id, epoch: randomUUID() });
+    expect((await pilotServer.inject({ url: url(contextId), headers: signed })).statusCode).toBe(401);
+    expect((await pilotServer.inject({ url: "/api/device", headers: signed })).statusCode).toBe(401);
+    await expect(serverOptions.attachments!.download(uid, contextId, itemId, alreadyAuthenticated)).rejects.toMatchObject({ statusCode: 401 });
+    await slotRef.delete();
+    expect((await pilotServer.inject({ url: url(contextId), headers: signed })).statusCode).toBe(401);
+    await expect(devices.enrollIosPilot(uid, replacement.payload)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(devices.retireIosPilot(uid, device.id, randomUUID())).rejects.toMatchObject({ statusCode: 403 });
     await devices.retireIosPilot(uid, device.id, grant.mdcIosPilotEpoch);
+    await devices.retireIosPilot(uid, device.id, grant.mdcIosPilotEpoch);
+    expect((await slotRef.get()).exists).toBe(false);
+    await slotRef.set(exactSlot); // correcting the slot is not reauthorization.
     expect((await pilotServer.inject({ url: url(contextId), headers: signed })).statusCode).toBe(401);
     await expect(serverOptions.attachments!.download(uid, contextId, itemId, alreadyAuthenticated)).rejects.toMatchObject({ statusCode: 401 });
     expect((await session(device.id, credential)).statusCode).toBe(403);
@@ -183,6 +197,7 @@ it("binds exactly one pilot enrollment, never grants all, and fences issued toke
     await db.doc(iosPilotMarkerPath(device.id)).delete();
     expect((await pilotServer.inject({ url: url(contextId), headers: signed })).statusCode).toBe(401);
     expect((await session(device.id, credential)).statusCode).toBe(403);
+    expect(pilotTokens.size).toBe(issuedTokens); // denied proofs did not reach signing
     expect((await server.inject({ url: url(contextId), headers: { authorization: "Bearer synthetic-peer" } })).rawPayload).toEqual(bytes);
   } finally {
     await pilotServer.close();
