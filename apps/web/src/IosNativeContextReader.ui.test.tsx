@@ -132,3 +132,32 @@ it("stops a hidden live view and ignores the old native signal", async () => {
     expect(live.stop).toHaveBeenCalledExactlyOnceWith(first);
   } finally { hidden.mockRestore(); }
 });
+
+it("keeps context names out of the item-only live view and hides dirty items without stopping an active Share", async () => {
+  const attachment: IosReadItem = {
+    id: "00000000-0000-4000-8000-000000000004", contextId: first, createdAt: 2,
+    content: { kind: "attachment", name: "Synthetic.pdf", contentType: "application/pdf", size: 12, shareable: true },
+  };
+  const port = { contexts: vi.fn(async () => contexts), items: vi.fn(async () => [attachment]) };
+  let signal!: (value: { event: "changed"; freshnessMs: 12000 }) => void;
+  let dismiss!: (value: "cancelled") => void;
+  const share = vi.fn(() => new Promise<"cancelled">(resolve => { dismiss = resolve; }));
+  const detailHandle = "00000000-0000-4000-8000-000000000005";
+  const live = {
+    start: vi.fn(async (view: { kind: string }) => ({ handle: view.kind === "contexts" ? first : detailHandle, freshnessMs: 12_000 })),
+    next: vi.fn((handle: string) => new Promise<{ event: "changed"; freshnessMs: 12000 }>(resolve => {
+      if (handle === detailHandle) signal = resolve;
+    })),
+    stop: vi.fn(async () => {}),
+  };
+  render(<IosNativeContextReader port={port} share={share} live={live} />);
+  await userEvent.click(await screen.findByRole("button", { name: "First context" }));
+  expect(screen.queryByRole("button", { name: "Second context" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Back to contexts" })).toBeTruthy();
+  await userEvent.click(await screen.findByRole("button", { name: "Share Synthetic.pdf" }));
+  await act(async () => { signal({ event: "changed", freshnessMs: 12_000 }); });
+  expect(screen.queryByText("Synthetic.pdf (file)")).toBeNull();
+  expect(port.items).toHaveBeenCalledTimes(1);
+  expect(live.stop).not.toHaveBeenCalledWith(detailHandle);
+  await act(async () => { dismiss("cancelled"); });
+});

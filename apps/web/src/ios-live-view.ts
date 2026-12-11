@@ -14,7 +14,7 @@ const MINIMUM_RECHECK_INTERVAL_MS = 250;
 export function runIosNativeLiveView(
   port: IosNativeLivePort,
   view: IosNativeLiveView,
-  callbacks: { reload(): Promise<boolean>; expired(): void },
+  callbacks: { reload(current: () => boolean): Promise<boolean>; stale?(stale: boolean): void; expired(): void },
 ): () => void {
   let stopped = false;
   let handle: string | undefined;
@@ -38,6 +38,7 @@ export function runIosNativeLiveView(
     deadline = performance.now() + milliseconds;
     expiry = setTimeout(expire, milliseconds);
   };
+  const current = () => !stopped && performance.now() < deadline;
   renew(IOS_NATIVE_LIVE_FRESHNESS_MS);
   void (async () => {
     const start = await port.start(view);
@@ -51,8 +52,15 @@ export function runIosNativeLiveView(
       if (stopped) return;
       if (performance.now() >= deadline || result.event === "unavailable") { expire(); return; }
       renew(result.freshnessMs);
-      dirty ||= result.event === "changed";
-      if (dirty) dirty = !(await callbacks.reload());
+      if (!dirty && result.event === "changed") {
+        dirty = true;
+        callbacks.stale?.(true);
+      }
+      if (dirty && await callbacks.reload(current)) {
+        if (!current()) { expire(); return; }
+        dirty = false;
+        callbacks.stale?.(false);
+      }
       // An unexpectedly immediate native reply must not create a tight loop.
       if (!stopped) await new Promise(resolve => setTimeout(resolve, MINIMUM_RECHECK_INTERVAL_MS));
     }

@@ -78,3 +78,30 @@ it("does not deliver an old signal after the view has closed", async () => {
   expect(expired).not.toHaveBeenCalled();
   expect(live.stop).toHaveBeenCalledExactlyOnceWith(handle);
 });
+
+it("keeps a dirty view hidden through idle heartbeats and fences a read that completes after expiry", async () => {
+  vi.useFakeTimers();
+  const live = fixture();
+  live.next.mockResolvedValueOnce({ event: "changed", freshnessMs: 12_000 })
+    .mockResolvedValueOnce({ event: "idle", freshnessMs: 12_000 });
+  const stale = vi.fn();
+  const expired = vi.fn();
+  let resolve!: (value: boolean) => void;
+  let stillCurrent!: () => boolean;
+  const reload = vi.fn<(current: () => boolean) => Promise<boolean>>().mockResolvedValueOnce(false)
+    .mockImplementationOnce(current => {
+      stillCurrent = current;
+      return new Promise(r => { resolve = r; });
+    });
+  runIosNativeLiveView(live, view, { expired, stale, reload });
+  await vi.advanceTimersByTimeAsync(500);
+  expect(stale.mock.calls).toEqual([[true]]);
+  expect(stillCurrent()).toBe(true);
+  await vi.advanceTimersByTimeAsync(12_000);
+  expect(stillCurrent()).toBe(false);
+  resolve(true);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(expired).toHaveBeenCalledTimes(1);
+  expect(stale.mock.calls).toEqual([[true]]);
+  expect(live.stop).toHaveBeenCalledExactlyOnceWith(handle);
+});

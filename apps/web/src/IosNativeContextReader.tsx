@@ -32,6 +32,7 @@ export function IosNativeContextReader({ port, share, live }: {
   const [shareFailed, setShareFailed] = useState(false);
   const [liveReady, setLiveReady] = useState<{ generation: number; view: IosNativeLiveView }>();
   const [refreshing, setRefreshing] = useState(false);
+  const [stale, setStale] = useState(false);
 
   const invalidateView = useCallback((error: boolean) => {
     ++request.current;
@@ -43,6 +44,7 @@ export function IosNativeContextReader({ port, share, live }: {
     setItems([]);
     setLoading(false);
     setRefreshing(false);
+    setStale(false);
     setFailed(error);
   }, []);
 
@@ -55,6 +57,7 @@ export function IosNativeContextReader({ port, share, live }: {
   const read = useCallback((operation: () => Promise<void>, generation: number) => {
     setFailed(false);
     setShareFailed(false);
+    setStale(false);
     setLoading(true);
     void operation().catch(() => {
       if (request.current !== generation) return;
@@ -105,11 +108,13 @@ export function IosNativeContextReader({ port, share, live }: {
   };
 
   useEffect(() => {
-    if (!live || !liveReady || document.hidden) return;
+    if (!live || !liveReady) return;
+    if (document.hidden) { if (request.current === liveReady.generation) invalidateView(false); return; }
     const { generation, view } = liveReady;
     const stop = runIosNativeLiveView(live, view, {
       expired: () => { if (request.current === generation) invalidateView(true); },
-      reload: async () => {
+      stale: value => { if (request.current === generation) setStale(value); },
+      reload: async current => {
         if (request.current !== generation) return true;
         if (activeShare.current || liveInFlight.current) return false;
         const operation = Symbol();
@@ -118,10 +123,10 @@ export function IosNativeContextReader({ port, share, live }: {
         try {
           if (view.kind === "contexts") {
             const result = await port.contexts();
-            if (request.current === generation && !document.hidden) setContexts(result);
+            if (request.current === generation && !document.hidden && current()) setContexts(result);
           } else {
             const result = await permissionCheckedItems(view.contextId);
-            if (request.current === generation && !document.hidden) setItems(result);
+            if (request.current === generation && !document.hidden && current()) setItems(result);
           }
           return true;
         } finally {
@@ -157,16 +162,16 @@ export function IosNativeContextReader({ port, share, live }: {
     });
   };
 
-  return <section aria-label="iPad contexts" aria-busy={loading || sharing || refreshing}>
+  return <section aria-label="iPad contexts" aria-busy={loading || sharing || refreshing || stale}>
     <p>{share ? "Editing and uploading are not yet available on iPad." : "Read-only on iPad. Editing and file transfers are not yet available."}</p>
-    <button type="button" disabled={loading || sharing || refreshing} onClick={reload}>Refresh contexts</button>
-    {loading && <p role="status">Loading contexts securely.</p>}
+    <button type="button" disabled={loading || sharing || refreshing} onClick={reload}>{live && selected ? "Back to contexts" : "Refresh contexts"}</button>
+    {(loading || (stale && !sharing)) && <p role="status">Loading contexts securely.</p>}
     {sharing && <p role="status">Preparing the attachment for iPad sharing.</p>}
     {shareFailed && <p role="alert">Could not share this attachment. Try again.</p>}
     {failed && <p role="alert">Could not verify access to these contexts. Refresh to try again.</p>}
-    {!loading && !failed && contexts.length === 0 && <p>No contexts available for this installation.</p>}
-    <ul>{contexts.map(context => <li key={context.id}><button type="button" disabled={loading || sharing || refreshing} aria-pressed={selected === context.id} onClick={() => open(context.id)}>{context.title}</button></li>)}</ul>
-    {selected && !loading && !failed && <section aria-label="Context items">
+    {!loading && !failed && !stale && !selected && contexts.length === 0 && <p>No contexts available for this installation.</p>}
+    {!(live && selected) && !stale && <ul>{contexts.map(context => <li key={context.id}><button type="button" disabled={loading || sharing || refreshing} aria-pressed={selected === context.id} onClick={() => open(context.id)}>{context.title}</button></li>)}</ul>}
+    {selected && !loading && !failed && !stale && <section aria-label="Context items">
       {items.length === 0 ? <p>No items.</p> : <ul>{items.map(record => <li key={record.id}>
         {record.content.kind === "attachment" ? <><span>{record.content.name} (file)</span>
           {share && record.content.shareable && <button type="button" disabled={sharing || refreshing} aria-label={`Share ${record.content.name}`} onClick={() => shareItem(record)}>Share</button>}
