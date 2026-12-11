@@ -65,7 +65,7 @@ This does not change the browser key, authorize an owner, or enable iPad login
 on the MDC backend. When reviewing an already-initialized staging state, the
 plan must add only those two resources, with no updates or deletions. A fresh
 project plan is a separate operation: the full stack requires a billing account
-and must not be bootstrapped under a no-paid-setup approval.
+and must not be bootstrapped under a no-paid-setup approval. After an approved registration, leaving it managed is intentional: changing the flag back to false is not a rollback because the Apple app has deletion protection. Disable the backend feature and use per-installation revocation instead.
 
 Download the [registered app's Firebase configuration](https://firebase.google.com/docs/ios/setup)
 through the approved provider account into the protected build directory. Match
