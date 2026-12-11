@@ -1,3 +1,4 @@
+import type { PlatformKind } from "./platform.js";
 import type { UpdateState } from "@mdc/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -29,7 +30,7 @@ export type UpdateController = {
 };
 
 export function useUpdateController(options: {
-  platformKind: "browser" | "desktop" | "android";
+  platformKind: PlatformKind;
   nativeUpdates?: NativeUpdateClient;
   settle(): Promise<void>;
   freeze(value: boolean): void;
@@ -51,7 +52,7 @@ export function useUpdateController(options: {
   const freezeOwner = useRef<symbol | undefined>(undefined);
 
   useEffect(() => {
-    if (options.platformKind === "android") return;
+    if (options.platformKind === "android" || options.platformKind === "ios") return;
     const next = new HostedUpdateMonitor(currentUiBuild, (...args) => fetch(...args), setHostedBuild, message => {
       setError(message); setErrorAction("check");
     });
@@ -121,7 +122,7 @@ export function useUpdateController(options: {
   }, [options]);
 
   const updateNative = useCallback(async () => {
-    if (!options.nativeUpdates || updating) return;
+    if (!options.nativeUpdates || options.platformKind === "ios" || updating) return;
     const generation = nativeGeneration.current;
     const initialRevision = nativeRevision.current;
     const current = () => nativeGeneration.current === generation && options.current();
@@ -228,7 +229,7 @@ export function HostedUpdateNotice({ updates }: { updates: UpdateController }) {
 
 export function UpdateSettings({ updates, platformKind, hasNativeHost }: {
   updates: UpdateController;
-  platformKind: "browser" | "desktop" | "android";
+  platformKind: PlatformKind;
   hasNativeHost: boolean;
 }) {
   const state = updates.nativeState;

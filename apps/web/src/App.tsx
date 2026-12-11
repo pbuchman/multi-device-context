@@ -6,7 +6,7 @@ import { AccessPage } from "./AccessPage.js";
 import { isAccessPageRequest } from "./browser-identity.js";
 import { applyLocalAccess, confirmOwnContexts, readLocalAccess } from "./local-access.js";
 import { createAccountSignOut, type AccountSignOut, type SignOutSummary } from "./account-signout.js";
-import { NativeSignOutReviewRequired } from "./platform.js";
+import { NativeSignOutReviewRequired, type PlatformKind } from "./platform.js";
 import { prepareHistory } from "./history.js";
 import { ContextOperations, type LocalDeletion } from "./operations.js";
 import { subscribeLocal } from "./local-db.js";
@@ -94,7 +94,7 @@ export type WorkspaceServices = {
   initialContextId?: Id;
   settings?: { getSettings(): Promise<{ aiTitlesEnabled: boolean }>; setSettings(enabled: boolean): Promise<{ aiTitlesEnabled: boolean }> };
   isDesktop?: boolean;
-  platformKind?: "browser" | "desktop" | "android";
+  platformKind?: PlatformKind;
   appOrigin?: string;
   accessMode?: "own" | "all";
   accessActive?(): boolean;

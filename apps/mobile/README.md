@@ -57,3 +57,49 @@ Audio remains private to its originating installation until the server accepts
 it or the user deletes it. A cloud deletion also needs a server tombstone when
 it races a native upload. Physical DUDU7 key mapping and audio routing need
 verification on the radio.
+
+## iPadOS simulator development
+
+The iPad app project is in `ios/App`. It is configured to load the bundled shared UI
+but does not have a native sign-in or installation session yet. Use Xcode 27 or
+later, an installed iPad simulator, and the repository's pinned Node/pnpm. Follow
+the [iPad implementation plan](../../docs/superpowers/plans/2026-12-10-ipados-installation.md)
+for test coverage and device-delivery gates.
+
+From the repository root, synchronize an unsigned synthetic bundle, without
+production sign-in or signing credentials:
+
+```sh
+export CI=true MDC_APP_ORIGIN=https://context.example.com
+export MDC_MOBILE_CONFIG_FIXTURE="$PWD/apps/mobile/tests/fixtures/runtime-config.json"
+pnpm --filter @mdc/mobile ios:sync
+xcrun simctl list devices available
+xcodebuild -project apps/mobile/ios/App/App.xcodeproj -scheme App \
+  -configuration Debug -destination 'generic/platform=iOS Simulator' \
+  -derivedDataPath apps/mobile/ios/DerivedData CODE_SIGNING_ALLOWED=NO build
+```
+
+Boot the desired iPad using Simulator and install
+`apps/mobile/ios/DerivedData/Build/Products/Debug-iphonesimulator/App.app` to that
+simulator. Launch `com.multidevicecontext.ipad`. This setup does not produce an
+installable physical-device IPA. Toolchain and simulator availability are
+independent of the installed command-line tools. Do not select or provision a
+signing team for simulator work.
+
+The Foundation-only installation response fixtures can run without the iPad SDK:
+
+```sh
+swift run --package-path apps/mobile/ios/SessionCore mdc-session-core-smoke
+```
+
+This verifies native validation and bridge projection on the host. It is not a
+simulator launch, a Firebase session test, or a claim that sign-in works. A local
+bundle built from uncommitted changes identifies its Git base, not an exact
+source revision; retain a separate source/artifact hash for review evidence.
+
+With an installed runtime, `bash apps/mobile/scripts/ios-simulator-smoke.sh
+<RUNTIME_ID> <IPAD_DEVICE_TYPE_ID>` creates a dedicated simulator for the
+synthetic bundle just built and leaves local screenshots for verifying the
+visible bootstrap gate. Use `xcrun simctl list runtimes` and `xcrun simctl list
+devicetypes` to choose identifiers. This smoke does not test authentication or
+count as iPadOS 18 coverage when run using a newer runtime.

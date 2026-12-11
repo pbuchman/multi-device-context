@@ -7,6 +7,7 @@
     "config": "node --experimental-strip-types scripts/config.mjs",
     "build": "node --experimental-strip-types scripts/build.mjs",
     "sync": "cap sync android",
+    "ios:sync": "node scripts/ios-sync.mjs",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "android:test": "cd android && ./gradlew testDebugUnitTest",
     "android:lint": "cd android && ./gradlew lintDebug",
@@ -18,8 +19,9 @@
   },
   "dependencies": {
     "@capacitor/android": "9.1.0",
-    "@capacitor/core": "9.1.0",
     "@capacitor/app": "9.0.2",
+    "@capacitor/core": "9.1.0",
+    "@capacitor/ios": "9.1.0",
     "@mdc/contracts": "workspace:*"
   },
   "devDependencies": {

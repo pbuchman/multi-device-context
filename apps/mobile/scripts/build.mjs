@@ -1,10 +1,15 @@
+import { createCapacitorConfig } from '../capacitor.config.js';
 import { generateConfig, mobileCsp } from './config.mjs';
 import { spawnSync } from 'node:child_process';
 import { readFile,writeFile, readdir, unlink } from 'node:fs/promises';
-const config=await generateConfig({release:process.argv.includes('--release')});
-const result=spawnSync('pnpm',['--filter','@mdc/web','exec','vite','build','--outDir','dist-mobile'],{stdio:'inherit',env:{...process.env,VITE_MDC_MOBILE:'true',VITE_MDC_APP_ORIGIN:config.appOrigin}});
+const platform=process.argv.find(arg=>arg.startsWith('--platform='))?.slice('--platform='.length) ?? 'android';
+const { webDir }=createCapacitorConfig(platform);
+const output=webDir.split('/').at(-1);
+const config=await generateConfig({platform,release:process.argv.includes('--release')});
+const result=spawnSync('pnpm',['--filter','@mdc/web','exec','vite','build','--outDir',output],{stdio:'inherit',env:{...process.env,VITE_MDC_MOBILE:'true',VITE_MDC_APP_ORIGIN:config.appOrigin}});
 if(result.status!==0) process.exit(result.status??1);
-const dist=new URL('../../web/dist-mobile/',import.meta.url);
+const dist=new URL(`../${webDir}/`,import.meta.url);
+if(platform==='ios') await writeFile(new URL('mobile-config.json',dist),JSON.stringify(config));
 const index=new URL('index.html',dist);
 const html=await readFile(index,'utf8');
 await writeFile(index,html.replace('<head>',`<head><meta http-equiv="Content-Security-Policy" content="${mobileCsp(config)}" />`));
