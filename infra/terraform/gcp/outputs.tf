@@ -20,3 +20,13 @@ output "runtime_config_secret" {
   description = "Secret package container; create its payload outside Terraform state."
 }
 
+
+output "ipad_firebase_registration" {
+  description = "Public iPad app identification only. Keep the provider download out of Git."
+  sensitive   = true
+  value = var.enable_ipad_firebase_app ? {
+    project_id = google_project.app.project_id
+    app_id     = google_firebase_apple_app.ipad[0].app_id
+    bundle_id  = local.ipad_bundle_id
+  } : null
+}

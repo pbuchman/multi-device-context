@@ -57,6 +57,24 @@ The browser Firebase key is restricted to the exact hosted origin and Firebase
 APIs. Both ordinary browsers and Electron's hosted renderer make Firebase calls
 from that origin. Electron's native main process does not call Firebase directly.
 
+Leave `enable_ipad_firebase_app` unset or false on existing environments.
+Only in the specifically approved staging project, opting in adds a distinct
+Firebase Apple app (`com.multidevicecontext.ipad`) and a key restricted to
+that bundle ID plus Firebase Authentication, token exchange and Firestore APIs.
+This does not change the browser key, authorize an owner, or enable iPad login
+on the MDC backend. When reviewing an already-initialized staging state, the
+plan must add only those two resources, with no updates or deletions. A fresh
+project plan is a separate operation: the full stack requires a billing account
+and must not be bootstrapped under a no-paid-setup approval.
+
+Download the [registered app's Firebase configuration](https://firebase.google.com/docs/ios/setup)
+through the approved provider account into the protected build directory. Match
+the project ID, iOS app ID, bundle ID and [restricted API key](https://firebase.google.com/docs/projects/api-keys)
+to the reviewed registration, not a browser key or unrestricted fallback. Do
+not commit it. An iPad download uses the authenticated MDC backend, not raw
+Firebase Storage credentials.
+
+
 Provisioning does not deploy Security Rules. Deploy the app's reviewed Firestore
 and Storage rules and indexes, and verify deny/allow behavior, before serving the
 application. Bucket public-access prevention is not a replacement for Firebase
