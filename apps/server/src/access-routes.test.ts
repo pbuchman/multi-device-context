@@ -44,3 +44,17 @@ describe("access administration routes", () => {
     expect(denied.statusCode).toBe(429); expect(denied.headers["retry-after"]).toBeTruthy(); expect(denied.headers["cache-control"]).toBe("no-store");
   });
 });
+
+it("retains strict legacy list with no iOS result and uses a distinct v2 ceremony", async () => {
+  const {app, access}=fixture();
+  const common={id:target,name:"Fixture",mode:"own" as const,version:1,createdAt:1,updatedAt:1};
+  const old={...common,platform:"desktop" as const}, ipad={...common,platform:"ios" as const};
+  vi.mocked(access.devices).mockResolvedValue([old,ipad] as never);
+  expect((await app.inject({url:"/api/access/devices",headers})).json()).toEqual([old]);
+  expect((await app.inject({url:"/api/access/v2/devices",headers})).json()).toEqual([old,ipad]);
+  const payload={action:"rename-device",targetId:target,name:"iPad"};
+  expect((await app.inject({method:"POST",url:"/api/access/v2/challenges",headers,payload})).statusCode).toBe(200);
+  expect(access.challenge).toHaveBeenLastCalledWith("uid",payload,2);
+  expect((await app.inject({method:"POST",url:`/api/access/v2/challenges/${target}/complete`,headers,payload:{response:{}}})).statusCode).toBe(200);
+  expect(access.complete).toHaveBeenLastCalledWith("uid",target,{},2);
+});

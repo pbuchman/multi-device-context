@@ -32,10 +32,17 @@ export const ContextOriginsResponseSchema = z.object({ records: z.array(ContextO
 
 export const DeviceAccessSchema = z.enum(["own", "all"]);
 export type DeviceAccess = z.infer<typeof DeviceAccessSchema>;
-export const DevicePlatformSchema = z.enum(["browser", "desktop", "android"]);
+export const LegacyDevicePlatformSchema = z.enum(["browser", "desktop", "android"]);
+export const DevicePlatformSchema = z.enum(["browser", "desktop", "android", "ios"]);
 export const DeviceNameSchema = z.string().trim().min(1).max(80);
 export const DeviceRenameSchema = z.object({ name: DeviceNameSchema }).strict();
-export const DeviceEnrollmentSchema = z.object({ name: DeviceNameSchema, platform: DevicePlatformSchema }).strict();
+export const DeviceEnrollmentSchema = z.object({ name: DeviceNameSchema, platform: LegacyDevicePlatformSchema }).strict();
+export const IosEnrollmentSchema = z.strictObject({
+  name: DeviceNameSchema, platform: z.literal("ios"),
+  // 32 bytes encoded as canonical unpadded base64url (final two bits zero).
+  operationId: z.string().regex(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/),
+});
+export type IosEnrollment = z.infer<typeof IosEnrollmentSchema>;
 export const AccessDeviceSchema = DeviceSchema.extend({
   platform: DevicePlatformSchema,
   mode: DeviceAccessSchema,
@@ -110,6 +117,17 @@ function isHttpsOrigin(value: string): boolean {
     return false;
   }
 }
+
+export const IosPublicConfigSchema = z.strictObject({
+  auth0: z.strictObject({
+    domain: hostname.refine(value => value.includes(".") && value === value.toLowerCase()),
+    audience: nonemptyString.refine(value => utf8Encoder.encode(value).byteLength <= 1024 && !/\p{Cc}/u.test(value)),
+    clientId: z.string().max(256).regex(/^[A-Za-z0-9_-]+$/),
+    connection: z.literal("google-oauth2"),
+  }),
+  redirectUri: z.string(),
+}).refine(value => value.redirectUri === `com.multidevicecontext.ipad://${value.auth0.domain}/ios/com.multidevicecontext.ipad/callback`);
+export type IosPublicConfig = z.infer<typeof IosPublicConfigSchema>;
 
 export const RuntimeConfigSchema = z
   .object({

@@ -1,7 +1,7 @@
 import { IdSchema, MAX_ATTACHMENT_BYTES, VoiceDictionarySchema } from "@mdc/contracts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Readable } from "node:stream";
-import { deviceIdentity, type DevicePrincipal } from "./device-access.js";
+import { allowsDeviceMutation, deviceIdentity, type DevicePrincipal } from "./device-access.js";
 import { voiceFormats, type VoiceStore } from "./voice-store.js";
 
 export type VoicePort = Pick<VoiceStore, "put" | "retry" | "getDictionary" | "putDictionary">;
@@ -14,6 +14,8 @@ export function registerVoiceRoutes(app: FastifyInstance, store: VoicePort, auth
       reply.header("cache-control", "no-store");
       const principal = await authenticate(request);
       if (!principal) return reply.code(401).send({ error: "Unauthorized" });
+      if (request.method !== "GET" && request.method !== "HEAD" && !allowsDeviceMutation(principal.device))
+        return reply.code(403).send({ error: "Forbidden" });
       (request as Request).voicePrincipal = principal;
     });
     const identity = (request: FastifyRequest) => deviceIdentity((request as Request).voicePrincipal);

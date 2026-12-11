@@ -1,3 +1,4 @@
+import { Capacitor } from "@capacitor/core";
 import type { DesktopBridge, NativeFile } from "@mdc/contracts";
 import { mobileBuild } from "./api.js";
 import { inspectDesktopBridge, type NativeQueueBridge } from "./desktop.js";
@@ -11,10 +12,11 @@ export type NativePlatform = Omit<DesktopBridge, "version" | "platform" | "getLa
     getPendingSignOutIds?(): Promise<readonly string[]>;
     signOut(reviewedNativeIds?: readonly string[]): Promise<void>;
   };
+export type PlatformKind = "browser" | "desktop" | "android" | "ios";
 export type PlatformAdapter = {
   getHour12?(): Promise<boolean>;
   voice?: NativeVoiceBridge;
-  kind: "browser" | "desktop" | "android";
+  kind: PlatformKind;
   native?: NativePlatform;
   updates?: NativeUpdateClient;
   /** Native helpers keep installation credentials out of the renderer. */
@@ -37,10 +39,15 @@ type DesktopInstallationBridge = DesktopBridge & { exchangeInstallationSession?(
 
 export async function createPlatformAdapter(options: {
   mobile?: boolean;
+  mobilePlatform?: string;
   loadAndroid?: () => Promise<PlatformAdapter>;
+  loadIos?: () => Promise<PlatformAdapter>;
 } = {}): Promise<PlatformAdapter> {
   if (options.mobile ?? mobileBuild) {
-    return (options.loadAndroid ?? (async () => (await import("./android.js")).createAndroidPlatform()))();
+    const target = options.mobilePlatform ?? Capacitor.getPlatform();
+    if (target === "android") return (options.loadAndroid ?? (async () => (await import("./android.js")).createAndroidPlatform()))();
+    if (target === "ios") return (options.loadIos ?? (async () => (await import("./ios.js")).createIosPlatform()))();
+    throw new Error("Open this build in the Android or iPad app");
   }
   const desktop = inspectDesktopBridge();
   if (desktop.kind === "incompatible") {

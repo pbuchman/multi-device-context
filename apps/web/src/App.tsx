@@ -3,10 +3,15 @@ import { AccountDetails, defaultProfileState } from "./account-details.js";
 import { useWorkspaceCommands, type WorkspaceCommandRequest } from "./workspace-commands.js";
 import { SidebarResize } from "./sidebar-resize.js";
 import { AccessPage } from "./AccessPage.js";
+import { Capacitor } from "@capacitor/core";
+import { mobileBuild } from "./api.js";
+import { IosNativeGate, type IosNativeSessionPort } from "./IosNativeGate.js";
+import { IosNativeContextReader, type IosNativeReadPort } from "./IosNativeContextReader.js";
+import { readIosNativeContexts, readIosNativeItems, readIosNativeSession, startIosNativeLiveView, nextIosNativeLiveChange, stopIosNativeLiveView, shareIosNativeAttachment, signInIosNative, signOutIosNative } from "./ios.js";
 import { isAccessPageRequest } from "./browser-identity.js";
 import { applyLocalAccess, confirmOwnContexts, readLocalAccess } from "./local-access.js";
 import { createAccountSignOut, type AccountSignOut, type SignOutSummary } from "./account-signout.js";
-import { NativeSignOutReviewRequired } from "./platform.js";
+import { NativeSignOutReviewRequired, type PlatformKind } from "./platform.js";
 import { prepareHistory } from "./history.js";
 import { ContextOperations, type LocalDeletion } from "./operations.js";
 import { subscribeLocal } from "./local-db.js";
@@ -94,7 +99,7 @@ export type WorkspaceServices = {
   initialContextId?: Id;
   settings?: { getSettings(): Promise<{ aiTitlesEnabled: boolean }>; setSettings(enabled: boolean): Promise<{ aiTitlesEnabled: boolean }> };
   isDesktop?: boolean;
-  platformKind?: "browser" | "desktop" | "android";
+  platformKind?: PlatformKind;
   appOrigin?: string;
   accessMode?: "own" | "all";
   accessActive?(): boolean;
@@ -2064,6 +2069,16 @@ function WorkspaceApp() {
   </div></main></>;
 }
 
+const iosSessionPort: IosNativeSessionPort = { read: readIosNativeSession, signIn: signInIosNative, signOut: signOutIosNative };
+const iosLivePort = { start: startIosNativeLiveView, next: nextIosNativeLiveChange, stop: stopIosNativeLiveView };
+const iosReadPort: IosNativeReadPort = { contexts: readIosNativeContexts, items: readIosNativeItems };
+
 export default function App() {
+  // A bundled iPad app may not enter the hosted/browser credential path.
+  if (mobileBuild && Capacitor.isNativePlatform() && Capacitor.getPlatform() === "ios") {
+    return <IosNativeGate port={iosSessionPort} readyContent={({ attachmentSharing, liveSync }) =>
+      <IosNativeContextReader port={iosReadPort} {...(attachmentSharing ? { share: shareIosNativeAttachment } : {})}
+        {...(liveSync ? { live: iosLivePort } : {})} />} />;
+  }
   return isAccessPageRequest() ? <AccessPage /> : <WorkspaceApp />;
 }

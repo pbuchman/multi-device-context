@@ -313,3 +313,16 @@ describe("context pin contract", () => {
     expect(comparePinnedContexts({ id: "z" }, { id: "a", pinnedAt: null })).toBe(0);
   });
 });
+
+it("keeps iOS distinct from legacy enrollment and the installed update catalog", async () => {
+  const {DevicePlatformSchema, LegacyDevicePlatformSchema, DeviceEnrollmentSchema, IosEnrollmentSchema}=await import("./index.js");
+  const input={name:"iPad",platform:"ios",operationId:"A".repeat(43)};
+  expect(DevicePlatformSchema.parse("ios")).toBe("ios");
+  const {UpdatePlatformSchema}=await import("./updates.js");
+  expect(UpdatePlatformSchema.safeParse("ios").success).toBe(false);
+  expect(LegacyDevicePlatformSchema.safeParse("ios").success).toBe(false);
+  expect(DeviceEnrollmentSchema.safeParse(input).success).toBe(false);
+  expect(IosEnrollmentSchema.parse(input)).toEqual(input);
+  expect(IosEnrollmentSchema.safeParse({...input,operationId:"a".repeat(43)}).success).toBe(false);
+  expect(IosEnrollmentSchema.safeParse({...input,mode:"all"}).success).toBe(false);
+});

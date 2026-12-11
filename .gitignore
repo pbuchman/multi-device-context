@@ -29,6 +29,7 @@ storage-debug.log
 
 # Generated private Android web bundle and public deployment snapshot
 apps/web/dist-mobile/
+apps/web/dist-ipad/
 apps/web/public/mobile-config.json
 apps/mobile/android/local.properties
 *.jks

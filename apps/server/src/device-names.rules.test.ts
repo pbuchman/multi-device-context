@@ -1,4 +1,7 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from "@firebase/rules-unit-testing";
+import { doc, getDocFromServer, onSnapshot, type DocumentReference } from "firebase/firestore";
 import { initializeApp, deleteApp } from "firebase-admin/app";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -7,7 +10,7 @@ import { AgentStore } from "./agent-store.js";
 import { FirestoreAccessAdministration } from "./access.js";
 import { emulatorAddress } from "../../../infra/emulator-address.js";
 
-emulatorAddress(process.env.FIRESTORE_EMULATOR_HOST);
+const firestoreEmulator = emulatorAddress(process.env.FIRESTORE_EMULATOR_HOST);
 const app = initializeApp({ projectId: "demo-mdc" }, "device-names-integration");
 const db = getFirestore(app);
 const owner = "device-names-integration-owner", other = "device-names-integration-other";
@@ -15,10 +18,17 @@ const devices = new DeviceAccessStore(db, {} as never);
 const agents = new AgentStore(db, {} as never, {} as never);
 const cleanup = async () => { for (const uid of [owner, other]) await db.recursiveDelete(db.doc(`users/${uid}`)); };
 const credentialIds: string[] = [];
-beforeAll(cleanup);
+let environment: RulesTestEnvironment;
+beforeAll(async () => {
+  await cleanup();
+  environment = await initializeTestEnvironment({ projectId: "demo-mdc", firestore: {
+    ...firestoreEmulator, rules:await readFile("infra/firestore.rules","utf8"),
+  } });
+});
 afterAll(async () => {
   await cleanup();
   await Promise.all(credentialIds.map(id => db.doc(`internalDeviceCredentials/${id}`).delete()));
+  await environment?.cleanup();
   await deleteApp(app);
 });
 async function context(id: string, originDeviceId: string | undefined, createdAt: Timestamp, updatedAt = createdAt, deleting = false) {
@@ -28,6 +38,79 @@ async function context(id: string, originDeviceId: string | undefined, createdAt
 }
 
 describe("device naming persistence", () => {
+  it("recovers one own-only iPad installation through real concurrent Firestore commits", async () => {
+    const operationId = randomBytes(32).toString("base64url");
+    const op = db.doc(`internalIosEnrollments/${createHash("sha256").update(operationId).digest("hex")}`);
+    const input = {name:"Synthetic iPad",platform:"ios" as const,operationId};
+    try {
+      const [first, retry] = await Promise.all([devices.enrollIos(owner,input),devices.enrollIos(owner,input)]);
+      credentialIds.push(first.device.id,retry.device.id);
+      expect(first).toEqual(retry);
+      expect(first.device).toMatchObject({platform:"ios",mode:"own",version:1});
+      const ids = await db.collection(`users/${owner}/devices`).where("platform","==","ios").get();
+      expect(ids.docs.map(doc=>doc.id)).toEqual([first.device.id]);
+      await expect(devices.enrollIos(other,input)).rejects.toMatchObject({statusCode:403});
+      const grant=db.doc(`users/${owner}/devices/${first.device.id}`);
+      await grant.update({mode:"all",version:2});
+      await expect(devices.enrollIos(owner,input)).resolves.toMatchObject({credential:first.credential,device:{mode:"all",version:2}});
+      const peer = await devices.enroll(owner,{name:"Synthetic peer",platform:"desktop"});
+      credentialIds.push(peer.device.id);
+      const peerGrant = db.doc(`users/${owner}/devices/${peer.device.id}`);
+      await peerGrant.update({mode:"all",version:2});
+      const peerBefore = (await peerGrant.get()).data();
+      const ipad = environment.authenticatedContext(owner,{mdcDeviceId:first.device.id}).firestore();
+      const sameOwnerPeer = environment.authenticatedContext(owner,{mdcDeviceId:peer.device.id}).firestore();
+      const before = await context(randomUUID(),first.device.id,Timestamp.now());
+      const future = await context(randomUUID(),first.device.id,Timestamp.now());
+      const firstServerSnapshot = (reference: DocumentReference) => new Promise<string>((resolve,reject) => {
+        const deadline = setTimeout(() => { unsubscribe(); reject(new Error("Timed out waiting for a Firestore server decision")); },8_000);
+        const unsubscribe = onSnapshot(reference,{includeMetadataChanges:true}, snapshot => {
+          if (snapshot.metadata.fromCache) return;
+          clearTimeout(deadline); unsubscribe(); resolve(snapshot.id);
+        }, error => { clearTimeout(deadline); unsubscribe(); reject(error); });
+      });
+      // Reuse the same authenticated client and synthetic token claims, never refresh them.
+      const deferredDecision = () => {
+        let resolve!: (decision: string) => void;
+        const promise = new Promise<string>(done => { resolve = done; });
+        return { promise, resolve };
+      };
+      const serverInitial = deferredDecision();
+      const afterRemoval = deferredDecision();
+      const updatedTitle = "Synthetic content after removal";
+      const watch = onSnapshot(doc(ipad,before.path),{includeMetadataChanges:true}, snapshot => {
+        if (snapshot.metadata.fromCache) return;
+        const title = snapshot.data()?.title;
+        if (title === updatedTitle) afterRemoval.resolve("received-new-protected-data");
+        else if (typeof title === "string") serverInitial.resolve(title);
+      }, error => {
+        serverInitial.resolve(error.code);
+        afterRemoval.resolve(error.code);
+      });
+      const timeout = setTimeout(() => {
+        serverInitial.resolve("no-initial-server-decision");
+        afterRemoval.resolve("no-revocation-decision");
+      },8_000);
+      try {
+        expect(await serverInitial.promise).toBe("Synthetic origin");
+        await assertSucceeds(getDocFromServer(doc(ipad,before.path)));
+        await assertSucceeds(getDocFromServer(doc(sameOwnerPeer,before.path)));
+        await grant.delete();
+        await before.update({title:updatedTitle,updatedAt:Timestamp.now()});
+        expect(await afterRemoval.promise).toBe("permission-denied");
+      } finally { clearTimeout(timeout); watch(); }
+      await assertFails(getDocFromServer(doc(ipad,before.path)));
+      await expect(firstServerSnapshot(doc(ipad,future.path))).rejects.toMatchObject({code:"permission-denied"});
+      const peerRead = await assertSucceeds(getDocFromServer(doc(sameOwnerPeer,before.path)));
+      expect(peerRead.data()?.title).toBe(updatedTitle);
+      await expect(firstServerSnapshot(doc(sameOwnerPeer,future.path))).resolves.toBe(future.id);
+      await expect(devices.exchange(owner,first.device.id,first.credential,true)).rejects.toMatchObject({statusCode:401});
+      await expect(devices.enrollIos(owner,input)).rejects.toMatchObject({statusCode:403});
+      expect((await grant.get()).exists).toBe(false);
+      expect((await op.get()).exists).toBe(true);
+      expect((await peerGrant.get()).data()).toEqual(peerBefore);
+    } finally { await op.delete(); }
+  });
   it("persists an own-device alias across exchange without changing policy, credentials or history", async () => {
     const enrolled = await devices.enroll(owner, { name: "Default phone", platform: "android" });
     credentialIds.push(enrolled.device.id);

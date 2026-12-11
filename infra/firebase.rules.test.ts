@@ -115,7 +115,7 @@ beforeAll(async () => {
   });
 });
 
-beforeEach(async () => { await seed(`users/${OWNER}/devices/${DEVICE}`, { mode: "all", version: 1 }); });
+beforeEach(async () => { await seed(`users/${OWNER}/devices/${DEVICE}`, { platform: "desktop", mode: "all", version: 1 }); });
 
 afterEach(async () => {
   await environment.clearFirestore();

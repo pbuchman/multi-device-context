@@ -50,5 +50,20 @@ it("rejects incompatible desktop bridges and loads Android only for mobile build
   await expect(createPlatformAdapter({ mobile: false })).rejects.toThrow("bridge version 2");
   const android = { kind: "android", dispose: vi.fn() } as const;
   const loadAndroid = vi.fn(async () => android);
-  expect(await createPlatformAdapter({ mobile: true, loadAndroid })).toBe(android);
+  expect(await createPlatformAdapter({ mobile: true, mobilePlatform: "android", loadAndroid })).toBe(android);
+});
+it("routes iPad to its own adapter without evaluating Android", async () => {
+  const ios = { kind: "ios", dispose: vi.fn() } as const;
+  const loadIos = vi.fn(async () => ios);
+  const loadAndroid = vi.fn();
+  expect(await createPlatformAdapter({ mobile: true, mobilePlatform: "ios", loadIos, loadAndroid })).toBe(ios);
+  expect(loadIos).toHaveBeenCalledOnce();
+  expect(loadAndroid).not.toHaveBeenCalled();
+});
+it("rejects a bundled build in a browser instead of leaking to desktop or Android", async () => {
+  const loadAndroid = vi.fn();
+  const loadIos = vi.fn();
+  await expect(createPlatformAdapter({ mobile: true, mobilePlatform: "web", loadAndroid, loadIos })).rejects.toThrow(/Open this build in the Android or iPad app/);
+  expect(loadAndroid).not.toHaveBeenCalled();
+  expect(loadIos).not.toHaveBeenCalled();
 });

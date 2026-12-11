@@ -14,8 +14,8 @@ async function seed(path: string, data: Record<string, unknown>) { await env.wit
 beforeAll(async () => { env = await initializeTestEnvironment({ projectId: "demo-mdc", firestore: { ...emulatorAddress(process.env.FIRESTORE_EMULATOR_HOST), rules: await readFile("infra/firestore.rules", "utf8") } }); });
 beforeEach(async () => {
   await env.clearFirestore();
-  await seed(`users/${uid}/devices/${ownDevice}`, { mode: "own", version: 1 });
-  await seed(`users/${uid}/devices/${allDevice}`, { mode: "all", version: 1 });
+  await seed(`users/${uid}/devices/${ownDevice}`, { platform: "desktop", mode: "own", version: 1 });
+  await seed(`users/${uid}/devices/${allDevice}`, { platform: "desktop", mode: "all", version: 1 });
   await seed(path(), record()); await seed(path(foreign), record(allDevice));
 });
 afterAll(async () => { await env.clearFirestore(); await env.cleanup(); });
@@ -36,7 +36,7 @@ describe("saved context pin policy", () => {
     await assertSucceeds(updateDoc(doc(client(allDevice), path()), { pinnedAt: serverTimestamp() }));
     await assertFails(updateDoc(doc(client(allDevice, "other-owner"), path()), { pinnedAt: null }));
     await assertFails(updateDoc(doc(env.authenticatedContext(uid).firestore(), path()), { pinnedAt: null }));
-    await seed(`users/${uid}/devices/${allDevice}`, { mode: "own", version: 2 });
+    await seed(`users/${uid}/devices/${allDevice}`, { platform: "desktop", mode: "own", version: 2 });
     await assertFails(updateDoc(doc(client(allDevice), path()), { pinnedAt: null }));
     await seed(path(), { ...record(), deleting: true });
     await assertFails(updateDoc(doc(client(), path()), { pinnedAt: serverTimestamp() }));

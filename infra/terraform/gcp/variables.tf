@@ -48,3 +48,9 @@ variable "bootstrap_service_account_email" {
     error_message = "Use an existing service-account email."
   }
 }
+
+variable "enable_ipad_firebase_app" {
+  type        = bool
+  description = "Register the dedicated iPad Firebase app and restricted API key only in a separately approved environment."
+  default     = false
+}

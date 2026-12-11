@@ -10,6 +10,7 @@ const environmentKeys = [
 ];
 const errorReportingKeys = ['MDC_SENTRYBOX_DSN', 'MDC_SENTRYBOX_ORIGIN', 'MDC_SENTRYBOX_PROJECT_ID',
   'MDC_SENTRYBOX_ENVIRONMENT', 'MDC_SENTRYBOX_RELEASE'];
+const iosKeys = ['MDC_IOS_AUTH_ENABLED', 'MDC_AUTH0_IOS_CLIENT_ID', 'MDC_AUTH0_IOS_REDIRECT_URI', 'MDC_IOS_TEST_OWNER_UIDS', 'MDC_IOS_READONLY_PILOT_OWNER_UID'];
 const bootstrapKeys = ['schemaVersion', 'projectId', 'secretId', 'secretVersion',
   'bootstrapCredentialFile', 'runtimeDirectory', 'runtimeServiceAccount'];
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -36,9 +37,23 @@ export function parseRuntimePackage(value, bootstrap) {
   const fail = () => { throw new Error('Invalid runtime package'); };
   if (!exactKeys(value, ['schemaVersion', 'environment', 'serviceAccount']) || value.schemaVersion !== 1 ||
       !object(value.environment) || !environmentKeys.every(k => text(value.environment[k])) ||
-      !Object.keys(value.environment).every(k => [...environmentKeys, ...errorReportingKeys, 'MDC_OPENROUTER_API_KEY', 'MDC_TITLE_MODEL', 'MDC_AI_EXISTING_OWNER_UID', 'MDC_SPEECHMATICS_API_KEY', 'MDC_TRANSCRIPTION_PAUSED'].includes(k) && text(value.environment[k]))) fail();
+      !Object.keys(value.environment).every(k => [...environmentKeys, ...errorReportingKeys, ...iosKeys, 'MDC_OPENROUTER_API_KEY', 'MDC_TITLE_MODEL', 'MDC_AI_EXISTING_OWNER_UID', 'MDC_SPEECHMATICS_API_KEY', 'MDC_TRANSCRIPTION_PAUSED'].includes(k) && text(value.environment[k]))) fail();
   const e = value.environment;
   if (e.MDC_TRANSCRIPTION_PAUSED !== undefined && !['true', 'false'].includes(e.MDC_TRANSCRIPTION_PAUSED)) fail();
+  if (e.MDC_IOS_AUTH_ENABLED !== undefined && !['true', 'false'].includes(e.MDC_IOS_AUTH_ENABLED)) fail();
+  const pilotOwner = e.MDC_IOS_READONLY_PILOT_OWNER_UID;
+  if (pilotOwner !== undefined && e.MDC_IOS_AUTH_ENABLED !== 'true') fail();
+  if (e.MDC_IOS_AUTH_ENABLED === 'true') {
+    const owners = e.MDC_IOS_TEST_OWNER_UIDS?.split(',') ?? [];
+    if (pilotOwner !== undefined && !owners.includes(pilotOwner)) fail();
+    if (!e.MDC_AUTH0_IOS_CLIENT_ID || !/^[A-Za-z0-9_-]{1,256}$/u.test(e.MDC_AUTH0_IOS_CLIENT_ID) ||
+        !e.MDC_AUTH0_DOMAIN.includes('.') || e.MDC_AUTH0_DOMAIN !== e.MDC_AUTH0_DOMAIN.toLowerCase() ||
+        Buffer.byteLength(e.MDC_AUTH0_AUDIENCE, 'utf8') > 1024 || /\p{Cc}/u.test(e.MDC_AUTH0_AUDIENCE) ||
+        e.MDC_AUTH0_IOS_CLIENT_ID === e.MDC_AUTH0_WEB_CLIENT_ID || e.MDC_AUTH0_IOS_CLIENT_ID === e.MDC_AUTH0_NATIVE_CLIENT_ID ||
+        e.MDC_AUTH0_IOS_REDIRECT_URI !== `com.multidevicecontext.ipad://${e.MDC_AUTH0_DOMAIN}/ios/com.multidevicecontext.ipad/callback` ||
+        !owners.length || owners.length > 32 || new Set(owners).size !== owners.length ||
+        owners.some(uid => !/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/u.test(uid))) fail();
+  }
   let origin;
   try { origin = new URL(e.MDC_APP_ORIGIN); } catch { fail(); }
   if (origin.protocol !== 'https:' || origin.origin !== e.MDC_APP_ORIGIN || origin.username || origin.password ||

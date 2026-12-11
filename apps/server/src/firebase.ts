@@ -96,8 +96,8 @@ export class FirebaseBackend implements Backend {
     });
   }
 
-  async createCustomToken(uid: string, deviceId: string): Promise<string> {
-    return this.auth.createCustomToken(uid, { mdcDeviceId: deviceId });
+  async createCustomToken(uid: string, deviceId: string, iosPilotEpoch?: string): Promise<string> {
+    return this.auth.createCustomToken(uid, { mdcDeviceId: deviceId, ...(iosPilotEpoch ? { mdcIosPilotEpoch: iosPilotEpoch } : {}) });
   }
 
   async completeUpload(uid: string, contextId: string, itemId: string, device?: DeviceIdentity): Promise<void> {

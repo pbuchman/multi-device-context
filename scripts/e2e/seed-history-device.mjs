@@ -23,7 +23,8 @@ try {
         context.firestore(),
         "users/migration-user/devices/00000000-0000-4000-8000-000000000001",
       ),
-      { mode: "all", version: 1 },
+      // The legacy state is the browser cache, not an untyped server device.
+      { platform: "browser", mode: "all", version: 1 },
     );
   });
 } finally {

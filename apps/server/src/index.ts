@@ -7,7 +7,7 @@ import { getStorage } from "firebase-admin/storage";
 import { attachmentPath } from "@mdc/contracts";
 
 import { AgentStore } from "./agent-store.js";
-import { createAuthVerifier } from "./auth.js";
+import { createAuthVerifier, createIosAuthVerifier } from "./auth.js";
 import { FirestoreAccessAdministration } from "./access.js";
 import { AttachmentStore } from "./attachments.js";
 import { buildServer } from "./server.js";
@@ -51,6 +51,7 @@ export async function startServer(env: NodeJS.ProcessEnv = process.env, lifecycl
     settings,
     publicConfig: config.publicConfig,
     verifier: createAuthVerifier(config.publicConfig),
+    ...(config.iosAuth ? { iosAuth: config.iosAuth, iosVerifier: createIosAuthVerifier(config.publicConfig, config.iosAuth) } : {}),
     backend,
     devices: new DeviceAccessStore(getFirestore(adminApp), getAuth(adminApp), backend.dependencyGuard),
     contextOrigins: new ContextOriginsStore(getFirestore(adminApp)),

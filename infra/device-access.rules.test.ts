@@ -11,8 +11,8 @@ const context = (id: string) => `users/${uid}/contexts/${id}`;
 async function seed(path: string, data: Record<string, unknown>) { await env.withSecurityRulesDisabled(async context => setDoc(doc(context.firestore(), path), data)); }
 beforeAll(async () => {
   env = await initializeTestEnvironment({ projectId: "demo-mdc", firestore: { ...emulatorAddress(process.env.FIRESTORE_EMULATOR_HOST), rules: await readFile("infra/firestore.rules", "utf8") }, storage: { ...emulatorAddress(process.env.FIREBASE_STORAGE_EMULATOR_HOST), rules: await readFile("infra/storage.rules", "utf8") } });
-  await seed(`users/${uid}/devices/${radio}`, { mode: "own", version: 1 });
-  await seed(`users/${uid}/devices/${phone}`, { mode: "all", version: 1 });
+  await seed(`users/${uid}/devices/${radio}`, { platform: "android", mode: "own", version: 1 });
+  await seed(`users/${uid}/devices/${phone}`, { platform: "android", mode: "all", version: 1 });
   for (const [id, origin] of [[own, radio], [foreign, phone]]) await seed(context(id!), { title: "Private", deleting: false, originDeviceId: origin, createdAt: new Date(), updatedAt: new Date() });
   await seed(`${context(own)}/items/${item}`, { content: { kind: "text", text: "Phone reply in radio context" }, device: { id: phone, name: "Phone" }, deleting: false, ready: true, createdAt: new Date() });
 });
@@ -32,10 +32,10 @@ describe("installation policy is authoritative", () => {
   it("revokes a formerly-full session without token refresh", async () => {
     const db = env.authenticatedContext(uid, { mdcDeviceId: phone }).firestore();
     await assertSucceeds(getDoc(doc(db, context(own))));
-    await seed(`users/${uid}/devices/${phone}`, { mode: "own", version: 2 });
+    await seed(`users/${uid}/devices/${phone}`, { platform: "android", mode: "own", version: 2 });
     await assertFails(getDoc(doc(db, context(own))));
     await assertSucceeds(getDoc(doc(db, context(foreign))));
-    await seed(`users/${uid}/devices/${phone}`, { mode: "all", version: 3 });
+    await seed(`users/${uid}/devices/${phone}`, { platform: "android", mode: "all", version: 3 });
   });
   it("binds new context and item authorship to signed installation ID and denies client grant changes", async () => {
     const db = env.authenticatedContext(uid, { mdcDeviceId: radio }).firestore();
