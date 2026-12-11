@@ -349,7 +349,7 @@ class CacheFastPathNsisUpdater extends NsisUpdater {
     updateInfoValue: UpdateInfo,
     fileInfo: ResolvedUpdateFileInfo,
     bytes: Uint8Array,
-  ): Promise<string[]> {
+  ) {
     return this.executeDownload({
       fileExtension: "exe",
       fileInfo,
@@ -388,14 +388,14 @@ it("removes rejected bytes so electron-updater's same-process cache downloads ag
   };
   const updater = new CacheFastPathNsisUpdater(new DownloadedUpdateHelper(directory), app);
   updater.logger = { info: () => {}, warn: () => {}, error: () => {} };
-  const [path] = await updater.downloadThroughPinnedCache(info, fileInfo, bytes);
-  const verified = await verifyDownloadedArtifact(path!, artifact);
+  const { updateFile: path } = await updater.downloadThroughPinnedCache(info, fileInfo, bytes);
+  const verified = await verifyDownloadedArtifact(path, artifact);
   expect(updater.taskCalls).toBe(1);
-  await writeFile(path!, Buffer.alloc(bytes.length, 0x78));
-  await expect(updater.downloadThroughPinnedCache(info, fileInfo, bytes)).resolves.toEqual([path]);
+  await writeFile(path, Buffer.alloc(bytes.length, 0x78));
+  await expect(updater.downloadThroughPinnedCache(info, fileInfo, bytes)).resolves.toEqual({ updateFile: path });
   expect(updater.taskCalls).toBe(1);
   await expect(reverifyDownloadedArtifactForInstall(verified)).rejects.toThrow(/checksum|changed/i);
-  await expect(updater.downloadThroughPinnedCache(info, fileInfo, bytes)).resolves.toEqual([path]);
+  await expect(updater.downloadThroughPinnedCache(info, fileInfo, bytes)).resolves.toEqual({ updateFile: path });
   expect(updater.taskCalls).toBe(2);
-  await expect(verifyDownloadedArtifact(path!, artifact)).resolves.toMatchObject({ path: await realpath(path!) });
+  await expect(verifyDownloadedArtifact(path, artifact)).resolves.toMatchObject({ path: await realpath(path) });
 });
