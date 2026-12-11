@@ -38,7 +38,8 @@ export function registerAccessRoutes(app: FastifyInstance, options: {
     });
     const owner = (request: FastifyRequest) => (request as FastifyRequest & { accessOwnerUid: string }).accessOwnerUid;
     scope.get("/api/access/status", request => options.access.status(owner(request)));
-    scope.get("/api/access/devices", request => options.access.devices(owner(request)));
+    scope.get("/api/access/devices", async request => (await options.access.devices(owner(request))).filter(device => device.platform !== "ios"));
+    scope.get("/api/access/v2/devices", request => options.access.devices(owner(request), 2));
     scope.get("/api/access/agent-keys", request => options.access.listKeys(owner(request)));
     scope.post("/api/access/passkey/registration/options", { bodyLimit: 65_536 }, request => {
       if (request.body !== undefined && request.body !== null) body(request.body, []);
@@ -56,6 +57,13 @@ export function registerAccessRoutes(app: FastifyInstance, options: {
       if (!id.success) throw new AccessError(400);
       const value = body(request.body, ["response"]);
       return options.access.complete(owner(request), id.data, response(value.response));
+    });
+    scope.post("/api/access/v2/challenges", { bodyLimit: 65_536 }, request => options.access.challenge(owner(request), parseAccessAction(request.body), 2));
+    scope.post<{ Params: { id: string } }>("/api/access/v2/challenges/:id/complete", { bodyLimit: 65_536 }, request => {
+      const value = body(request.body, ["response"]);
+      const id = IdSchema.safeParse(request.params.id);
+      if (!id.success) throw new AccessError(400);
+      return options.access.complete(owner(request), id.data, response(value.response), 2);
     });
   });
 }

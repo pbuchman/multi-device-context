@@ -11,9 +11,9 @@ class Database {
     return { path, get: async () => snapshot(), create: async (data: Data) => { if (this.values.has(path)) throw new Error("exists"); this.values.set(path, data); } };
   }
   collection(path: string): any {
-    const filters: [string, unknown][] = []; let maximum = Infinity;
-    const query: any = { where: (key: string, _op: string, value: unknown) => { filters.push([key, value]); return query; }, limit: (n: number) => { maximum = n; return query; }, get: async () => {
-      const docs = [...this.values].filter(([key, value]) => key.startsWith(`${path}/`) && key.slice(path.length + 1).split("/").length === 1 && filters.every(([field, expected]) => value[field] === expected)).slice(0, maximum).map(([key]) => this.doc(key));
+    const filters: [string, string, unknown][] = []; let maximum = Infinity;
+    const query: any = { where: (key: string, op: string, value: unknown) => { filters.push([key, op, value]); return query; }, limit: (n: number) => { maximum = n; return query; }, get: async () => {
+      const docs = [...this.values].filter(([key, value]) => key.startsWith(`${path}/`) && key.slice(path.length + 1).split("/").length === 1 && filters.every(([field, op, expected]) => op === "in" && Array.isArray(expected) ? expected.includes(value[field]) : value[field] === expected)).slice(0, maximum).map(([key]) => this.doc(key));
       const snapshots = await Promise.all(docs.map(ref => ref.get())); return { docs: snapshots, size: snapshots.length };
     } }; return query;
   }
@@ -135,4 +135,20 @@ describe("passkey protected access administration", () => {
     await f.service.complete(uid, revoke.challengeId, {} as any);
     expect(f.db.values.has(`agentKeys/${targetId}`)).toBe(false);
   });
+});
+
+it("requires a v2 passkey ceremony for iPad access changes and binds the wire version", async () => {
+  const f=fixture(); await f.enroll();
+  const path=`users/${uid}/devices/${targetId}`;
+  const legacy=await f.service.challenge(uid,action);
+  f.db.values.get(path)!.platform="ios";
+  await expect(f.service.challenge(uid,action)).rejects.toMatchObject({statusCode:409});
+  await expect(f.service.complete(uid,legacy.challengeId,{} as any)).rejects.toMatchObject({statusCode:409});
+  expect(await f.service.devices(uid)).toEqual([]);
+  expect(await f.service.devices(uid,2)).toMatchObject([{platform:"ios"}]);
+  await expect(f.service.challenge(uid,{action:"create-agent-key",name:"Out of scope"},2)).rejects.toMatchObject({statusCode:400});
+  const current=await f.service.challenge(uid,action,2);
+  await expect(f.service.complete(uid,current.challengeId,{} as any)).rejects.toMatchObject({statusCode:409});
+  expect(f.db.values.get(path)).toMatchObject({mode:"own",version:1});
+  await expect(f.service.complete(uid,current.challengeId,{} as any,2)).resolves.toMatchObject({kind:"device",device:{platform:"ios",mode:"all",version:2}});
 });

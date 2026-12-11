@@ -1,19 +1,19 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { FieldValue, Timestamp, type Firestore } from "firebase-admin/firestore";
 import * as WebAuthn from "@simplewebauthn/server";
-import { AccessActionSchema, IdSchema, type AccessAction, type AccessDevice, type AgentKeyInfo } from "@mdc/contracts";
+import { AccessActionSchema, IdSchema, LegacyDevicePlatformSchema, type AccessAction, type AccessDevice, type AgentKeyInfo } from "@mdc/contracts";
 export type { AccessAction, AccessDevice } from "@mdc/contracts";
 export type AccessResult = { kind: "device"; device: AccessDevice } | { kind: "agent-key"; key: AgentKeyInfo & { key: string } } | { kind: "revoked"; id: string };
 type Registration = { challengeId: string; options: WebAuthn.PublicKeyCredentialCreationOptionsJSON };
 type Authentication = { challengeId: string; options: WebAuthn.PublicKeyCredentialRequestOptionsJSON };
 export interface AccessAdministrationPort {
   status(uid: string): Promise<{ passkeyRegistered: boolean }>;
-  devices(uid: string): Promise<AccessDevice[]>;
+  devices(uid: string, version?: 2): Promise<AccessDevice[]>;
   listKeys(uid: string): Promise<AgentKeyInfo[]>;
   registrationOptions(uid: string): Promise<Registration>;
   register(uid: string, input: { challengeId: string; response: WebAuthn.RegistrationResponseJSON }): Promise<{ passkeyRegistered: true }>;
-  challenge(uid: string, action: AccessAction): Promise<Authentication>;
-  complete(uid: string, challengeId: string, response: WebAuthn.AuthenticationResponseJSON): Promise<AccessResult>;
+  challenge(uid: string, action: AccessAction, version?: 2): Promise<Authentication>;
+  complete(uid: string, challengeId: string, response: WebAuthn.AuthenticationResponseJSON, version?: 2): Promise<AccessResult>;
 }
 export class AccessError extends Error {
   constructor(readonly statusCode: number) { super("Access operation failed"); }
@@ -25,7 +25,7 @@ export function parseAccessAction(value: unknown): AccessAction {
   return result.success ? result.data : fail(400);
 }
 type Passkey = { id: string; publicKey: string; counter: number; transports?: WebAuthn.AuthenticatorTransport[]; revision: string; userId: string };
-type Challenge = { challenge: string; expiresAt: Timestamp; consumedAt?: Timestamp; kind: "register" | "action"; action?: AccessAction; userId?: string };
+type Challenge = { challenge: string; expiresAt: Timestamp; consumedAt?: Timestamp; kind: "register" | "action"; action?: AccessAction; userId?: string; accessVersion?: 2 };
 type WebAuthnPort = Pick<typeof WebAuthn, "generateRegistrationOptions" | "verifyRegistrationResponse" | "generateAuthenticationOptions" | "verifyAuthenticationResponse">;
 function serializeDevice(id: string, value: FirebaseFirestore.DocumentData): AccessDevice {
   return { id, name: value.name, platform: value.platform, mode: value.mode, version: value.version, createdAt: milliseconds(value.createdAt), updatedAt: milliseconds(value.updatedAt) };
@@ -51,8 +51,10 @@ export class FirestoreAccessAdministration implements AccessAdministrationPort {
     return data as Challenge;
   }
   async status(uid: string) { return { passkeyRegistered: (await this.credential(uid).get()).exists }; }
-  async devices(uid: string): Promise<AccessDevice[]> {
-    const snapshot = await this.db.collection(`users/${uid}/devices`).limit(100).get();
+  async devices(uid: string, version?: 2): Promise<AccessDevice[]> {
+    const collection = this.db.collection(`users/${uid}/devices`);
+    const query = version === 2 ? collection : collection.where("platform", "in", LegacyDevicePlatformSchema.options);
+    const snapshot = await query.limit(100).get();
     return snapshot.docs.map(doc => serializeDevice(doc.id, doc.data()));
   }
   async listKeys(uid: string): Promise<AgentKeyInfo[]> {
@@ -84,26 +86,29 @@ export class FirestoreAccessAdministration implements AccessAdministrationPort {
     });
     return { passkeyRegistered: true };
   }
-  async challenge(uid: string, input: AccessAction): Promise<Authentication> {
+  async challenge(uid: string, input: AccessAction, version?: 2): Promise<Authentication> {
     const action = parseAccessAction(input);
+    if (version === 2 && action.action !== "set-device-access" && action.action !== "rename-device") return fail(400);
     const stored = (await this.credential(uid).get()).data() as Passkey | undefined;
     if (!stored) return fail(403);
     // Do not let a challenge obtained for one owner reference another owner's resources.
     if (action.action === "set-device-access" || action.action === "rename-device") {
       const target = await this.db.doc(`users/${uid}/devices/${action.targetId}`).get();
       if (!target.exists) return fail(404);
+      if (version !== 2 && target.data()?.platform === "ios") return fail(409);
       if (action.action === "set-device-access" && target.data()?.version !== action.expectedVersion) return fail(409);
     }
     if (action.action === "revoke-agent-key" && (await this.db.doc(`agentKeys/${action.targetId}`).get()).data()?.uid !== uid) return fail(404);
     const options = await this.webauthn.generateAuthenticationOptions({ rpID: this.rpId, userVerification: "required", allowCredentials: [{ id: stored.id, transports: stored.transports ?? [] }] });
     const challengeId = randomUUID();
-    await this.challengeRef(uid, challengeId).create({ kind: "action", action, challenge: options.challenge, expiresAt: Timestamp.fromMillis(this.now() + 300_000) });
+    await this.challengeRef(uid, challengeId).create({ kind: "action", action, ...(version === 2 ? { accessVersion: 2 } : {}), challenge: options.challenge, expiresAt: Timestamp.fromMillis(this.now() + 300_000) });
     return { challengeId, options };
   }
-  async complete(uid: string, challengeId: string, response: WebAuthn.AuthenticationResponseJSON): Promise<AccessResult> {
+  async complete(uid: string, challengeId: string, response: WebAuthn.AuthenticationResponseJSON, version?: 2): Promise<AccessResult> {
     const ref = this.challengeRef(uid, challengeId);
     const [initial, credentialDoc] = await Promise.all([ref.get(), this.credential(uid).get()]);
     const challenge = this.pending(initial.data(), "action");
+    if (challenge.accessVersion !== version) return fail(409);
     const credential = credentialDoc.data() as Passkey | undefined;
     if (!credential) return fail(403);
     let verification: Awaited<ReturnType<WebAuthnPort["verifyAuthenticationResponse"]>>;
@@ -114,7 +119,7 @@ export class FirestoreAccessAdministration implements AccessAdministrationPort {
     const key = keyId ? `mdc_${keyId}_${randomBytes(32).toString("base64url")}` : undefined;
     return this.db.runTransaction(async tx => {
       const [currentChallenge, currentCredential] = await Promise.all([tx.get(ref), tx.get(this.credential(uid))]);
-      this.pending(currentChallenge.data(), "action");
+      if (this.pending(currentChallenge.data(), "action").accessVersion !== version) return fail(409);
       if (currentCredential.data()?.revision !== credential.revision || currentCredential.data()?.counter !== credential.counter) return fail(409);
       const changedAt = Timestamp.fromMillis(this.now());
       let result: AccessResult;
@@ -122,6 +127,7 @@ export class FirestoreAccessAdministration implements AccessAdministrationPort {
         const targetRef = this.db.doc(`users/${uid}/devices/${action.targetId}`);
         const target = await tx.get(targetRef);
         if (!target.exists) return fail(404);
+        if (version !== 2 && target.data()?.platform === "ios") return fail(409);
         if (target.data()?.version !== action.expectedVersion) return fail(409);
         const changed = { mode: action.mode, version: action.expectedVersion + 1, updatedAt: changedAt };
         result = { kind: "device", device: serializeDevice(target.id, { ...target.data(), ...changed }) };
@@ -130,6 +136,7 @@ export class FirestoreAccessAdministration implements AccessAdministrationPort {
         const targetRef = this.db.doc(`users/${uid}/devices/${action.targetId}`);
         const target = await tx.get(targetRef);
         if (!target.exists) return fail(404);
+        if (version !== 2 && target.data()?.platform === "ios") return fail(409);
         const changed = { name: action.name, updatedAt: changedAt };
         result = { kind: "device", device: serializeDevice(target.id, { ...target.data(), ...changed }) };
         tx.update(targetRef, changed);

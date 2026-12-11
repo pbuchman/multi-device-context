@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import fastifyStatic from "@fastify/static";
-import { ContextOriginsRequestSchema, DeviceCredentialSchema, DeviceEnrollmentSchema, DeviceRenameSchema, IdSchema, type RuntimeConfig } from "@mdc/contracts";
+import { ContextOriginsRequestSchema, DeviceCredentialSchema, DeviceEnrollmentSchema, DeviceRenameSchema, IosEnrollmentSchema, IdSchema, type RuntimeConfig } from "@mdc/contracts";
 import { createHash } from "node:crypto";
 import { deviceIdentity, type DeviceAccessPort, type DeviceIdentity, type DevicePrincipal } from "./device-access.js";
 import type { AttachmentPort } from "./attachments.js";
@@ -17,6 +17,7 @@ import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 
 import { registerAgentRoutes, type AgentPort } from "./agent-routes.js";
 
+import type { IosAuthConfig } from "./config.js";
 import type { AuthVerifier, VerifiedIdentity } from "./auth.js";
 
 import { BackendNotFoundError, BackendConflictError } from "./backend-errors.js";
@@ -41,6 +42,8 @@ export type BuildServerOptions = {
   flushErrorReports?: () => Promise<boolean>;
   publicConfig: RuntimeConfig;
   verifier: AuthVerifier;
+  iosAuth?: IosAuthConfig;
+  iosVerifier?: AuthVerifier;
   backend: Backend;
   webDist?: string;
   agents?: AgentPort;
@@ -123,12 +126,20 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     if (identity) allowOwner(request, identity.uid);
     return identity;
   };
+  const iosAuth = options.iosAuth && options.iosVerifier ? options.iosAuth : undefined;
+  const nativeTransport = (request: FastifyRequest) => request.headers.origin === undefined && request.headers.cookie === undefined;
+  const iosIdentity = async (request: FastifyRequest) => {
+    if (!iosAuth) return undefined;
+    const identity = await authenticated(request, options.iosVerifier!);
+    return identity?.azp === iosAuth.publicConfig.auth0.clientId ? identity : undefined;
+  };
   const authenticatedDevice = async (request: FastifyRequest): Promise<DevicePrincipal | undefined> => {
     const token = /^Bearer ([^\s]+)$/.exec(request.headers.authorization ?? "")?.[1];
     if (!token || !options.devices) return undefined;
     let principal: DevicePrincipal;
     try { principal = await options.devices.authenticate(token); }
     catch (error) { if (error instanceof DependencyUnavailable) throw error; return undefined; }
+    if (principal.device.platform === "ios" && (!iosAuth?.allowedOwners.has(principal.uid) || !nativeTransport(request))) return undefined;
     allowOwner(request, principal.uid);
     return principal;
   };
@@ -213,6 +224,10 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     reply.header("cache-control", "no-store");
     return publicConfig;
   });
+  app.get("/api/config/ios", async (_request, reply) => {
+    reply.header("cache-control", "no-store");
+    return iosAuth?.publicConfig ?? reply.code(404).send({error:"Not Found"});
+  });
   const buildMetadata = readBuildMetadata(options.webDist);
   app.get("/api/version", async (_request, reply) => {
     reply.header("cache-control", "no-store");
@@ -259,7 +274,20 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
   app.post("/api/devices/enroll", async (request, reply) => {
     reply.header("cache-control", "no-store");
     const identity = await authenticated(request, verifier);
-    if (!identity) return reply.code(401).send({ error: "Unauthorized" });
+    if (request.body && typeof request.body === "object" && "platform" in request.body && request.body.platform === "ios") {
+      const ios = identity ? undefined : await iosIdentity(request);
+      if (!ios || !nativeTransport(request) || !iosAuth?.allowedOwners.has(ios.uid)) return reply.code(403).send({error:"Forbidden"});
+      const parsed = IosEnrollmentSchema.safeParse(request.body);
+      if (!parsed.success) return reply.code(400).send({error:"Bad Request"});
+      const retry = enrollmentAttempts.take(ios.uid);
+      if (retry) return reply.header("retry-after", retry).code(429).send({error:"Too Many Requests"});
+      if (!options.devices?.enrollIos) return reply.code(503).send({error:"Unavailable"});
+      return reply.code(201).send(await options.devices.enrollIos(ios.uid, parsed.data));
+    }
+    if (!identity) {
+      if (await iosIdentity(request)) return reply.code(403).send({error:"Forbidden"});
+      return reply.code(401).send({error:"Unauthorized"});
+    }
     const parsed = DeviceEnrollmentSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "Bad Request" });
     const browser = parsed.data.platform === "browser";
@@ -279,14 +307,17 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     if (sessionAttempts.take(request.ip)) {
       return reply.code(429).send({ error: "Too Many Requests" });
     }
-    const identity = await authenticated(request, verifier);
+    const legacy = await authenticated(request, verifier);
+    const ios = legacy ? undefined : await iosIdentity(request);
+    const identity = legacy ?? ios;
     if (!identity) return reply.code(401).send({ error: "Unauthorized" });
+    if (ios && (!iosAuth?.allowedOwners.has(ios.uid) || !nativeTransport(request))) return reply.code(403).send({error:"Forbidden"});
     let proof: { deviceId: string; credential: string } | undefined;
     if (!hasNoBodyFields(request.body)) {
       const parsed = DeviceCredentialSchema.safeParse(request.body);
       if (!parsed.success) return reply.code(400).send({ error: "Bad Request" });
       proof = parsed.data;
-    } else if (request.headers.origin === publicConfig.appOrigin) {
+    } else if (!ios && request.headers.origin === publicConfig.appOrigin) {
       const cookie = request.headers.cookie?.split(";").map(value => value.trim()).find(value => value.startsWith(`${cookieName(identity.uid)}=`));
       if (cookie) {
         const [deviceId, credential] = cookie.slice(cookie.indexOf("=") + 1).split(".");
@@ -298,8 +329,15 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     if (!proof) return reply.code(428).send({ error: "device_enrollment_required" });
     if (!options.devices) return reply.code(503).send({ error: "Unavailable" });
     let device;
-    try { device = await options.devices.exchange(identity.uid, proof.deviceId, proof.credential); }
-    catch { return reply.code(403).send({ error: "Forbidden" }); }
+    try {
+      device = ios ? await options.devices.exchange(identity.uid, proof.deviceId, proof.credential, true)
+        : await options.devices.exchange(identity.uid, proof.deviceId, proof.credential);
+    }
+    catch (error) {
+      if (ios && error instanceof DependencyUnavailable) throw error;
+      return reply.code(403).send({ error: "Forbidden" });
+    }
+    if ((device.platform === "ios") !== Boolean(ios)) return reply.code(403).send({error:"Forbidden"});
     try {
       const customToken = await backend.createCustomToken(identity.uid, device.id);
       return { uid: identity.uid, customToken, device };

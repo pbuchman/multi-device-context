@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildServer, type Backend } from "./server.js";
+import { DependencyUnavailable } from "./io-watchdog.js";
 import type { DeviceAccessPort } from "./device-access.js";
 import type { RuntimeConfig } from "@mdc/contracts";
 import { Readable } from "node:stream";
@@ -81,4 +82,52 @@ describe("device session boundaries", () => {
     expect(attachments.upload).toHaveBeenCalledTimes(1);
     expect((await app.inject({ url, method: "PUT", headers: { ...headers, "content-type": "text/plain" }, payload: "file" })).statusCode).toBe(415);
   });
+});
+
+it("isolates iPad OAuth bearer, exact enrollment and proof exchange from all legacy flows", async () => {
+  const { backend, devices, device } = fixture();
+  const iosDevice = {...device, platform:"ios" as const};
+  const enrollIos = vi.fn(async () => ({device:iosDevice, credential:"a".repeat(43)}));
+  const options = {publicConfig:config, backend, devices:{...devices,enrollIos},
+    verifier:async(token:string)=>{if(token!=="google")throw Error();return {uid:"owner",subject:"google-oauth2|owner"};},
+    iosAuth:{publicConfig:{auth0:{domain:config.auth0.domain,audience:"api",clientId:"ios",connection:"google-oauth2" as const},redirectUri:"com.example.ipad://callback/native"},allowedOwners:new Set(["owner"])},
+    iosVerifier:async(token:string)=>{if(token!=="ipad"&&token!=="foreign")throw Error();return {uid:token==="ipad"?"owner":"foreign",subject:"google-oauth2|synthetic",azp:"ios"};}
+  };
+  vi.mocked(devices.exchange).mockResolvedValue(iosDevice);
+  vi.mocked(devices.authenticate).mockResolvedValue({uid:"owner",device:iosDevice});
+  const app=buildServer(options); servers.push(app);
+  const {iosAuth:_disabledAuth,...disabledOptions}=options;
+  const disabled=buildServer(disabledOptions); servers.push(disabled);
+  const ipad={authorization:"Bearer ipad"}, foreign={authorization:"Bearer foreign"};
+  const op=Buffer.alloc(32,7).toString("base64url");
+  const input={name:"iPad",platform:"ios",operationId:op};
+  const enroll=(headers:Record<string,string>,payload:object=input)=>app.inject({method:"POST",url:"/api/devices/enroll",headers,payload});
+  expect((await app.inject("/api/config")).json()).toEqual(config);
+  expect((await app.inject("/api/config/ios")).json()).toEqual(options.iosAuth.publicConfig);
+  expect((await disabled.inject("/api/config/ios")).statusCode).toBe(404);
+  expect((await enroll(google)).statusCode).toBe(403);
+  expect((await enroll(foreign)).statusCode).toBe(403);
+  expect((await enroll({...ipad,cookie:"forged=1"})).statusCode).toBe(403);
+  expect((await enroll({...ipad,origin:config.appOrigin})).statusCode).toBe(403);
+  expect((await enroll(ipad,{...input,operationId:"a".repeat(43)})).statusCode).toBe(400);
+  expect((await enroll(ipad,{name:"Radio",platform:"android"})).statusCode).toBe(403);
+  expect((await app.inject({url:"/api/profile",headers:ipad})).statusCode).toBe(401);
+  expect((await enroll(ipad)).statusCode).toBe(201);
+  expect(enrollIos).toHaveBeenCalledOnce();
+  const session=(headers:Record<string,string>,payload?:object)=>app.inject({method:"POST",url:"/api/session",headers,...(payload?{payload}:{})});
+  const proof={deviceId:id,credential:"a".repeat(43)};
+  expect((await session(ipad)).statusCode).toBe(428);
+  expect((await session({...ipad,origin:config.appOrigin,cookie:"synthetic=1"},proof)).statusCode).toBe(403);
+  expect((await session(google,proof)).statusCode).toBe(403);
+  expect((await session(ipad,proof)).json()).toMatchObject({uid:"owner",customToken:"custom",device:{id,platform:"ios",mode:"own"}});
+  vi.mocked(devices.exchange).mockRejectedValueOnce(new DependencyUnavailable());
+  expect((await session(ipad,proof)).statusCode).toBe(503);
+  vi.mocked(devices.exchange).mockRejectedValueOnce(new DependencyUnavailable());
+  expect((await session(google,proof)).statusCode).toBe(403);
+  vi.mocked(devices.exchange).mockRejectedValueOnce(new Error("Revoked proof"));
+  expect((await session(ipad,proof)).statusCode).toBe(403);
+  enrollIos.mockRejectedValueOnce(new DependencyUnavailable());
+  expect((await enroll(ipad)).statusCode).toBe(503);
+  expect((await app.inject({url:"/api/device",headers:{authorization:"Bearer firebase"}})).json()).toEqual(iosDevice);
+  expect((await disabled.inject({url:"/api/device",headers:{authorization:"Bearer firebase"}})).statusCode).toBe(401);
 });

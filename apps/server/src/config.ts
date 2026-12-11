@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import {
   MAX_ATTACHMENT_BYTES,
   MAX_TEXT_BYTES,
-  RuntimeConfigSchema,
+  RuntimeConfigSchema, IosPublicConfigSchema, type IosPublicConfig,
   type RuntimeConfig,
 } from "@mdc/contracts";
 
@@ -12,7 +12,10 @@ export type ServerConfig = {
   host: string;
   port: number;
   webDist: string;
+  iosAuth?: IosAuthConfig;
 };
+
+export type IosAuthConfig = { publicConfig: IosPublicConfig; allowedOwners: ReadonlySet<string> };
 
 const requiredVariables = [
   "MDC_APP_ORIGIN",
@@ -85,8 +88,23 @@ export function readServerConfig(env: NodeJS.ProcessEnv): ServerConfig {
     throw new Error("Invalid server configuration: MDC_HOST");
   }
 
+  let iosAuth: IosAuthConfig | undefined;
+  const enabled = env.MDC_IOS_AUTH_ENABLED;
+  if (enabled !== undefined && enabled !== "true" && enabled !== "false") throw new Error("Invalid server configuration: MDC_IOS_AUTH_ENABLED");
+  if (enabled === "true") {
+    const { domain, audience, connection, webClientId, nativeClientId } = parsed.data.auth0;
+    const clientId = env.MDC_AUTH0_IOS_CLIENT_ID;
+    const owners = env.MDC_IOS_TEST_OWNER_UIDS?.split(",") ?? [];
+    const ios = IosPublicConfigSchema.safeParse({ auth0: { domain, audience, connection, clientId }, redirectUri: env.MDC_AUTH0_IOS_REDIRECT_URI });
+    const allowedOwners = new Set(owners);
+    if (!ios.success || clientId === webClientId || clientId === nativeClientId ||
+        !owners.length || owners.length > 32 || allowedOwners.size !== owners.length ||
+        owners.some(uid => !/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(uid))) throw new Error("Invalid iOS server configuration");
+    iosAuth = { publicConfig: ios.data, allowedOwners };
+  }
   return {
     publicConfig: parsed.data,
+    ...(iosAuth ? { iosAuth } : {}),
     host,
     port,
     webDist: resolve(env.MDC_WEB_DIST ?? "apps/web/dist"),

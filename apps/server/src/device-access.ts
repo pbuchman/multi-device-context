@@ -1,5 +1,5 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { AccessDeviceSchema, DeviceEnrollmentSchema, DeviceRenameSchema, IdSchema, type AccessDevice } from "@mdc/contracts";
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { AccessDeviceSchema, DeviceEnrollmentSchema, DeviceRenameSchema, IosEnrollmentSchema, IdSchema, type AccessDevice, type IosEnrollment } from "@mdc/contracts";
 import type { Auth } from "firebase-admin/auth";
 import { Timestamp, type Firestore, type Transaction } from "firebase-admin/firestore";
 import { DependencyUnavailable, IoWatchdog, type DependencyGuard } from "./io-watchdog.js";
@@ -12,7 +12,8 @@ export type DeviceIdentity = Pick<DevicePrincipal, "uid"> & { deviceId: string }
 export const deviceIdentity = (principal: DevicePrincipal): DeviceIdentity => ({ uid: principal.uid, deviceId: principal.device.id });
 export interface DeviceAccessPort {
   enroll(uid: string, input: { name: string; platform: "browser" | "desktop" | "android" }): Promise<{ device: AccessDevice; credential: string }>;
-  exchange(uid: string, id: string, credential: string): Promise<AccessDevice>;
+  enrollIos?(uid: string, input: IosEnrollment): Promise<{ device: AccessDevice; credential: string }>;
+  exchange(uid: string, id: string, credential: string, ios?: true): Promise<AccessDevice>;
   rename(identity: DeviceIdentity, input: { name: string }): Promise<AccessDevice>;
   authenticate(token: string): Promise<DevicePrincipal>;
 }
@@ -65,12 +66,60 @@ export class DeviceAccessStore implements DeviceAccessPort {
     });
     return { device: accessDevice(id, data), credential };
   }
-  async exchange(uid: string, id: string, credential: string): Promise<AccessDevice> {
+  async enrollIos(uid: string, input: IosEnrollment) {
+    const { name, operationId } = IosEnrollmentSchema.parse(input);
+    // The operation ID is a high-entropy secret, retained by the device until
+    // proof is durably stored. Firestore retains digests, never either capability.
+    const operationRef = this.db.doc(`internalIosEnrollments/${digest(operationId).toString("hex")}`);
+    const restoreProof = (id: string) => createHmac("sha256", Buffer.from(operationId, "base64url"))
+      .update(JSON.stringify(["mdc-ios-device-proof-v1", uid, id])).digest("base64url");
+    const freshId = randomUUID(), now = Timestamp.now();
+    return this.iosFirestore(() => this.db.runTransaction(async tx => {
+      const prior = await tx.get(operationRef);
+      if (prior.exists) {
+        const previous = prior.data();
+        if (previous?.uid !== uid || previous.platform !== "ios" || previous.originalName !== name ||
+            !IdSchema.safeParse(previous.deviceId).success) throw new DeviceForbidden();
+        const id: string = previous.deviceId;
+        const credential = restoreProof(id);
+        const [deviceDoc, secretDoc] = await Promise.all([
+          tx.get(this.db.doc(`users/${uid}/devices/${id}`)),
+          tx.get(this.db.doc(`internalDeviceCredentials/${id}`)),
+        ]);
+        const secret = secretDoc.data();
+        if (secret?.uid !== uid || secret.digest !== digest(credential).toString("hex")) throw new DeviceForbidden();
+        let device: AccessDevice;
+        try { device = accessDevice(id, deviceDoc.data()); }
+        catch { throw new DeviceForbidden(); }
+        if (device.platform !== "ios") throw new DeviceForbidden();
+        return {device, credential};
+      }
+      const credential = restoreProof(freshId);
+      const data = {name, platform:"ios", mode:"own", version:1, createdAt:now, updatedAt:now};
+      tx.create(this.db.doc(`users/${uid}/devices/${freshId}`), data);
+      tx.create(this.db.doc(`internalDeviceCredentials/${freshId}`), {uid, digest:digest(credential).toString("hex")});
+      tx.create(operationRef, {uid, platform:"ios", originalName:name, deviceId:freshId});
+      return {device:accessDevice(freshId,data),credential};
+    }));
+  }
+  async exchange(uid: string, id: string, credential: string, ios?: true): Promise<AccessDevice> {
+    return ios ? this.iosFirestore(() => this.readProof(uid, id, credential)) : this.readProof(uid, id, credential);
+  }
+  private async iosFirestore<T>(call: () => Promise<T>): Promise<T> {
+    try {
+      return await this.io.run("device-auth-firestore", call);
+    } catch (error) {
+      if (error instanceof DeviceForbidden || error instanceof DeviceUnauthorized || error instanceof DependencyUnavailable) throw error;
+      throw new DependencyUnavailable();
+    }
+  }
+  private async readProof(uid: string, id: string, credential: string): Promise<AccessDevice> {
     if (!IdSchema.safeParse(id).success || !/^[A-Za-z0-9_-]{43}$/.test(credential)) throw new DeviceUnauthorized();
     const stored = (await this.db.doc(`internalDeviceCredentials/${id}`).get()).data();
     if (stored?.uid !== uid || typeof stored.digest !== "string" || !/^[a-f0-9]{64}$/.test(stored.digest)) throw new DeviceUnauthorized();
     if (!timingSafeEqual(Buffer.from(stored.digest, "hex"), digest(credential))) throw new DeviceUnauthorized();
-    try { return accessDevice(id, (await this.db.doc(`users/${uid}/devices/${id}`).get()).data()); }
+    const device = (await this.db.doc(`users/${uid}/devices/${id}`).get()).data();
+    try { return accessDevice(id, device); }
     catch { throw new DeviceUnauthorized(); }
   }
   async authenticate(token: string): Promise<DevicePrincipal> {

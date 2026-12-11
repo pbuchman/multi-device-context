@@ -126,3 +126,22 @@ test('allows explicitly declared private SentryBox sender fields without accepti
   p.environment.SENTRY_DSN = p.environment.MDC_SENTRYBOX_DSN;
   assert.throws(() => parseRuntimePackage(p, bootstrap), /package/i);
 });
+
+test('iPad runtime bundle is off by default and enabled fields are atomic and exact', () => {
+  const x = payload();
+  const valid = {
+    MDC_IOS_AUTH_ENABLED: 'true',
+    MDC_AUTH0_IOS_CLIENT_ID: 'distinct-ipad-client',
+    MDC_AUTH0_IOS_REDIRECT_URI: `com.multidevicecontext.ipad://${x.environment.MDC_AUTH0_DOMAIN}/ios/com.multidevicecontext.ipad/callback`,
+    MDC_IOS_TEST_OWNER_UIDS: Buffer.alloc(32, 3).toString('base64url'),
+  };
+  const enabled = { ...x, environment: { ...x.environment, ...valid } };
+  assert.deepEqual(parseRuntimePackage(x,bootstrap),x);
+  assert.deepEqual(parseRuntimePackage(enabled,bootstrap),enabled);
+  for (const override of [
+    {MDC_IOS_AUTH_ENABLED:'yes'}, {MDC_IOS_TEST_OWNER_UIDS:'anonymous@example.test'},
+    {MDC_AUTH0_IOS_CLIENT_ID:x.environment.MDC_AUTH0_NATIVE_CLIENT_ID},
+    {MDC_AUTH0_IOS_REDIRECT_URI:valid.MDC_AUTH0_IOS_REDIRECT_URI + '?unapproved'},
+    {MDC_IOS_TEST_OWNER_UIDS:`${valid.MDC_IOS_TEST_OWNER_UIDS},${valid.MDC_IOS_TEST_OWNER_UIDS}`},
+  ]) assert.throws(() => parseRuntimePackage({...enabled,environment:{...enabled.environment,...override}},bootstrap),/Invalid runtime package/);
+});

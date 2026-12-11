@@ -3,15 +3,20 @@ import { DeviceAccessStore } from "./device-access.js";
 
 function fixture() {
   const documents = new Map<string, Record<string, unknown>>();
+  let transactionTail: Promise<unknown> = Promise.resolve();
   const db = {
     doc(path: string) {
       return { path, id: path.split("/").at(-1), get: async () => ({ exists: documents.has(path), data: () => documents.get(path) }),
         create: async (data: Record<string, unknown>) => { if (documents.has(path)) throw new Error("exists"); documents.set(path, data); } };
     },
-    async runTransaction<T>(operation: (tx: unknown) => Promise<T>) {
-      const writes: (() => void)[] = [];
-      const result = await operation({ get: (ref: { get(): unknown }) => ref.get(), create: (ref: { path: string }, data: Record<string, unknown>) => writes.push(() => documents.set(ref.path, data)), update: (ref: { path: string }, data: Record<string, unknown>) => writes.push(() => documents.set(ref.path, { ...documents.get(ref.path), ...data })) });
-      writes.forEach(write => write()); return result;
+    runTransaction<T>(operation: (tx: unknown) => Promise<T>) {
+      const run = transactionTail.catch(() => {}).then(async () => {
+        const writes: (() => void)[] = [];
+        const result = await operation({ get: (ref: { get(): unknown }) => ref.get(), create: (ref: { path: string }, data: Record<string, unknown>) => writes.push(() => { if (documents.has(ref.path)) throw new Error("exists"); documents.set(ref.path, data); }), update: (ref: { path: string }, data: Record<string, unknown>) => writes.push(() => documents.set(ref.path, { ...documents.get(ref.path), ...data })) });
+        writes.forEach(write => write()); return result;
+      });
+      transactionTail = run;
+      return run;
     },
   };
   let claims: Record<string, unknown> = { uid: "owner" };
@@ -73,4 +78,34 @@ describe("registered installation access", () => {
     await expect(f.store.authenticate("firebase")).rejects.toMatchObject({ statusCode: 401 });
     await expect(f.store.authenticate("auth0")).rejects.toMatchObject({ statusCode: 401 });
   });
+});
+
+it("recovers a lost iPad enrollment response through concurrent replay without resetting authority", async () => {
+  const {store, documents}=fixture();
+  const input={name:"Fixture iPad",platform:"ios" as const,operationId:Buffer.alloc(32,13).toString("base64url")};
+  const [lost,recovery]=await Promise.all([store.enrollIos("owner",input),store.enrollIos("owner",input)]);
+  expect(recovery).toEqual(lost);
+  expect(lost.device).toMatchObject({platform:"ios",mode:"own",version:1});
+  expect(documents.size).toBe(3);
+  const bytes=JSON.stringify([...documents]);
+  expect(bytes).not.toContain(input.operationId); expect(bytes).not.toContain(lost.credential);
+  await expect(store.enrollIos("other",input)).rejects.toMatchObject({statusCode:403});
+  await expect(store.enrollIos("owner",{...input,name:"Different operation intent"})).rejects.toMatchObject({statusCode:403});
+  await expect(store.exchange("other",lost.device.id,lost.credential,true)).rejects.toMatchObject({statusCode:401});
+  const path=`users/owner/devices/${lost.device.id}`;
+  documents.set(path,{...documents.get(path),name:"Renamed",mode:"all",version:9});
+  await expect(store.enrollIos("owner",input)).resolves.toMatchObject({credential:lost.credential,device:{id:lost.device.id,name:"Renamed",mode:"all",version:9}});
+  documents.delete(path);
+  await expect(store.enrollIos("owner",input)).rejects.toMatchObject({statusCode:403});
+  await expect(store.exchange("owner",lost.device.id,lost.credential,true)).rejects.toMatchObject({statusCode:401});
+  expect(documents.size).toBe(2);
+});
+
+it("classifies native Firestore transport failure as retryable instead of revoked proof", async () => {
+  const db={doc:()=>({get:async()=>{throw new Error("synthetic transport");}}),runTransaction:async()=>{throw new Error("synthetic dependency");}};
+  const store=new DeviceAccessStore(db as never,{} as never);
+  const input={name:"Fixture iPad",platform:"ios" as const,operationId:Buffer.alloc(32,13).toString("base64url")};
+  await expect(store.enrollIos("owner",input)).rejects.toMatchObject({statusCode:503});
+  await expect(store.exchange("owner","00000000-0000-4000-8000-000000000001","a".repeat(43),true)).rejects.toMatchObject({statusCode:503});
+  await expect(store.exchange("owner","00000000-0000-4000-8000-000000000001","a".repeat(43))).rejects.toThrow("synthetic transport");
 });

@@ -7,20 +7,27 @@ import {
   type JWTVerifyGetKey,
 } from "jose";
 
-export type VerifiedIdentity = { uid: string; subject: string };
+export type VerifiedIdentity = { uid: string; subject: string; azp?: string };
 export type AuthVerifier = (bearerToken: string) => Promise<VerifiedIdentity>;
 
 export function createAuthVerifier(
   config: RuntimeConfig,
   keyResolver?: JWTVerifyGetKey,
 ): AuthVerifier {
+  return verifyClients(config, [config.auth0.webClientId, config.auth0.nativeClientId], keyResolver);
+}
+
+export function createIosAuthVerifier(config: RuntimeConfig, ipad: import("./config.js").IosAuthConfig, keyResolver?: JWTVerifyGetKey): AuthVerifier {
+  const { clientId } = ipad.publicConfig.auth0;
+  if (clientId === config.auth0.webClientId || clientId === config.auth0.nativeClientId) throw new Error("iOS client must be distinct");
+  return verifyClients(config, [clientId], keyResolver, ipad.allowedOwners);
+}
+
+function verifyClients(config: RuntimeConfig, clients: string[], keyResolver?: JWTVerifyGetKey, owners?: ReadonlySet<string>): AuthVerifier {
   const issuer = `https://${config.auth0.domain}/`;
   const resolver =
     keyResolver ?? createRemoteJWKSet(new URL(`${issuer}.well-known/jwks.json`));
-  const allowedClients = new Set([
-    config.auth0.webClientId,
-    config.auth0.nativeClientId,
-  ]);
+  const allowedClients = new Set(clients);
 
   return async (bearerToken) => {
     try {
@@ -41,12 +48,9 @@ export function createAuthVerifier(
         throw new Error("invalid claims");
       }
 
-      return {
-        subject: payload.sub,
-        uid: createHash("sha256")
-          .update(`${issuer}\0${payload.sub}`)
-          .digest("base64url"),
-      };
+      const uid = createHash("sha256").update(`${issuer}\0${payload.sub}`).digest("base64url");
+      if (owners && !owners.has(uid)) throw new Error("invalid claims");
+      return { subject: payload.sub, uid, ...(owners ? { azp: payload.azp } : {}) };
     } catch {
       throw new Error("Unauthorized");
     }

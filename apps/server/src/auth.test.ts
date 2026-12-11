@@ -9,7 +9,7 @@ import {
 } from "jose";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { createAuthVerifier } from "./auth.js";
+import { createAuthVerifier, createIosAuthVerifier } from "./auth.js";
 
 const config: RuntimeConfig = {
   appOrigin: "https://app.example.test",
@@ -133,4 +133,23 @@ describe("createAuthVerifier", () => {
       .sign(secret);
     await expect(createAuthVerifier(config, resolver())(signed)).rejects.toThrow("Unauthorized");
   });
+});
+
+it("accepts only signed iPad azp and allowlisted opaque UID through the dedicated verifier", async () => {
+  const fixture = await token();
+  const legacy = createAuthVerifier(config,resolver());
+  const expected = await legacy(fixture);
+  const ios = createIosAuthVerifier(config,{
+    publicConfig:{auth0:{domain:config.auth0.domain,audience:config.auth0.audience,clientId:"ios",connection:"google-oauth2"},redirectUri:`com.multidevicecontext.ipad://${config.auth0.domain}/ios/com.multidevicecontext.ipad/callback`},
+    allowedOwners:new Set([expected.uid])
+  },resolver());
+  const signed = await token({azp:"ios"});
+  await expect(legacy(signed)).rejects.toThrow("Unauthorized");
+  await expect(ios(signed)).resolves.toEqual({...expected,azp:"ios"});
+  for(const other of [fixture,await token({azp:"native-client"}),await token({azp:"ios",subject:"google-oauth2|foreign"}),await token({azp:"ios",audience:"wrong"}),await token({azp:"ios",expiration:0})]) {
+    await expect(ios(other)).rejects.toThrow("Unauthorized");
+  }
+  const missing = await new SignJWT({}).setProtectedHeader({alg:"RS256"})
+    .setIssuer(`https://${config.auth0.domain}/`).setAudience(config.auth0.audience).setSubject(expected.subject).setExpirationTime("5m").sign(privateKey);
+  await expect(ios(missing)).rejects.toThrow("Unauthorized");
 });

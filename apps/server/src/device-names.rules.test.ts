@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { initializeApp, deleteApp } from "firebase-admin/app";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -28,6 +28,25 @@ async function context(id: string, originDeviceId: string | undefined, createdAt
 }
 
 describe("device naming persistence", () => {
+  it("recovers one own-only iPad installation through real concurrent Firestore commits", async () => {
+    const operationId = randomBytes(32).toString("base64url");
+    const op = db.doc(`internalIosEnrollments/${createHash("sha256").update(operationId).digest("hex")}`);
+    const input = {name:"Synthetic iPad",platform:"ios" as const,operationId};
+    try {
+      const [first, retry] = await Promise.all([devices.enrollIos(owner,input),devices.enrollIos(owner,input)]);
+      credentialIds.push(first.device.id,retry.device.id);
+      expect(first).toEqual(retry);
+      expect(first.device).toMatchObject({platform:"ios",mode:"own",version:1});
+      const ids = await db.collection(`users/${owner}/devices`).where("platform","==","ios").get();
+      expect(ids.docs.map(doc=>doc.id)).toEqual([first.device.id]);
+      await expect(devices.enrollIos(other,input)).rejects.toMatchObject({statusCode:403});
+      const grant=db.doc(`users/${owner}/devices/${first.device.id}`);
+      await grant.update({mode:"all",version:2});
+      await expect(devices.enrollIos(owner,input)).resolves.toMatchObject({credential:first.credential,device:{mode:"all",version:2}});
+      await grant.delete();
+      await expect(devices.enrollIos(owner,input)).rejects.toMatchObject({statusCode:403});
+    } finally { await op.delete(); }
+  });
   it("persists an own-device alias across exchange without changing policy, credentials or history", async () => {
     const enrolled = await devices.enroll(owner, { name: "Default phone", platform: "android" });
     credentialIds.push(enrolled.device.id);
