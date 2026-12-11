@@ -160,6 +160,9 @@ it("exposes first-write admission only to the independently enabled iPad test co
   const enrollInput={name:"Fixture iPad",platform:"ios",operationId:op};
   const url="/api/device/ios-write-admission";
   const admit=(app:typeof enabled, headers:Record<string,string>,payload:object=input)=>app.inject({method:"POST",url,headers,payload});
+  expect(disabled.hasRoute({ method: "POST", url })).toBe(false);
+  expect(flagOnly.hasRoute({ method: "POST", url })).toBe(false);
+  expect(enabled.hasRoute({ method: "POST", url })).toBe(true);
   expect((await admit(disabled,ipad)).statusCode).toBe(404);
   expect((await admit(flagOnly,ipad)).statusCode).toBe(404);
   for (const headers of [{},{authorization:"Bearer firebase"},google,{authorization:"Bearer native-azp"},nonCohort,

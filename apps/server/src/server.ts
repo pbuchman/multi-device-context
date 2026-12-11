@@ -356,21 +356,22 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
       return reply.code(500).send({ error: "Internal Server Error" });
     }
   });
-  app.post("/api/device/ios-write-admission", { bodyLimit: 1024 }, async (request, reply) => {
-    reply.header("cache-control", "no-store");
-    if (!iosWriteAdmissionOwners.size) return reply.code(404).send({error:"Not Found"});
-    if (!nativeTransport(request)) return reply.code(403).send({error:"Forbidden"});
-    const ios = await iosIdentity(request);
-    if (!ios || !iosAuth?.allowedOwners.has(ios.uid) || !iosWriteAdmissionOwners.has(ios.uid)) {
-      return reply.code(403).send({error:"Forbidden"});
-    }
-    const parsed = IosWriteAdmissionRequestSchema.safeParse(request.body);
-    if (!parsed.success) return reply.code(400).send({error:"Bad Request"});
-    if (!options.devices?.admitIosWrite) return reply.code(503).send({error:"Service Unavailable"});
-    const result = await options.devices.admitIosWrite(ios.uid, parsed.data);
-    // An acknowledgment of the once-marker, never an auth token or grant.
-    return { protocolVersion: result.protocolVersion, admissionId: result.admissionId };
-  });
+  if (iosWriteAdmissionOwners.size > 0) {
+    app.post("/api/device/ios-write-admission", { bodyLimit: 1024 }, async (request, reply) => {
+      reply.header("cache-control", "no-store");
+      if (!nativeTransport(request)) return reply.code(403).send({error:"Forbidden"});
+      const ios = await iosIdentity(request);
+      if (!ios || !iosAuth?.allowedOwners.has(ios.uid) || !iosWriteAdmissionOwners.has(ios.uid)) {
+        return reply.code(403).send({error:"Forbidden"});
+      }
+      const parsed = IosWriteAdmissionRequestSchema.safeParse(request.body);
+      if (!parsed.success) return reply.code(400).send({error:"Bad Request"});
+      if (!options.devices?.admitIosWrite) return reply.code(503).send({error:"Service Unavailable"});
+      const result = await options.devices.admitIosWrite(ios.uid, parsed.data);
+      // An acknowledgment of the once-marker, never an auth token or grant.
+      return { protocolVersion: result.protocolVersion, admissionId: result.admissionId };
+    });
+  }
   app.get("/api/device", async (request, reply) => {
     reply.header("cache-control", "no-store");
     const identity = await authenticatedDevice(request);
