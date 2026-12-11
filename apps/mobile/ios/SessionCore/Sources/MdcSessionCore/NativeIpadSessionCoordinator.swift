@@ -209,12 +209,14 @@ public final class NativeIpadSessionCoordinator {
     }
 
     public func deliverContexts(_ deliver: @MainActor ([NativeFirebaseContext]) -> Void) async throws {
+        replaceAttachmentProjection()
         try await authorizedRead({ try await self.data.refreshContexts() }) { records, _ in deliver(records) }
     }
 
     public func deliverItems(contextID: String, _ deliver: @MainActor ([NativeFirebaseItem]) -> Void) async throws {
-        // A new detail request invalidates the previously displayed list.
-        invalidateDeliveredAttachments()
+        // Context-list and detail navigation both replace the set of visible
+        // attachment commands, even when the new query cannot complete.
+        replaceAttachmentProjection()
         try await authorizedRead({ try await self.data.refreshItems(contextID: contextID) }) { items, policy in
             deliveredPolicy = (policy.version, policy.mode)
             deliveredAttachments = Dictionary(uniqueKeysWithValues: items.compactMap { item in
@@ -223,6 +225,11 @@ public final class NativeIpadSessionCoordinator {
             })
             deliver(items)
         }
+    }
+
+    private func replaceAttachmentProjection() {
+        invalidateDeliveredAttachments()
+        suspendAttachmentSharing()
     }
 
     public func invalidateDeliveredAttachments() {

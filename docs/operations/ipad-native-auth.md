@@ -10,6 +10,11 @@ Follow the [implementation plan](../superpowers/plans/2026-12-11-ipad-native-aut
 - Before enabling iPad writes, verify an already-authenticated synthetic iPad installation can be fenced without affecting a second installation on the same account. Disabling the iPad API option stops new iPad requests to that API; it does not by itself revoke access using already-issued native Firebase credentials. Reversibility requires a tested per-installation grant/proof recovery or revocation and no automatic recreation after revoke. Do not revoke an entire Firebase user session as an iPad-only rollback.
 - For local and staging work, use a dedicated synthetic simulator rather than an existing simulator someone is viewing. Record the exact runtime and test results. The iPadOS 18/device run and signed private installation are separate; obtain approval before registering a physical device, using a paid program, or distributing a signed build.
 
+## Increment acceptance
+
+- Native attachment export uses the existing scoped download endpoint over pinned HTTPS. Test a known file from a displayed iPad context and compare its checksum with the source after saving through the system share sheet. Test not-ready and newly unauthorized attachments, changing context, sign-out, cancellation before handoff, and removal of private temporary bytes. A file already handed to a selected destination is outside the app's control.
+- Do not set `MdcNativeIpadWritesEnabled` yet. Before write enablement, qualify initial provisioning of the this-device-only write receipt state, distinct from a missing or corrupted prior state. Only explicit read-back may reconcile an uncertain write; neither restarting nor repeating a normal submit may resubmit it. Exercise create/reply/rename and lost-response/restart with the actual staged provider before exposing editing.
+
 ## What a successful local build proves
 
 Local tests are intended to prove fail-closed startup, native session handling, and legacy compatibility, not real provider entry, signed installation or Mac parity. Check off the parity ledger using the actual UI actions: live sync, editing and deletion, durable offline work, upload/download/share, and audio/transcription. For any unfinished row report the exact limitation rather than shipping a read or text-only preview as a complete iPad version.

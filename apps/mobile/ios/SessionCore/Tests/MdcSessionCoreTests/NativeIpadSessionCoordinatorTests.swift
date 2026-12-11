@@ -230,6 +230,41 @@ final class NativeIpadSessionCoordinatorTests: XCTestCase {
         } catch { XCTAssertEqual(error as? NativeAttachmentDownload.Failure, .denied) }
     }
 
+    func testReturningToContextListClearsVisibleAttachmentAndCancelsCurrentShare() async throws {
+        let scratch = try attachmentScratch()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let download = try attachmentFixture(scratch: scratch)
+        let fixture = try await fixture(failFirstConfig: false, attachmentDownloader: download)
+        await fixture.coordinator.resumeIfNeeded()
+        let parent = "22222222-2222-4222-8222-222222222222"
+        let item = "33333333-3333-4333-8333-333333333333"
+        fixture.sdk.visibleItems = [attachmentRecord(context: parent, item: item)]
+        try await fixture.coordinator.deliverItems(contextID: parent) { _ in }
+        try await fixture.coordinator.deliverContexts { _ in }
+        do {
+            _ = try await fixture.coordinator.shareAttachment(contextID: parent, itemID: item,
+                foregroundActive: { true }) { _ in
+                    XCTFail("No longer displayed attachment reached Share")
+                    return .completed
+                }
+            XCTFail("Context list did not clear the previous attachment projection")
+        } catch { XCTAssertEqual(error as? NativeAttachmentDownload.Failure, .denied) }
+        try await fixture.coordinator.deliverItems(contextID: parent) { _ in }
+        do {
+            _ = try await fixture.coordinator.shareAttachment(contextID: parent, itemID: item,
+                foregroundActive: { true }) { file in
+                    XCTAssertTrue(FileManager.default.fileExists(atPath: file.url.path))
+                    // The list read may fail while the cancelling share unwinds;
+                    // navigation must still remove our staged copy immediately.
+                    try? await fixture.coordinator.deliverContexts { _ in }
+                    XCTAssertFalse(FileManager.default.fileExists(atPath: file.url.path))
+                    return .cancelled
+                }
+            XCTFail("Share remained active after returning to list")
+        } catch { XCTAssertTrue(error is CancellationError) }
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: scratch.path).isEmpty)
+    }
+
     private func attachmentFixture(scratch: URL) throws -> NativeAttachmentDownload {
         try .init(origin: URL(string: "https://mdc.example.test")!, scratchRoot: scratch) { request, head, body in
             XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-firebase-bearer")
