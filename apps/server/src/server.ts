@@ -20,6 +20,7 @@ import { registerAgentRoutes, type AgentPort } from "./agent-routes.js";
 import type { AuthVerifier, VerifiedIdentity } from "./auth.js";
 
 import { BackendNotFoundError, BackendConflictError } from "./backend-errors.js";
+import { reportUnexpected, type ReportServerError } from "./error-reporting.js";
 export { BackendNotFoundError, BackendConflictError } from "./backend-errors.js";
 
 export interface Backend {
@@ -36,6 +37,8 @@ export interface Backend {
 
 export type BuildServerOptions = {
   profileFetcher?: typeof fetch;
+  reportError?: ReportServerError;
+  flushErrorReports?: () => Promise<boolean>;
   publicConfig: RuntimeConfig;
   verifier: AuthVerifier;
   backend: Backend;
@@ -186,6 +189,7 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
         : undefined;
     const status = error instanceof DependencyUnavailable ? 503 : error instanceof BackendNotFoundError ? 404 : error instanceof BackendConflictError ? 409
       : typeof candidate === "number" && candidate >= 400 && candidate < 500 ? candidate : 500;
+    reportUnexpected(options.reportError, "api", status);
     const labels: Record<number, string> = {
       503: "Service Unavailable",
       400: "Bad Request",
@@ -434,7 +438,7 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
   });
   if (options.voice) registerVoiceRoutes(app, options.voice, authenticatedDevice);
   if (options.access) registerAccessRoutes(app, { verifier, access: options.access, origin: publicConfig.appOrigin, allowOwner });
-  if (options.agents) registerAgentRoutes(app, options.agents, verifier, backend, allowOwner);
+  if (options.agents) registerAgentRoutes(app, options.agents, verifier, backend, allowOwner, options.reportError);
 
   const webDist = options.webDist;
   const hasStaticUi = typeof webDist === "string" && existsSync(join(webDist, "index.html"));
@@ -461,7 +465,9 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
 
   app.addHook("onClose", async () => {
     readiness.close();
-    await backend.close();
+    // Fastify runs onClose after in-flight handlers finish. Keep the existing
+    // backend cleanup independent of the reporter's bounded best-effort drain.
+    await Promise.all([backend.close(), options.flushErrorReports?.().catch(() => false)]);
   });
   return app;
 }

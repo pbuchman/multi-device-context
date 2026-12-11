@@ -112,3 +112,17 @@ test('accepts private transcription configuration and rejects ambiguous pause fl
   p.environment.MDC_TRANSCRIPTION_PAUSED = 'sometimes';
   assert.throws(() => parseRuntimePackage(p, bootstrap), /package/i);
 });
+
+test('allows explicitly declared private SentryBox sender fields without accepting ambient SDK settings', () => {
+  const p = payload();
+  Object.assign(p.environment, {
+    MDC_SENTRYBOX_DSN: 'https://' + 'a'.repeat(32) + '@errors.example.test/73',
+    MDC_SENTRYBOX_ORIGIN: 'https://errors.example.test',
+    MDC_SENTRYBOX_PROJECT_ID: '73',
+    MDC_SENTRYBOX_ENVIRONMENT: 'staging',
+    MDC_SENTRYBOX_RELEASE: 'b'.repeat(40),
+  });
+  assert.equal(parseRuntimePackage(p, bootstrap).environment.MDC_SENTRYBOX_PROJECT_ID, '73');
+  p.environment.SENTRY_DSN = p.environment.MDC_SENTRYBOX_DSN;
+  assert.throws(() => parseRuntimePackage(p, bootstrap), /package/i);
+});

@@ -27,18 +27,19 @@
   "devDependencies": {
     "@firebase/rules-unit-testing": "5.0.2",
     "firebase": "12.19.0",
-    "firebase-tools": "15.37.0",
+    "firebase-tools": "15.38.1",
     "jsdom": "26.1.0",
     "typescript": "5.9.3",
     "vitest": "5.1.2",
     "yaml": "2.9.1"
   },
   "dependencies": {
-    "pm2": "7.1.2"
+    "pm2": "7.1.4"
   },
   "license": "MIT",
   "pnpm": {
     "overrides": {
+      "@sentry/node@10.69.0>@opentelemetry/api": "1.9.1",
       "js-yaml@>=4.0.0 <4.3.2": "4.3.2",
       "@grpc/grpc-js@<1.13.6": "1.14.5",
       "gaxios>uuid": "11.1.1",

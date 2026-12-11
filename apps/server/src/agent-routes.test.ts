@@ -2,13 +2,14 @@ import { Readable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildServer, type Backend } from "./server.js";
 import type { AgentPort } from "./agent-routes.js";
+import type { ReportServerError } from "./error-reporting.js";
 import type { RuntimeConfig } from "@mdc/contracts";
 const id = "00000000-0000-4000-8000-000000000001";
 const itemId = "00000000-0000-4000-8000-000000000002";
 const config: RuntimeConfig = { appOrigin: "https://app.example.test", auth0: { domain: "login.example.test", audience: "api", webClientId: "web", nativeClientId: "native", connection: "google-oauth2" }, firebase: { apiKey: "public", authDomain: "demo.firebaseapp.com", projectId: "demo", storageBucket: "demo" }, limits: { maxTextBytes: 262144, maxAttachmentBytes: 104857600 }, bridgeVersion: 1 };
 const servers: ReturnType<typeof buildServer>[] = [];
 afterEach(async () => { await Promise.all(servers.splice(0).map(s => s.close())); });
-function fixture() {
+function fixture(reportError?: ReportServerError) {
   const store = {
     authenticate: vi.fn(async (token: string) => token === "agent" ? { uid: "owner", keyId: id } : undefined),
     listContexts: vi.fn(async () => ({ records: [], cursor: null, hasMore: false })),
@@ -20,10 +21,24 @@ function fixture() {
     upload: vi.fn(async (_uid, _context, _item, stream: Readable) => { const chunks = []; for await (const chunk of stream) chunks.push(chunk); expect(Buffer.concat(chunks)).toEqual(Buffer.from([0, 255, 1])); }),
   } satisfies AgentPort;
   const backend: Backend = { createCustomToken: vi.fn(async () => "firebase-token"), completeUpload: vi.fn(async () => {}), deleteContext: vi.fn(async () => {}), deleteItem: vi.fn(async () => {}), close: async () => {}, checkReady: async () => {} };
-  const app = buildServer({ publicConfig: config, agents: store, backend, verifier: async token => { if (token !== "google") throw new Error(); return { uid: "owner", subject: "google-oauth2|owner" }; } });
+  const app = buildServer({ publicConfig: config, agents: store, backend, ...(reportError ? { reportError } : {}), verifier: async token => { if (token !== "google") throw new Error(); return { uid: "owner", subject: "google-oauth2|owner" }; } });
   servers.push(app); return { app, store, backend };
 }
 describe("agent API trust boundaries", () => {
+  it("reports the scoped unexpected handler once and skips expected denials", async () => {
+    const reportError = vi.fn();
+    const { app, store } = fixture(reportError);
+    const url = "/api/agent/v1/contexts";
+    const headers = { authorization: "Bearer agent" };
+    expect((await app.inject({ url })).statusCode).toBe(401);
+    expect((await app.inject({ url: `${url}?sort=unsupported`, headers })).statusCode).toBe(400);
+    store.listContexts.mockRejectedValueOnce(new Error("fictional transcript and URL"));
+    const response = await app.inject({ url, headers });
+    expect(response.statusCode).toBe(500);
+    expect(response.json()).toEqual({ error: "Request Failed" });
+    expect(reportError.mock.calls).toEqual([["agent_api", 500]]);
+  });
+
   it("separates agent access from Google-only key administration and session issuance", async () => {
     const { app, store } = fixture();
     expect((await app.inject({ url: "/api/agent/v1/contexts" })).statusCode).toBe(401);

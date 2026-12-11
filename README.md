@@ -28,7 +28,7 @@ release. Match the checksum to the installer's full filename.
 | Android | `Multi-Device-Context-VERSION-android-vCODE-release.apk` | Android 8/API 26+. Privately signed APK. |
 
 `VERSION` is the release version. On Android, `CODE` is the numeric version
-code (41 for 0.10.2). See the [desktop installation guide](docs/installation.md)
+code shown in the release assets. See the [desktop installation guide](docs/installation.md)
 or the [Android installation guide](docs/android.md#install-the-preview-apk).
 
 Publishing the source and installers does not grant access to the maintainer's

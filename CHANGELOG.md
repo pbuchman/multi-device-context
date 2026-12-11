@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### 0.10.3 — Optional backend error reporting
+
+- Self-hosted operators can opt in to SentryBox error reporting for unexpected API failures using the [deployment guide](docs/operations/deployment.md#backend-error-reporting-to-sentrybox). Reporting is off by default and does not include request bodies, account identifiers, files or recordings.
+- The Android, desktop and browser applications do not gain telemetry in this release. The optional DUDU companion is unchanged.
+
 ### 0.10.2 — Android recording in the foreground and background
 
 - While a voice note is recording and MDC is on screen, the screen stays awake. Locking the phone or switching apps does not stop the recording. The ongoing Android notification shows elapsed time and lets you stop the same recording without reopening the chat.
