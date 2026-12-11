@@ -31,8 +31,9 @@ public struct NativeIpadVoiceArtifact: Equatable, Sendable {
 /// scope-bound protected, no-backup file, independently enforce duration and byte
 /// limits during capture, and verify finalized byte count/type before returning.
 /// Discard is synchronous and idempotent and removes only the given take.
-/// A finish completing after discard must not leave a file; the controller
-/// also discards a late result. No paths or bytes cross this port.
+/// Finalization must suspend rather than block the MainActor. A finish
+/// completing after discard must not leave a file; the controller also
+/// discards a late result. No paths or bytes cross this port.
 @MainActor
 public protocol NativeIpadVoiceCaptureDriver: AnyObject {
     func requestPermission() async -> Bool
@@ -63,7 +64,7 @@ public final class NativeIpadMonotonicVoiceClock: NativeIpadVoiceClock {
 /// implementation here. The owner must call invalidation on loss of authority.
 @MainActor
 public final class NativeIpadVoiceCapture {
-    public enum Failure: Error, Equatable { case permissionDenied, notAuthorized, busy, invalidRecording, unavailable }
+    public enum Failure: Error, Equatable { case permissionDenied, notAuthorized, busy, invalidRecording, unavailable, cancelled, timedOut }
     public enum Phase: Equatable, Sendable { case idle, requestingPermission, recording, saving, saved }
 
     public struct Recording: Equatable, Sendable {
@@ -84,6 +85,7 @@ public final class NativeIpadVoiceCapture {
 
     public static let maximumDuration: Duration = .seconds(2 * 60 * 60)
     public static let maximumByteCount = 100 * 1024 * 1024
+    public static let finalizationTimeout: Duration = .seconds(10)
 
     private struct Take: Sendable {
         let id: UUID
@@ -96,6 +98,14 @@ public final class NativeIpadVoiceCapture {
         var recording: Recording?
     }
 
+    private struct Finalization {
+        let id: UUID
+        let expiresAt: Duration
+        let reply: CheckedContinuation<Recording, any Error>
+        let operation: Task<Void, Never>
+        let timer: Task<Void, Never>
+    }
+
     private let driver: any NativeIpadVoiceCaptureDriver
     private let clock: any NativeIpadVoiceClock
     private let currentScope: @MainActor () -> NativeIpadVoiceScope?
@@ -103,6 +113,7 @@ public final class NativeIpadVoiceCapture {
     private var permissionInFlight = false
     private var take: Take?
     private var deadline: Task<Void, Never>?
+    private var finalization: Finalization?
 
     public init(driver: any NativeIpadVoiceCaptureDriver, clock: any NativeIpadVoiceClock,
                 currentScope: @escaping @MainActor () -> NativeIpadVoiceScope?) {
@@ -202,11 +213,15 @@ public final class NativeIpadVoiceCapture {
     @discardableResult
     public func stopAndSave(id: UUID) async throws -> Recording {
         guard let active = take, active.id == id else { throw Failure.busy }
-        guard authorized(active.id), !Task.isCancelled else {
+        guard authorized(active.id) else {
             abandon(active.id)
             throw Failure.notAuthorized
         }
         guard active.phase == .recording else { throw Failure.busy }
+        guard !Task.isCancelled else {
+            abandon(active.id, cause: .cancelled)
+            throw Failure.cancelled
+        }
         guard let elapsed = elapsed(for: active), elapsed > .zero else {
             abandon(active.id)
             throw Failure.invalidRecording
@@ -217,33 +232,89 @@ public final class NativeIpadVoiceCapture {
         take?.phase = .saving
         take?.elapsedMs = length
         take?.level = 0
-        let artifact: NativeIpadVoiceArtifact
-        do { artifact = try await driver.finish(id: active.id) }
-        catch {
-            let current = authorized(active.id) && !Task.isCancelled
-            abandon(active.id)
-            throw current ? Failure.unavailable : Failure.notAuthorized
+        let expiresAt = clock.now + Self.finalizationTimeout
+        let recording = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (reply: CheckedContinuation<Recording, any Error>) in
+                // Cancellation can arrive before the MainActor handler is enqueued.
+                guard !Task.isCancelled else {
+                    abandon(id, cause: .cancelled)
+                    reply.resume(throwing: Failure.cancelled)
+                    return
+                }
+                // Independent tasks: a structured race would wait for an
+                // uncooperative child on exit, defeating the bound.
+                let operation = Task { @MainActor [weak self, driver] in
+                    guard !Task.isCancelled else { return }
+                    let result: Result<NativeIpadVoiceArtifact, any Error>
+                    do { result = .success(try await driver.finish(id: id)) }
+                    catch { result = .failure(error) }
+                    guard let self else { driver.discard(id: id); return }
+                    self.finish(id: id, length: length, result: result)
+                }
+                let timer = Task { @MainActor [weak self, clock] in
+                    let cause: Failure
+                    do { try await clock.sleep(until: expiresAt); cause = .timedOut }
+                    catch { cause = .unavailable }
+                    guard !Task.isCancelled, let self, self.finalization?.id == id else { return }
+                    self.abandon(id, cause: self.authorized(id) ? cause : .notAuthorized)
+                }
+                finalization = Finalization(id: id, expiresAt: expiresAt, reply: reply, operation: operation, timer: timer)
+            }
+        } onCancel: { [weak self] in
+            Task { @MainActor in
+                // Do not touch a replacement or a take not owned by this Stop.
+                guard let self, self.take?.id == id,
+                      self.take?.phase == .saving || self.take?.phase == .saved else { return }
+                self.abandon(id, cause: .cancelled)
+            }
         }
-        guard authorized(active.id), !Task.isCancelled else {
-            abandon(active.id)
+        guard !Task.isCancelled else {
+            if take?.id == id { abandon(id, cause: .cancelled) }
+            throw Failure.cancelled
+        }
+        guard authorized(id), take?.phase == .saved else {
+            if take?.id == id { abandon(id) }
             throw Failure.notAuthorized
         }
-        guard artifact.contentType == "audio/mp4", (1...Self.maximumByteCount).contains(artifact.byteCount) else {
-            abandon(active.id)
-            throw Failure.invalidRecording
+        return recording
+    }
+
+    private func finish(id: UUID, length: Int, result: Result<NativeIpadVoiceArtifact, any Error>) {
+        guard let pending = finalization, pending.id == id else {
+            // The caller already exited; a late artifact still belongs to the old take only.
+            driver.discard(id: id)
+            return
         }
-        let recording = Recording(id: active.id, durationMs: length, byteCount: artifact.byteCount,
+        guard authorized(id), take?.phase == .saving else {
+            abandon(id)
+            return
+        }
+        guard clock.now < pending.expiresAt else {
+            abandon(id, cause: .timedOut)
+            return
+        }
+        guard case let .success(artifact) = result else {
+            abandon(id, cause: .unavailable)
+            return
+        }
+        guard artifact.contentType == "audio/mp4", (1...Self.maximumByteCount).contains(artifact.byteCount) else {
+            abandon(id, cause: .invalidRecording)
+            return
+        }
+        let recording = Recording(id: id, durationMs: length, byteCount: artifact.byteCount,
                                   contentType: artifact.contentType)
+        finalization = nil
+        pending.timer.cancel()
         take?.phase = .saved
         take?.byteCount = artifact.byteCount
         take?.recording = recording
-        return recording
+        pending.reply.resume(returning: recording)
     }
 
     /// Explicit Discard after any UI confirmation. Typed drafts are outside this module.
     public func cancel(id: UUID) {
         guard take?.id == id else { return }
-        abandon(id)
+        abandon(id, cause: .cancelled)
     }
     /// An interrupted in-flight take is discarded rather than ambiguously
     /// saved. A completed take remains private while the same scope holds.
@@ -277,13 +348,20 @@ public final class NativeIpadVoiceCapture {
         if let take, !authorized(take.id) { abandon(take.id) }
     }
 
-    private func abandon(_ id: UUID) {
+    private func abandon(_ id: UUID, cause: Failure = .notAuthorized) {
+        let ending = finalization?.id == id ? finalization : nil
+        if let ending {
+            finalization = nil
+            ending.timer.cancel()
+            ending.operation.cancel()
+        }
         if take?.id == id {
             take = nil
             deadline?.cancel()
             deadline = nil
         }
         driver.discard(id: id)
+        ending?.reply.resume(throwing: cause)
     }
 
     private func elapsed(for active: Take) -> Duration? {

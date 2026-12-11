@@ -115,6 +115,7 @@ final class NativeIpadVoiceCaptureTests: XCTestCase {
         catch { XCTAssertEqual(error as? NativeIpadVoiceCapture.Failure, .notAuthorized) }
         XCTAssertEqual(f.capture.snapshot().phase, .recording)
         XCTAssertNotEqual(f.capture.snapshot().id, abandoned)
+        await waitUntil { f.driver.discarded.filter { $0 == abandoned }.count == 2 }
         XCTAssertEqual(f.driver.discarded.filter { $0 == abandoned }.count, 2)
         f.capture.cancel(id: abandoned)
         XCTAssertEqual(f.capture.snapshot().phase, .recording)
@@ -137,6 +138,73 @@ final class NativeIpadVoiceCaptureTests: XCTestCase {
         XCTAssertEqual(f.capture.snapshot().id, current)
         XCTAssertTrue(f.driver.finished.isEmpty)
         f.capture.cancel(id: current)
+    }
+
+    func testCancellingStopTaskDiscardsHeldFinishAndDoesNotTouchReplacement() async throws {
+        let f = VoiceFixture()
+        try await f.capture.start()
+        let old = try XCTUnwrap(f.capture.snapshot().id)
+        f.clock.time = .seconds(2)
+        f.driver.waitFinish = true
+        var outcome: String?
+        let stop = Task { @MainActor in
+            do { _ = try await f.capture.stopAndSave(id: old); outcome = "saved" }
+            catch { outcome = String(describing: error) }
+        }
+        await waitUntil { f.driver.finishWaiter != nil }
+        stop.cancel()
+        await waitUntil { outcome != nil }
+        XCTAssertEqual(outcome, "cancelled")
+        XCTAssertEqual(f.capture.snapshot().phase, .idle)
+        XCTAssertEqual(f.driver.discarded, [old])
+        // Always release the deliberately uncooperative driver, even on RED.
+        guard f.capture.snapshot().phase == .idle else {
+            f.driver.finishWaiter?.resume(returning: f.driver.artifact)
+            await stop.value
+            return
+        }
+        try await f.capture.start()
+        let replacement = try XCTUnwrap(f.capture.snapshot().id)
+        f.driver.finishWaiter?.resume(returning: f.driver.artifact)
+        await stop.value
+        await waitUntil { f.driver.discarded.count == 2 }
+        XCTAssertEqual(f.driver.discarded, [old, old])
+        XCTAssertEqual(f.capture.snapshot().id, replacement)
+        XCTAssertNil(f.capture.snapshot().recording)
+        f.capture.cancel(id: replacement)
+    }
+
+    func testMonotonicFinalizationDeadlineDiscardsHeldFinishAndRejectsLateArtifact() async throws {
+        let f = VoiceFixture()
+        try await f.capture.start()
+        let old = try XCTUnwrap(f.capture.snapshot().id)
+        f.clock.time = .seconds(2)
+        f.driver.waitFinish = true
+        var outcome: String?
+        let stop = Task { @MainActor in
+            do { _ = try await f.capture.stopAndSave(id: old); outcome = "saved" }
+            catch { outcome = String(describing: error) }
+        }
+        await waitUntil { f.driver.finishWaiter != nil }
+        f.clock.time = .seconds(20)
+        await waitUntil { outcome != nil }
+        XCTAssertEqual(outcome, "timedOut")
+        XCTAssertEqual(f.capture.snapshot().phase, .idle)
+        XCTAssertEqual(f.driver.discarded, [old])
+        guard f.capture.snapshot().phase == .idle else {
+            f.driver.finishWaiter?.resume(returning: f.driver.artifact)
+            await stop.value
+            return
+        }
+        try await f.capture.start()
+        let replacement = try XCTUnwrap(f.capture.snapshot().id)
+        f.driver.finishWaiter?.resume(returning: f.driver.artifact)
+        await stop.value
+        await waitUntil { f.driver.discarded.count == 2 }
+        XCTAssertEqual(f.driver.discarded, [old, old])
+        XCTAssertEqual(f.capture.snapshot().id, replacement)
+        XCTAssertNil(f.capture.snapshot().recording)
+        f.capture.cancel(id: replacement)
     }
 
     private func waitUntil(_ predicate: @MainActor () -> Bool) async {
