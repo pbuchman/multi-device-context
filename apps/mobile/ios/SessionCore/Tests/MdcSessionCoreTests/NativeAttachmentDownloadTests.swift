@@ -19,12 +19,21 @@ final class NativeAttachmentDownloadTests: XCTestCase {
             XCTAssertFalse(request.httpShouldHandleCookies)
             XCTAssertNil(request.value(forHTTPHeaderField: "Origin"))
             try await head(.init(url: expected, status: 200, length: "4", type: "application/pdf", encoding: nil))
+            #if os(iOS)
+            let directory = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil).first)
+            let url = directory.appendingPathComponent("Fixture.pdf")
+            XCTAssertEqual(try url.resourceValues(forKeys: [.fileProtectionKey]).fileProtection, .complete)
+            #endif
             try await body(Data([1, 2]))
             try await body(Data([3, 4]))
         }
         let staged = try await downloader.download(item: fixture(), bearer: "firebase-fixture")
         XCTAssertEqual(staged.url.lastPathComponent, "Fixture.pdf")
         XCTAssertEqual(try Data(contentsOf: staged.url), Data([1, 2, 3, 4]))
+        #if os(iOS)
+        XCTAssertEqual(try URL(fileURLWithPath: staged.url.path).resourceValues(forKeys: [.fileProtectionKey]).fileProtection,
+                       .complete)
+        #endif
         try staged.cleanup()
         XCTAssertTrue(try leftovers(root).isEmpty)
     }
@@ -80,6 +89,24 @@ final class NativeAttachmentDownloadTests: XCTestCase {
         XCTAssertEqual(file.url.lastPathComponent, "Attachment.pdf")
         try file.cleanup()
         XCTAssertTrue(try leftovers(root).isEmpty)
+    }
+
+    func testCleanupDoesNotTouchReplacementDirectory() async throws {
+        let root = try fixtureRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let downloader = try NativeAttachmentDownload(origin: origin, scratchRoot: root) { request, head, body in
+            try await head(.init(url: request.url, status: 200, length: "4", type: "application/pdf", encoding: nil))
+            try await body(Data([1, 2, 3, 4]))
+        }
+        let file = try await downloader.download(item: fixture(), bearer: "firebase-fixture")
+        let folder = file.url.deletingLastPathComponent()
+        let fm = FileManager.default
+        try fm.moveItem(at: folder, to: root.appendingPathComponent("displaced"))
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        let control = folder.appendingPathComponent("keep")
+        try Data([42]).write(to: control)
+        XCTAssertThrowsError(try file.cleanup())
+        XCTAssertEqual(try Data(contentsOf: control), Data([42]))
     }
 
     private func fixture(name: String = "Fixture.pdf", contextID: String? = nil, itemID: String? = nil,

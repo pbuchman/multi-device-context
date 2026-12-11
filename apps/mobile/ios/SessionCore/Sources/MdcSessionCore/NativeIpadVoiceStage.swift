@@ -4,58 +4,76 @@ import Foundation
 /// Exactly one canonical App-owned take directory and one fixed M4A leaf.
 final class NativeIpadVoiceStage: Sendable {
     let url: URL
-    private let directory: URL
+    typealias DirectoryIdentity = NativeStagedFileProtection.DirectoryIdentity
 
-    static func prepareRoot(_ source: URL, create: Bool, sweep: Bool) throws -> URL {
+    private let root: DirectoryIdentity
+    private let directory: DirectoryIdentity
+
+    static func prepareRoot(_ source: URL, create: Bool, sweep: Bool) throws -> DirectoryIdentity {
         guard source.isFileURL else { throw NativeIpadAVFoundationVoice.Failure.unavailable }
         let manager = FileManager.default
         if create, !manager.fileExists(atPath: source.path) {
             try manager.createDirectory(at: source, withIntermediateDirectories: false, attributes: attributes(0o700))
         }
-        try verify(source, regular: false)
+        _ = try DirectoryIdentity(source)
         let root = source.resolvingSymlinksInPath()
+        let identity = try DirectoryIdentity(root)
         try manager.setAttributes(attributes(0o700), ofItemAtPath: root.path)
-        try exclude(root)
+        try NativeStagedFileProtection.excludeFromBackup(root)
         if sweep {
-            for path in try manager.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]) {
+            let paths = try manager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+            guard paths.count <= 256 else { throw NativeIpadAVFoundationVoice.Failure.unavailable }
+            for path in paths {
                 let name = path.lastPathComponent
                 guard UUID(uuidString: name)?.uuidString.lowercased() == name,
                       path.deletingLastPathComponent().standardizedFileURL == root.standardizedFileURL else { continue }
-                try verify(path, regular: false)
-                try manager.removeItem(at: path)
+                let orphan = try DirectoryIdentity(path)
+                try identity.requireStillOwned()
+                try orphan.requireStillOwned()
+                try manager.removeItem(at: orphan.url)
             }
         }
-        return root
+        try identity.requireStillOwned()
+        return identity
     }
 
-    init(root: URL, id: UUID) throws {
-        try Self.verify(root, regular: false)
-        directory = root.appendingPathComponent(id.uuidString.lowercased(), isDirectory: true)
-        url = directory.appendingPathComponent("voice.m4a", isDirectory: false)
+    init(root: DirectoryIdentity, id: UUID) throws {
+        self.root = root
+        try root.requireStillOwned()
+        let child = root.url.appendingPathComponent(id.uuidString.lowercased(), isDirectory: true)
+        url = child.appendingPathComponent("voice.m4a", isDirectory: false)
         let manager = FileManager.default
-        try manager.createDirectory(at: directory, withIntermediateDirectories: false, attributes: Self.attributes(0o700))
+        try manager.createDirectory(at: child, withIntermediateDirectories: false, attributes: Self.attributes(0o700))
+        directory = try DirectoryIdentity(child)
         do {
-            try Self.exclude(directory)
-            guard manager.createFile(atPath: url.path, contents: nil, attributes: Self.attributes(0o600)) else {
-                throw NativeIpadAVFoundationVoice.Failure.unavailable
-            }
-            try restrictFile()
+            try requireDirectories()
+            try NativeStagedFileProtection.excludeFromBackup(child)
+            let (handle, _) = try NativeStagedFileProtection.createProtectedEmpty(url)
+            try handle.close()
         } catch {
             try? cleanup()
             throw error
         }
     }
 
-    func restrictFile() throws {
-        try Self.verify(directory, regular: false)
-        try Self.verify(url, regular: true)
-        try FileManager.default.setAttributes(Self.attributes(0o600), ofItemAtPath: url.path)
-        try Self.exclude(url)
+    private func requireDirectories() throws {
+        try root.requireStillOwned()
+        try directory.requireStillOwned()
+    }
+
+    @discardableResult
+    func restrictFile() throws -> NativeStagedFileProtection.Identity {
+        try requireDirectories()
+        return try NativeStagedFileProtection.protect(url)
+    }
+
+    func requireProtected(identity: NativeStagedFileProtection.Identity? = nil) throws {
+        try requireDirectories()
+        try NativeStagedFileProtection.requireProtected(url, identity: identity)
     }
 
     func size() throws -> Int {
-        try Self.verify(directory, regular: false)
-        try Self.verify(url, regular: true)
+        try requireProtected()
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
         guard let size = (attributes[.size] as? NSNumber)?.intValue, size >= 0 else {
             throw NativeIpadAVFoundationVoice.Failure.invalidMedia
@@ -64,7 +82,6 @@ final class NativeIpadVoiceStage: Sendable {
     }
 
     func confirmPlayable(maximumDuration: TimeInterval, byteLimit: Int) throws -> (bytes: Int, durationMs: Int) {
-        try restrictFile()
         let bytes = try size()
         guard (12...byteLimit).contains(bytes) else { throw NativeIpadAVFoundationVoice.Failure.invalidMedia }
         let headerFile = try FileHandle(forReadingFrom: url)
@@ -94,24 +111,15 @@ final class NativeIpadVoiceStage: Sendable {
     }
 
     func cleanup() throws {
-        do { try FileManager.default.removeItem(at: directory) }
+        // Never unlink a moved/replaced directory or follow a replaced root.
+        do {
+            try requireDirectories()
+            try FileManager.default.removeItem(at: directory.url)
+        } catch NativeStagedFileProtection.Failure.missing {}
         catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {}
     }
 
     deinit { try? cleanup() }
-
-    private static func verify(_ url: URL, regular: Bool) throws {
-        let facts = try url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey])
-        guard facts.isSymbolicLink != true, (regular ? facts.isRegularFile : facts.isDirectory) == true else {
-            throw NativeIpadAVFoundationVoice.Failure.unavailable
-        }
-        if regular {
-            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
-            guard (attrs[.referenceCount] as? NSNumber)?.intValue == 1 else {
-                throw NativeIpadAVFoundationVoice.Failure.unavailable
-            }
-        }
-    }
 
     private static func attributes(_ permissions: Int) -> [FileAttributeKey: Any] {
         var attrs: [FileAttributeKey: Any] = [.posixPermissions: permissions]
@@ -121,12 +129,4 @@ final class NativeIpadVoiceStage: Sendable {
         return attrs
     }
 
-    private static func exclude(_ url: URL) throws {
-        #if os(iOS)
-        var location = url
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try location.setResourceValues(values)
-        #endif
-    }
 }

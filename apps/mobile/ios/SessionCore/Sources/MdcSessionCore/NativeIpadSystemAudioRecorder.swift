@@ -5,6 +5,10 @@ import UIKit
 
 @MainActor
 final class NativeIpadSystemAudioRecorder: NSObject, NativeIpadAudioRecorderBackend, AVAudioRecorderDelegate {
+    // AVAudioSession is process-global. A stale/released adapter cannot
+    // deactivate another recorder's session, even across App scenes.
+    private static var owner: UUID?
+    private let lease = UUID()
     private let url: URL
     private let emit: @MainActor @Sendable (NativeIpadAudioRecorderEvent) -> Void
     private let session = AVAudioSession.sharedInstance()
@@ -20,7 +24,10 @@ final class NativeIpadSystemAudioRecorder: NSObject, NativeIpadAudioRecorderBack
     }
 
     func prepare() throws {
-        guard recorder == nil, !didReport else { throw NativeIpadAVFoundationVoice.Failure.unavailable }
+        guard recorder == nil, !didReport, Self.owner == nil else {
+            throw NativeIpadAVFoundationVoice.Failure.unavailable
+        }
+        Self.owner = lease
         do {
             try session.setCategory(.record, mode: .default, options: [])
             try session.setActive(true)
@@ -89,10 +96,12 @@ final class NativeIpadSystemAudioRecorder: NSObject, NativeIpadAudioRecorderBack
         let center = NotificationCenter.default
         for observer in lifecycle { center.removeObserver(observer) }
         lifecycle.removeAll()
+        guard Self.owner == lease else { return }
         if activated {
             activated = false
             try? session.setActive(false, options: [.notifyOthersOnDeactivation])
         }
+        Self.owner = nil
     }
 
     private func report(_ event: NativeIpadAudioRecorderEvent) {

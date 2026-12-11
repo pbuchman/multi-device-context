@@ -22,7 +22,8 @@ final class NativeIpadAVFoundationVoiceTests: XCTestCase {
         XCTAssertEqual((attrs[.posixPermissions] as? NSNumber)?.intValue, 0o600)
         XCTAssertEqual((attrs[.size] as? NSNumber)?.intValue, artifact.byteCount)
         #if os(iOS)
-        XCTAssertEqual(attrs[.protectionKey] as? FileProtectionType, .complete)
+        XCTAssertEqual(try URL(fileURLWithPath: file.path).resourceValues(forKeys: [.fileProtectionKey]).fileProtection,
+                       .complete)
         XCTAssertEqual(try file.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
         #endif
         XCTAssertEqual(artifact.contentType, "audio/mp4")
@@ -213,6 +214,93 @@ final class NativeIpadAVFoundationVoiceTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: staged.path))
     }
 
+    func testDiscardDoesNotDeleteReplacedTakeDirectory() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = VoiceAdapterFixture()
+        let driver = try adapter(root, fixture: fixture)
+        let id = UUID()
+        try driver.begin(id: id, scope: owner, durationLimit: .seconds(2), byteLimit: 2_000_000)
+        let take = try XCTUnwrap(fixture.recorder?.url).deletingLastPathComponent()
+        let displaced = root.appendingPathComponent("displaced")
+        let manager = FileManager.default
+        try manager.moveItem(at: take, to: displaced)
+        try manager.createDirectory(at: take, withIntermediateDirectories: false)
+        let sentinel = take.appendingPathComponent("sentinel")
+        try Data("keep".utf8).write(to: sentinel)
+        driver.discard(id: id)
+        XCTAssertEqual(try Data(contentsOf: sentinel), Data("keep".utf8))
+    }
+
+    func testRootReplacementCannotBeUsedForAnotherTake() async throws {
+        let outer = try scratch()
+        let root = outer.appendingPathComponent("stage-root")
+        let manager = FileManager.default
+        try manager.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? manager.removeItem(at: outer) }
+        let fixture = VoiceAdapterFixture()
+        let driver = try adapter(root, fixture: fixture)
+        let displaced = outer.appendingPathComponent("displaced")
+        try manager.moveItem(at: root, to: displaced)
+        try manager.createDirectory(at: root, withIntermediateDirectories: false)
+        XCTAssertThrowsError(try driver.begin(id: UUID(), scope: owner, durationLimit: .seconds(2), byteLimit: 2_000_000))
+        XCTAssertNil(fixture.recorder)
+        XCTAssertTrue(try leftovers(root).isEmpty)
+    }
+
+    func testHeldMediaValidationDoesNotBlockDiscardOrResurrect() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = VoiceAdapterFixture()
+        let barrier = HeldVoiceValidation()
+        let driver = try NativeIpadAVFoundationVoice(
+            scratchRoot: root, currentScope: { self.owner }, foreground: { true }, permissionGranted: { true },
+            validate: { _, _, _ in
+                await barrier.wait()
+                return (bytes: 2_000, durationMs: 250)
+            }
+        ) { url, emit in
+            let recorder = FixtureAudioRecorder(url: url, seconds: 0.25, holdCompletion: false, emit: emit)
+            fixture.recorder = recorder
+            return recorder
+        }
+        let id = UUID()
+        try driver.begin(id: id, scope: owner, durationLimit: .seconds(2), byteLimit: 2_000_000)
+        let finisher = Task { @MainActor in try await driver.finish(id: id) }
+        await barrier.awaitReady()
+        let url = try XCTUnwrap(fixture.recorder?.url)
+        driver.discard(id: id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        do { _ = try await finisher.value; XCTFail("discarded file validated into a receipt") }
+        catch { XCTAssertTrue(error is CancellationError) }
+        await barrier.release()
+        XCTAssertTrue(try leftovers(root).isEmpty)
+    }
+
+    #if os(iOS)
+    func testFileControlAndClosedSyntheticM4AReadBackCompleteInSameSandbox() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let control = root.appendingPathComponent("control")
+        XCTAssertTrue(FileManager.default.createFile(atPath: control.path, contents: nil))
+        try NativeStagedFileProtection.protect(control)
+        let fixture = VoiceAdapterFixture()
+        let driver = try adapter(root, fixture: fixture)
+        let id = UUID()
+        try driver.begin(id: id, scope: owner, durationLimit: .seconds(2), byteLimit: 2_000_000)
+        let m4a = try XCTUnwrap(fixture.recorder?.url)
+        func fileClass(_ url: URL) throws -> URLFileProtection? {
+            try URL(fileURLWithPath: url.path).resourceValues(forKeys: [.fileProtectionKey]).fileProtection
+        }
+        XCTAssertEqual(try fileClass(control), .complete)
+        XCTAssertEqual(try fileClass(m4a), .complete)
+        _ = try await driver.finish(id: id)
+        XCTAssertEqual(try fileClass(control), .complete)
+        XCTAssertEqual(try fileClass(m4a), .complete)
+        driver.discard(id: id)
+    }
+    #endif
+
     private func adapter(_ root: URL, fixture: VoiceAdapterFixture, budgetBytesPerSecond: Double = 32_768) throws -> NativeIpadAVFoundationVoice {
         try .init(scratchRoot: root, currentScope: { self.owner }, foreground: { fixture.foreground }, permissionGranted: { true }, budgetBytesPerSecond: budgetBytesPerSecond) {
             url, emit in
@@ -284,5 +372,31 @@ final class NativeIpadAVFoundationVoiceTests: XCTestCase {
         let writer = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC,
             AVSampleRateKey: 22_050, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 32_000])
         try writer.write(from: buffer)
+    }
+}
+
+
+private actor HeldVoiceValidation {
+    private var ready = false
+    private var waiter: CheckedContinuation<Void, Never>?
+    private var validator: CheckedContinuation<Void, Never>?
+
+    func wait() async {
+        await withCheckedContinuation {
+            validator = $0
+            ready = true
+            waiter?.resume()
+            waiter = nil
+        }
+    }
+
+    func awaitReady() async {
+        if ready { return }
+        await withCheckedContinuation { waiter = $0 }
+    }
+
+    func release() {
+        validator?.resume()
+        validator = nil
     }
 }

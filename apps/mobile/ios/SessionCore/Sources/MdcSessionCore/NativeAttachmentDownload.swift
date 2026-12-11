@@ -5,15 +5,26 @@ public enum NativeAttachmentShareOutcome: String, Sendable { case completed, can
 /// A verified local file for native presentation only; never a bridge DTO.
 public final class NativeAttachmentStagedFile: Sendable {
     public let url: URL
-    private let directory: URL
+    private let root: NativeStagedFileProtection.DirectoryIdentity
+    private let directory: NativeStagedFileProtection.DirectoryIdentity
 
-    fileprivate init(url: URL, directory: URL) {
+    fileprivate init(url: URL, root: NativeStagedFileProtection.DirectoryIdentity,
+                     directory: NativeStagedFileProtection.DirectoryIdentity) {
         self.url = url
+        self.root = root
         self.directory = directory
     }
 
+    fileprivate func requireDirectories() throws {
+        try root.requireStillOwned()
+        try directory.requireStillOwned()
+    }
+
     public func cleanup() throws {
-        do { try FileManager.default.removeItem(at: directory) }
+        do {
+            try requireDirectories()
+            try FileManager.default.removeItem(at: directory.url)
+        } catch NativeStagedFileProtection.Failure.missing {}
         catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {}
     }
 
@@ -45,21 +56,26 @@ public final class NativeAttachmentDownload {
     private static let maximum = 104_857_600
     private nonisolated static let chunkSize = 32_768
     private static let ownedScratchName = "mdc-native-attachment-exports-v1"
-    private static let repository: Result<URL, Error> = Result {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(ownedScratchName, isDirectory: true)
-        try preparePrivateDirectory(root, create: true)
+    private static let repository: Result<NativeStagedFileProtection.DirectoryIdentity, Error> = Result {
+        let candidate = FileManager.default.temporaryDirectory.appendingPathComponent(ownedScratchName, isDirectory: true)
+        let root = try preparePrivateDirectory(candidate, create: true)
         // Crash recovery: sweep only direct, UUID-named staging children of
         // our dedicated root, once on first use in this process.
-        for child in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]) {
+        for child in try FileManager.default.contentsOfDirectory(at: root.url, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]) {
             guard UUID(uuidString: child.lastPathComponent) != nil else { continue }
             let values = try child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-            if values.isDirectory == true && values.isSymbolicLink != true { try FileManager.default.removeItem(at: child) }
+            if values.isDirectory == true && values.isSymbolicLink != true {
+                let orphan = try NativeStagedFileProtection.DirectoryIdentity(child)
+                try root.requireStillOwned()
+                try orphan.requireStillOwned()
+                try FileManager.default.removeItem(at: orphan.url)
+            }
         }
         return root
     }
 
     private let origin: URL
-    private let scratchRoot: URL
+    private let scratchRoot: NativeStagedFileProtection.DirectoryIdentity
     private let transport: Transport
 
     /// Sweep only our private prior-process staging folders. Safe to call
@@ -67,16 +83,20 @@ public final class NativeAttachmentDownload {
     public static func removeAbandonedExports() throws { _ = try repository.get() }
 
     public convenience init(origin: URL) throws {
-        try self.init(origin: origin, scratchRoot: Self.repository.get(),
+        try self.init(origin: origin, preparedRoot: Self.repository.get(),
                       transport: { try await Self.stream($0, head: $1, body: $2) })
     }
 
-    init(origin: URL, scratchRoot: URL, transport: @escaping Transport) throws {
+    convenience init(origin: URL, scratchRoot: URL, transport: @escaping Transport) throws {
+        try self.init(origin: origin, preparedRoot: Self.preparePrivateDirectory(scratchRoot, create: false), transport: transport)
+    }
+
+    private init(origin: URL, preparedRoot: NativeStagedFileProtection.DirectoryIdentity, transport: @escaping Transport) throws {
         guard let host = origin.host, host.contains("."), host == host.lowercased(),
               origin.absoluteString == "https://\(host)" else { throw Failure.invalidRequest }
-        try Self.preparePrivateDirectory(scratchRoot, create: false)
+        try preparedRoot.requireStillOwned()
         self.origin = origin
-        self.scratchRoot = scratchRoot
+        self.scratchRoot = preparedRoot
         self.transport = transport
     }
 
@@ -132,44 +152,31 @@ public final class NativeAttachmentDownload {
         return "Attachment." + suffix.lowercased()
     }
 
-    private static func preparePrivateDirectory(_ path: URL, create: Bool) throws {
+    private static func preparePrivateDirectory(_ path: URL, create: Bool) throws -> NativeStagedFileProtection.DirectoryIdentity {
         guard path.isFileURL else { throw Failure.unavailable }
         let manager = FileManager.default
         if create, !manager.fileExists(atPath: path.path) {
-            try manager.createDirectory(at: path, withIntermediateDirectories: false, attributes: attributes(0o700))
+            try manager.createDirectory(at: path, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         }
-        let values = try path.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-        guard values.isDirectory == true, values.isSymbolicLink != true else { throw Failure.unavailable }
-        try manager.setAttributes(attributes(0o700), ofItemAtPath: path.path)
-        try excludeFromBackup(path)
-    }
-
-    private static func attributes(_ permissions: Int) -> [FileAttributeKey: Any] {
-        var attributes: [FileAttributeKey: Any] = [.posixPermissions: permissions]
-        #if os(iOS)
-        attributes[.protectionKey] = FileProtectionType.complete
-        #endif
-        return attributes
-    }
-
-    private static func excludeFromBackup(_ path: URL) throws {
-        #if os(iOS)
-        var location = path
-        var exclusions = URLResourceValues()
-        exclusions.isExcludedFromBackup = true
-        try location.setResourceValues(exclusions)
-        #endif
+        _ = try NativeStagedFileProtection.DirectoryIdentity(path)
+        let canonical = path.resolvingSymlinksInPath()
+        let root = try NativeStagedFileProtection.DirectoryIdentity(canonical)
+        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: canonical.path)
+        try NativeStagedFileProtection.excludeFromBackup(canonical)
+        try root.requireStillOwned()
+        return root
     }
 
     @MainActor private final class Stage {
         private let endpoint: URL
         private let metadata: Metadata
-        private let root: URL
+        private let root: NativeStagedFileProtection.DirectoryIdentity
         private var staged: NativeAttachmentStagedFile?
         private var handle: FileHandle?
+        private var fileIdentity: NativeStagedFileProtection.Identity?
         private var count = 0
 
-        init(endpoint: URL, metadata: Metadata, root: URL) {
+        init(endpoint: URL, metadata: Metadata, root: NativeStagedFileProtection.DirectoryIdentity) {
             self.endpoint = endpoint
             self.metadata = metadata
             self.root = root
@@ -182,29 +189,37 @@ public final class NativeAttachmentDownload {
                   length == String(metadata.size),
                   head.type?.lowercased() == metadata.type.lowercased(),
                   head.encoding == nil || head.encoding?.lowercased() == "identity" else { throw Failure.invalidResponse }
-            let directory = root.appendingPathComponent(UUID().uuidString.lowercased(), isDirectory: true)
+            try root.requireStillOwned()
+            let directory = root.url.appendingPathComponent(UUID().uuidString.lowercased(), isDirectory: true)
             let url = directory.appendingPathComponent(metadata.name, isDirectory: false)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                    attributes: NativeAttachmentDownload.attributes(0o700))
-            staged = NativeAttachmentStagedFile(url: url, directory: directory)
-            try NativeAttachmentDownload.excludeFromBackup(directory)
-            guard FileManager.default.createFile(atPath: url.path, contents: nil,
-                                                 attributes: NativeAttachmentDownload.attributes(0o600)) else { throw Failure.unavailable }
-            try NativeAttachmentDownload.excludeFromBackup(url)
-            handle = try FileHandle(forWritingTo: url)
+                                                    attributes: [.posixPermissions: 0o700])
+            let staging = NativeAttachmentStagedFile(url: url, root: root,
+                                                       directory: try NativeStagedFileProtection.DirectoryIdentity(directory))
+            staged = staging
+            try staging.requireDirectories()
+            try NativeStagedFileProtection.excludeFromBackup(directory)
+            let (candidate, identity) = try NativeStagedFileProtection.createProtectedEmpty(url)
+            handle = candidate
+            fileIdentity = identity
         }
 
         func append(_ chunk: Data) throws {
             try Task.checkCancellation()
-            guard let handle, chunk.count <= metadata.size - count else { throw Failure.invalidResponse }
+            guard let handle, let staged, let fileIdentity, chunk.count <= metadata.size - count
+            else { throw Failure.invalidResponse }
+            try staged.requireDirectories()
+            try NativeStagedFileProtection.requireOpenFile(handle, identity: fileIdentity)
             try handle.write(contentsOf: chunk)
             count += chunk.count
         }
 
         func finish() throws -> NativeAttachmentStagedFile {
-            guard count == metadata.size, let staged, let handle else { throw Failure.invalidResponse }
+            guard count == metadata.size, let staged, let handle, let fileIdentity else { throw Failure.invalidResponse }
             try handle.close()
             self.handle = nil
+            try staged.requireDirectories()
+            try NativeStagedFileProtection.requireProtected(staged.url, identity: fileIdentity)
             self.staged = nil
             return staged
         }

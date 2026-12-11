@@ -20,6 +20,9 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
         URL, @escaping @MainActor @Sendable (NativeIpadAudioRecorderEvent) -> Void
     ) throws -> any NativeIpadAudioRecorderBackend
 
+    typealias ValidatedMedia = (bytes: Int, durationMs: Int)
+    typealias Validator = @Sendable (NativeIpadVoiceStage, TimeInterval, Int) async throws -> ValidatedMedia
+
     @MainActor
     private final class Take {
         let id: UUID
@@ -37,6 +40,8 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
         var completed = false
         var saved = false
         var waiter: CheckedContinuation<Void, any Error>?
+        var validationReply: CheckedContinuation<ValidatedMedia, any Error>?
+        var validationWorker: Task<Void, Never>?
         var monitor: Task<Void, Never>?
         var timeout: Task<Void, Never>?
 
@@ -55,16 +60,18 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
         }
     }
 
-    private let root: URL
+    private let root: NativeIpadVoiceStage.DirectoryIdentity
     private let currentScope: @MainActor () -> NativeIpadVoiceScope?
     private let foreground: @MainActor () -> Bool
     private let permissionGranted: @MainActor () -> Bool
     private let factory: Factory
     private let budgetBytesPerSecond: Double
+    private let validate: Validator
     private var active: Take?
+    private var validatingInstance: UUID?
 
     #if os(iOS)
-    private static let systemRoot: Result<URL, any Error> = Result {
+    private static let systemRoot: Result<NativeIpadVoiceStage.DirectoryIdentity, any Error> = Result {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("mdc-native-voice-capture-v1", isDirectory: true)
         return try NativeIpadVoiceStage.prepareRoot(root, create: true, sweep: true)
@@ -75,20 +82,35 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
     @available(iOS 17.0, *)
     public convenience init(currentScope: @escaping @MainActor () -> NativeIpadVoiceScope?,
                             foreground: @escaping @MainActor () -> Bool) throws {
-        try self.init(scratchRoot: Self.systemRoot.get(), sweep: false, currentScope: currentScope,
+        try self.init(root: Self.systemRoot.get(), currentScope: currentScope,
             foreground: foreground, permissionGranted: { AVAudioApplication.shared.recordPermission == .granted }, factory: { try NativeIpadSystemAudioRecorder(url: $0, emit: $1) })
     }
     #endif
 
-    init(scratchRoot: URL, sweep: Bool = true, currentScope: @escaping @MainActor () -> NativeIpadVoiceScope?,
+    convenience init(scratchRoot: URL, sweep: Bool = true, currentScope: @escaping @MainActor () -> NativeIpadVoiceScope?,
          foreground: @escaping @MainActor () -> Bool, permissionGranted: @escaping @MainActor () -> Bool,
-         budgetBytesPerSecond: Double = 32_768, factory: @escaping Factory) throws {
-        root = try NativeIpadVoiceStage.prepareRoot(scratchRoot, create: false, sweep: sweep)
+         budgetBytesPerSecond: Double = 32_768,
+         validate: @escaping Validator = { try $0.confirmPlayable(maximumDuration: $1, byteLimit: $2) },
+         factory: @escaping Factory) throws {
+        try self.init(root: NativeIpadVoiceStage.prepareRoot(scratchRoot, create: false, sweep: sweep),
+                      currentScope: currentScope, foreground: foreground, permissionGranted: permissionGranted,
+                      budgetBytesPerSecond: budgetBytesPerSecond, validate: validate, factory: factory)
+    }
+
+    private init(root: NativeIpadVoiceStage.DirectoryIdentity,
+                 currentScope: @escaping @MainActor () -> NativeIpadVoiceScope?,
+                 foreground: @escaping @MainActor () -> Bool, permissionGranted: @escaping @MainActor () -> Bool,
+                 budgetBytesPerSecond: Double = 32_768,
+                 validate: @escaping Validator = { try $0.confirmPlayable(maximumDuration: $1, byteLimit: $2) },
+                 factory: @escaping Factory) throws {
+        try root.requireStillOwned()
+        self.root = root
         self.currentScope = currentScope
         self.foreground = foreground
         self.permissionGranted = permissionGranted
         self.factory = factory
         self.budgetBytesPerSecond = budgetBytesPerSecond
+        self.validate = validate
     }
 
     deinit {
@@ -96,6 +118,9 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
             Task { @MainActor in
                 take.monitor?.cancel()
                 take.timeout?.cancel()
+                take.validationWorker?.cancel()
+                take.validationReply?.resume(throwing: CancellationError())
+                take.validationReply = nil
                 take.backend.stop()
                 try? take.stage.cleanup()
                 take.waiter?.resume(throwing: CancellationError())
@@ -109,7 +134,7 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
     public func begin(id: UUID, scope: NativeIpadVoiceScope, durationLimit: Duration, byteLimit: Int,
                       onEnded: @escaping @MainActor @Sendable (UUID, NativeIpadVoiceRecorderEnd) -> Void = { _, _ in }) throws {
         try Task.checkCancellation()
-        guard active == nil, !scope.owner.isEmpty, foreground(), permissionGranted(), currentScope() == scope,
+        guard active == nil, validatingInstance == nil, !scope.owner.isEmpty, foreground(), permissionGranted(), currentScope() == scope,
               durationLimit > .zero, durationLimit <= NativeIpadVoiceCapture.maximumDuration,
               (32_769...NativeIpadVoiceCapture.maximumByteCount).contains(byteLimit) else { throw Failure.unavailable }
         let parts = durationLimit.components
@@ -131,6 +156,7 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
             try require(take)
             guard !take.completed, backend.start(forDuration: stopAfter), active === take else { throw Failure.unavailable }
             try require(take)
+            try stage.requireProtected()
             take.monitor = Task { @MainActor [weak self, weak take] in
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
@@ -155,7 +181,7 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
     }
 
     public func progress(id: UUID) throws -> NativeIpadVoiceProgress {
-        guard let take = active, take.id == id else { throw Failure.unavailable }
+        guard let take = active, take.id == id, !take.saved else { throw Failure.unavailable }
         do {
             try require(take)
             let bytes = try take.stage.size()
@@ -193,8 +219,11 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
                 }
             }
             try require(take)
-            let validation = try take.stage.confirmPlayable(maximumDuration: take.durationLimit, byteLimit: take.byteLimit)
+            let mediaIdentity = try take.stage.restrictFile()
+            let validation = try await validateMedia(take)
             try require(take)
+            try take.stage.requireProtected(identity: mediaIdentity)
+            guard validation.bytes == (try take.stage.size()) else { throw Failure.invalidMedia }
             take.saved = true
             take.monitor?.cancel()
             take.monitor = nil
@@ -239,6 +268,49 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
         } catch { fail(take, error: error) }
     }
 
+    private func validateMedia(_ take: Take) async throws -> ValidatedMedia {
+        let instance = take.instance
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (reply: CheckedContinuation<ValidatedMedia, any Error>) in
+                guard !Task.isCancelled, active === take, validatingInstance == nil else {
+                    reply.resume(throwing: CancellationError())
+                    return
+                }
+                validatingInstance = instance
+                take.validationReply = reply
+                let stage = take.stage
+                let durationLimit = take.durationLimit
+                let byteLimit = take.byteLimit
+                // AV parsing and decoding may block; the actor's recovery
+                // remains independent and can remove the published path.
+                take.validationWorker = Task.detached { [validate, weak self] in
+                    let result: Result<ValidatedMedia, any Error>
+                    do { result = .success(try await validate(stage, durationLimit, byteLimit)) }
+                    catch { result = .failure(error) }
+                    await self?.didValidate(instance: instance, result: result)
+                }
+                armCompletionTimeout(take)
+            }
+        } onCancel: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, let current = self.active, current.instance == instance else { return }
+                self.abandon(current, error: CancellationError())
+            }
+        }
+    }
+
+    private func didValidate(instance: UUID, result: Result<ValidatedMedia, any Error>) {
+        guard validatingInstance == instance else { return }
+        validatingInstance = nil
+        guard let take = active, take.instance == instance else { return }
+        take.timeout?.cancel()
+        take.timeout = nil
+        take.validationWorker = nil
+        let reply = take.validationReply
+        take.validationReply = nil
+        reply?.resume(with: result)
+    }
+
     private func armCompletionTimeout(_ take: Take) {
         guard take.timeout == nil else { return }
         take.timeout = Task { @MainActor [weak self, weak take] in
@@ -259,10 +331,15 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
         active = nil
         take.monitor?.cancel()
         take.timeout?.cancel()
+        take.validationWorker?.cancel()
+        take.validationWorker = nil
+        let validationReply = take.validationReply
+        take.validationReply = nil
         stop(take)
         try? take.stage.cleanup()
         let waiter = take.waiter
         take.waiter = nil
         waiter?.resume(throwing: error)
+        validationReply?.resume(throwing: error)
     }
 }
