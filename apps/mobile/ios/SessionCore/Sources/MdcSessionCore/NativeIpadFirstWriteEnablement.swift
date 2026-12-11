@@ -31,15 +31,8 @@ enum NativeFirebaseWriteState: Equatable, Sendable {
     static func decode(_ bytes: Data?, key: String?) throws -> Self {
         guard let bytes, (1...1536).contains(bytes.count) else { throw NativeFirebaseWriteSession.Failure.unavailable }
         if bytes == NativeFirebaseWriteKeychain.idleMarker { return .legacyIdle }
-        if bytes.count <= 768,
-           let receipt = try? JSONDecoder().decode(NativeFirebaseWriteReceipt.self, from: bytes), receipt.valid {
-            // Legacy receipts use exactly the historical envelope. Don't let
-            // an extra phase/version tag downgrade to a legacy receipt.
-            let fields = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any]
-            let required: Set<String> = ["version", "reservation", "commandDigest", "deviceNameDigest"]
-            if let fields, Set(fields.keys) == (receipt.evidence == nil ? required : required.union(["evidence"])) {
-                return .legacyPending(receipt)
-            }
+        if bytes.count <= 768, let receipt = decodeLegacy(bytes) {
+            return .legacyPending(receipt)
         }
         guard let key, validWriteDigest(key), let envelope = try? JSONDecoder().decode(Envelope.self, from: bytes),
               envelope.version == 3, envelope.key == key else { throw NativeFirebaseWriteSession.Failure.unavailable }
@@ -65,6 +58,26 @@ enum NativeFirebaseWriteState: Equatable, Sendable {
         // Canonical bytes rule out extra/duplicated fields and phase confusion.
         guard try state.encode(key: key) == bytes else { throw NativeFirebaseWriteSession.Failure.unavailable }
         return state
+    }
+
+    private static func decodeLegacy(_ bytes: Data) -> NativeFirebaseWriteReceipt? {
+        guard let fields = try? UniqueJSONObject.parse(bytes),
+              let receipt = try? JSONDecoder().decode(NativeFirebaseWriteReceipt.self, from: bytes),
+              receipt.valid else { return nil }
+        // Historical encoders did not fix the key order. Validate exact keys
+        // instead of requiring a new serialization of these durable receipts.
+        let rootKeys: Set<String> = ["version", "reservation", "commandDigest", "deviceNameDigest"]
+        guard let evidence = receipt.evidence else { return Set(fields.keys) == rootKeys ? receipt : nil }
+        guard Set(fields.keys) == rootKeys.union(["evidence"]),
+              let evidenceFields = fields["evidence"] as? [String: Any] else { return nil }
+        let baseKeys: Set<String> = ["kind", "contextID", "resultDigest"]
+        let evidenceKeys: Set<String>
+        switch evidence.kind {
+        case .create: evidenceKeys = baseKeys.union(["itemID", "createTitleDigest", "createManualTitle"])
+        case .reply: evidenceKeys = baseKeys.union(["itemID"])
+        case .rename: evidenceKeys = baseKeys
+        }
+        return Set(evidenceFields.keys) == evidenceKeys ? receipt : nil
     }
 
     func encode(key: String) throws -> Data {

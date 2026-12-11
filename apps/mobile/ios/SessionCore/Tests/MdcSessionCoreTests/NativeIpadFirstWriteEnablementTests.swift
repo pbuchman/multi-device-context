@@ -196,6 +196,69 @@ final class NativeIpadFirstWriteEnablementTests: XCTestCase {
         XCTAssertThrowsError(try NativeFirebaseWriteState.decode(copied, key: String(repeating: "0", count: 64)))
     }
 
+    func testLegacyReceiptRejectsDuplicateMembersEvenWithEscapedSpelling() throws {
+        let f = try EnablementFixture()
+        let root = try legacyReceiptJSON(f.pending())
+        let legacy = try legacyReceiptJSON(legacyReply())
+        let digest = String(repeating: "a", count: 64)
+        let duplicates = [
+            root.replacingOccurrences(of: #""commandDigest":"\#(digest)""#,
+                                      with: #""commandDigest":"\#(digest)","commandDigest":"\#(digest)""#),
+            root.replacingOccurrences(of: #""commandDigest":"\#(digest)""#,
+                                      with: #""commandDigest":"\#(digest)","command\u0044igest":"\#(digest)""#),
+            legacy.replacingOccurrences(of: #""kind":"reply""#, with: #""kind":"reply","k\u0069nd":"reply""#),
+        ]
+        for (index, malformed) in duplicates.enumerated() {
+            XCTAssertNotEqual(malformed, index == 2 ? legacy : root)
+            XCTAssertThrowsError(try NativeFirebaseWriteKeychain.decodeStored(Data(malformed.utf8), key: f.scope.key))
+        }
+    }
+
+    func testLegacyEvidenceRejectsUnknownOrIrrelevantFields() throws {
+        let f = try EnablementFixture()
+        let reply = try legacyReceiptJSON(legacyReply())
+        for field in [#""resultScope":"foreign""#, #""createManualTitle":null"#, #""createTitleDigest":null"#] {
+            let malformed = reply.replacingOccurrences(of: #""kind":"reply""#, with: #""kind":"reply",\#(field)"#)
+            XCTAssertNotEqual(malformed, reply)
+            XCTAssertThrowsError(try NativeFirebaseWriteKeychain.decodeStored(Data(malformed.utf8), key: f.scope.key))
+        }
+    }
+
+    func testHistoricalReceiptShapesStayReadableAndNeverReserve() throws {
+        let f = try EnablementFixture()
+        let context = "22222222-2222-4222-8222-222222222222"
+        let item = "33333333-3333-4333-8333-333333333333"
+        let receipts: [NativeFirebaseWriteReceipt] = [
+            f.pending(), legacyReply(),
+            .init(commandDigest: String(repeating: "a", count: 64), deviceNameDigest: String(repeating: "b", count: 64),
+                  evidence: .init(.createText(contextID: context, itemID: item, title: "title", text: "note", manualTitle: false))),
+            .init(commandDigest: String(repeating: "a", count: 64), deviceNameDigest: String(repeating: "b", count: 64),
+                  evidence: .init(.rename(contextID: context, expectedTitle: "old", title: "new"))),
+        ]
+        for receipt in receipts {
+            let data = Data((" \n" + (try legacyReceiptJSON(receipt)) + "\t ").utf8)
+            XCTAssertEqual(try NativeFirebaseWriteKeychain.decodeStored(data, key: f.scope.key), receipt)
+            let state = try NativeFirebaseWriteState.decode(data, key: f.scope.key)
+            XCTAssertEqual(state, .legacyPending(receipt))
+            XCTAssertNil(state.reserving(f.pending()))
+            XCTAssertEqual(state.clearing(receipt), .legacyIdle)
+            XCTAssertNil(state.clearing(receipt)?.reserving(f.pending()))
+        }
+    }
+
+    private func legacyReply() -> NativeFirebaseWriteReceipt {
+        .init(commandDigest: String(repeating: "a", count: 64), deviceNameDigest: String(repeating: "b", count: 64),
+              evidence: .init(.replyText(contextID: "22222222-2222-4222-8222-222222222222",
+                                         itemID: "33333333-3333-4333-8333-333333333333", text: "synthetic note")))
+    }
+
+    private func legacyReceiptJSON(_ receipt: NativeFirebaseWriteReceipt) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .prettyPrinted
+        return try XCTUnwrap(String(data: encoder.encode(receipt), encoding: .utf8))
+            .replacingOccurrences(of: " : ", with: ":")
+    }
+
     private func assertFails(_ machine: NativeIpadFirstWriteEnablement,
                              intent: NativeIpadFirstWriteEnablement.Intent,
                              as expected: NativeIpadFirstWriteEnablement.Failure, line: UInt = #line) async {

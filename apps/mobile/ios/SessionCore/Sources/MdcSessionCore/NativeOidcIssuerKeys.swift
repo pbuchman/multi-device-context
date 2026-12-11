@@ -282,9 +282,9 @@ actor NativeOidcIssuerKeys {
 
 /// Foundation's JSON decoders do not reject duplicate members. Walk one
 /// bounded UTF-8 object first, checking structural grammar and the decoded
-/// name of every member (including escaped spellings). Foundation still does
-/// all value decoding and JOSE never canonicalizes or reserializes the input.
-private struct UniqueJSONObject {
+/// name of every member (including escaped spellings). Callers bound input
+/// length. Foundation still decodes values without reserializing the input.
+struct UniqueJSONObject {
     private enum Invalid: Error { case json }
     private let bytes: [UInt8]
     private var offset = 0
