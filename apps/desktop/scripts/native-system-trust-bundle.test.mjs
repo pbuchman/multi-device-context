@@ -194,3 +194,32 @@ test("distinguishes stalled startup from a stalled probe without exposing URLs",
   inspector.send = async () => { throw new Error("stalled at private URL"); };
   await assert.rejects(harness.evaluateWhenReady(inspector, ""), { message: "Electron startup sample failed: initial" });
 });
+
+test("an expired inspector command cannot close the shutdown channel or answer its next request", async () => {
+  const commands = [];
+  class Socket extends EventTarget {
+    closed = false;
+    constructor() {
+      super();
+      queueMicrotask(() => this.dispatchEvent(new Event("open")));
+    }
+    send(data) {
+      assert(!this.closed, "shutdown needs the original connection");
+      const { id, params } = JSON.parse(data);
+      commands.push(params.expression);
+      if (commands.length === 1) return;
+      for (const reply of [{ id: id - 1, result: "late" }, { id, result: "scheduled" }]) {
+        this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(reply) }));
+      }
+    }
+    close() { this.closed = true; }
+  }
+  const inspector = await harness.connectElectronInspector("ws://127.0.0.1", Socket);
+  try {
+    await assert.rejects(inspector.send("Runtime.evaluate", { expression: "startup" }, 5), /deadline/u);
+    assert.equal(await inspector.send("Runtime.evaluate", { expression: "shutdown" }, 1_000), "scheduled");
+    assert.deepEqual(commands, ["startup", "shutdown"]);
+  } finally {
+    inspector.close();
+  }
+});

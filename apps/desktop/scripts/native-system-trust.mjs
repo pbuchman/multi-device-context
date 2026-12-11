@@ -548,8 +548,8 @@ function launchPackagedElectron(electronPath, userDataPath) {
   });
 }
 
-async function connectElectronInspector(url) {
-  const socket = new WebSocket(url);
+export async function connectElectronInspector(url, Socket = WebSocket) {
+  const socket = new Socket(url);
   await withDeadline(new Promise((resolvePromise, reject) => {
     socket.addEventListener("open", resolvePromise, { once: true });
     socket.addEventListener("error", () => reject(new Error("Could not connect to packaged Electron inspector")), { once: true });
@@ -558,8 +558,11 @@ async function connectElectronInspector(url) {
   return {
     send(method, params = {}, deadlineMs = ELECTRON_DEADLINE_MS) {
       const id = ++nextId;
-      return withDeadline(new Promise((resolvePromise, reject) => {
-        const cleanup = () => {
+      // Time out only this command. A late reply cannot match a subsequent
+      // id and the controller still needs this exact session for app.quit().
+      let cleanup;
+      const reply = new Promise((resolvePromise, reject) => {
+        cleanup = () => {
           socket.removeEventListener("message", onMessage);
           socket.removeEventListener("close", onClose);
           socket.removeEventListener("error", onError);
@@ -567,17 +570,17 @@ async function connectElectronInspector(url) {
         const onMessage = event => {
           const message = JSON.parse(String(event.data));
           if (message.id !== id) return;
-          cleanup();
           if (message.error) reject(new Error(`Electron inspector ${method} failed: ${message.error.message}`));
           else resolvePromise(message.result);
         };
-        const onClose = () => { cleanup(); reject(new Error("Packaged Electron inspector closed unexpectedly")); };
-        const onError = () => { cleanup(); reject(new Error("Packaged Electron inspector failed")); };
+        const onClose = () => reject(new Error("Packaged Electron inspector closed unexpectedly"));
+        const onError = () => reject(new Error("Packaged Electron inspector failed"));
         socket.addEventListener("message", onMessage);
         socket.addEventListener("close", onClose, { once: true });
         socket.addEventListener("error", onError, { once: true });
         socket.send(JSON.stringify({ id, method, params }));
-      }), deadlineMs, `Electron inspector ${method}`, () => socket.close());
+      });
+      return withDeadline(reply, deadlineMs, `Electron inspector ${method}`).finally(cleanup);
     },
     close() { socket.close(); },
   };
