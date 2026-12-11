@@ -19,7 +19,14 @@ public final class NativeIpadSessionCoordinator {
     private let liveDriver: (any NativeIpadLiveDriver)?
     private let live: NativeIpadLiveInvalidation
     private var requestedView: NativeIpadLiveView?
+    private struct DeliveredReadGrant: Equatable {
+        let generation: UUID
+        let deviceID: String
+        let version: Int
+        let mode: InstallationDevice.Mode
+    }
     private var deliveredView: NativeIpadLiveView?
+    private var deliveredReadGrant: DeliveredReadGrant?
     private var viewEpoch = UUID()
     private var projectionEpoch = UUID()
     public static let liveFreshnessMilliseconds = 12_000
@@ -236,6 +243,7 @@ public final class NativeIpadSessionCoordinator {
         if requestedView != view {
             requestedView = view
             deliveredView = nil
+            deliveredReadGrant = nil
             viewEpoch = UUID()
             live.stopAll()
         }
@@ -254,9 +262,9 @@ public final class NativeIpadSessionCoordinator {
         let view = NativeIpadLiveView.contexts
         let expected = try reservation ?? reserveViewProjection(view)
         try requireProjection(expected, view: view)
-        try await authorizedRead({ try await self.data.refreshContexts() }) { records, _ in
+        try await authorizedRead({ try await self.data.refreshContexts() }) { records, policy in
             try requireProjection(expected, view: view)
-            deliveredView = view
+            recordDeliveredView(view, policy: policy)
             deliver(records)
         }
     }
@@ -269,7 +277,7 @@ public final class NativeIpadSessionCoordinator {
         try requireProjection(expected, view: view)
         try await authorizedRead({ try await self.data.refreshItems(contextID: contextID) }) { items, policy in
             try requireProjection(expected, view: view)
-            deliveredView = view
+            recordDeliveredView(view, policy: policy)
             deliveredPolicy = (policy.version, policy.mode)
             deliveredAttachments = Dictionary(uniqueKeysWithValues: items.compactMap { item in
                 guard item.ready, case .attachment = item.content else { return nil }
@@ -279,9 +287,15 @@ public final class NativeIpadSessionCoordinator {
         }
     }
 
+    private func recordDeliveredView(_ view: NativeIpadLiveView, policy: InstallationDevice) {
+        deliveredView = view
+        deliveredReadGrant = .init(generation: generation, deviceID: policy.id, version: policy.version, mode: policy.mode)
+    }
+
     public func abandonLiveDocument() {
         requestedView = nil
         deliveredView = nil
+        deliveredReadGrant = nil
         viewEpoch = UUID()
         projectionEpoch = UUID()
         live.stopAll()
@@ -294,7 +308,8 @@ public final class NativeIpadSessionCoordinator {
         _ view: NativeIpadLiveView, foregroundActive: @escaping @MainActor @Sendable () -> Bool
     ) async throws -> UUID {
         guard hasLiveSync, let liveDriver, let installation, let grant = firebase.currentGrant,
-              requestedView == view, deliveredView == view, foregroundActive() else {
+              requestedView == view, deliveredView == view, let readGrant = deliveredReadGrant,
+              readGrant.generation == generation, readGrant.deviceID == grant.mdcDeviceId, foregroundActive() else {
             throw NativeIpadLiveInvalidation.Failure.unavailable
         }
         let epoch = viewEpoch
@@ -302,24 +317,31 @@ public final class NativeIpadSessionCoordinator {
         let isCurrent: @MainActor @Sendable () -> Bool = { [weak self] in
             guard let self else { return false }
             return self.generation == attempt && self.viewEpoch == epoch && self.deliveredView == view
-                && self.firebase.currentGrant == grant && self.hasLiveSync && foregroundActive()
+                && self.deliveredReadGrant == readGrant && self.firebase.currentGrant == grant
+                && self.hasLiveSync && foregroundActive()
         }
-        var originalPolicy: InstallationDevice?
         return try await live.start(isCurrent: isCurrent, mayPublishChanges: { [weak self] in
             guard let self else { return false }
-            return self.attachmentTask == nil && !self.writeInFlight && !self.readInFlight
+            // The signal itself contains no data. While Share is active,
+            // let the renderer hide stale rows and defer its typed reload.
+            return !self.writeInFlight && !self.readInFlight
         }, authorize: { [weak self] in
             guard let self, isCurrent() else { throw NativeIpadLiveInvalidation.Failure.unavailable }
             do {
                 let bearer = try await self.firebase.deviceAuthorizationBearer()
                 guard isCurrent() else { throw NativeIpadLiveInvalidation.Failure.unavailable }
                 let device = try await self.control.revalidate(installation: installation, firebaseBearer: bearer)
-                guard isCurrent(), device.id == grant.mdcDeviceId else { throw NativeIpadLiveInvalidation.Failure.unavailable }
-                if let originalPolicy {
-                    guard device.version == originalPolicy.version, device.mode == originalPolicy.mode else {
-                        throw NativeIpadLiveInvalidation.Failure.unavailable
-                    }
-                } else { originalPolicy = device }
+                guard isCurrent() else { throw NativeIpadLiveInvalidation.Failure.unavailable }
+                guard device.id == readGrant.deviceID, device.version == readGrant.version, device.mode == readGrant.mode else {
+                    // Rendered bytes are anchored to the typed GET, not the
+                    // first listener response. Refuse even a successful new
+                    // policy until the renderer has done a fresh typed read.
+                    self.deliveredView = nil
+                    self.deliveredReadGrant = nil
+                    self.invalidateDeliveredAttachments()
+                    self.suspendAttachmentSharing()
+                    throw NativeIpadLiveInvalidation.Failure.unavailable
+                }
                 let scope = Self.makeLiveScope(grant, mode: device.mode, isCurrent: isCurrent)
                 try await liveDriver.validateParent(scope: scope, view: view)
                 try scope.requireCurrent()
@@ -336,8 +358,8 @@ public final class NativeIpadSessionCoordinator {
             self.invalidateDeliveredAttachments()
             self.suspendAttachmentSharing()
         }) { emit in
-            guard let originalPolicy, isCurrent() else { throw NativeIpadLiveInvalidation.Failure.unavailable }
-            let scope = Self.makeLiveScope(grant, mode: originalPolicy.mode, isCurrent: isCurrent)
+            guard isCurrent() else { throw NativeIpadLiveInvalidation.Failure.unavailable }
+            let scope = Self.makeLiveScope(grant, mode: readGrant.mode, isCurrent: isCurrent)
             return try await liveDriver.listen(scope: scope, view: view, emit: emit)
         }
     }
@@ -357,7 +379,7 @@ public final class NativeIpadSessionCoordinator {
         // The generation, trusted current scene and freshness must survive
         // the suspension between native lease validation and WebKit delivery.
         guard live.canDeliver(handle) else { deliver(.unavailable); return }
-        if event == .changed, attachmentTask != nil {
+        if event == .changed, readInFlight || writeInFlight {
             live.deferChange(handle)
             deliver(.idle)
         } else { deliver(event) }

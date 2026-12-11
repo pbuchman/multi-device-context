@@ -298,6 +298,18 @@ final class NativeIpadSessionCoordinatorTests: XCTestCase {
         } catch { XCTAssertEqual(error as? NativeAttachmentDownload.Failure, .denied) }
     }
 
+    func testFirstLivePolicyMustMatchDataAlreadyDeliveredToRenderer() async throws {
+        let fixture = try await fixture(failFirstConfig: false, liveEnabled: true)
+        await fixture.coordinator.resumeIfNeeded()
+        try await fixture.coordinator.deliverContexts { _ in }
+        await fixture.network.advancePolicyVersion()
+        do {
+            _ = try await fixture.coordinator.startLiveView(.contexts, foregroundActive: { true })
+            XCTFail("New policy started a listener over rows delivered under old policy")
+        } catch { }
+        XCTAssertTrue(fixture.sdk.liveObservedViews.isEmpty)
+    }
+
     func testLiveDetailParentDenialDoesNotSubscribeOrFallbackToContexts() async throws {
         let fixture = try await fixture(failFirstConfig: false, liveEnabled: true)
         await fixture.coordinator.resumeIfNeeded()
@@ -317,7 +329,7 @@ final class NativeIpadSessionCoordinatorTests: XCTestCase {
         XCTAssertTrue(fixture.sdk.liveObservedViews.isEmpty)
     }
 
-    func testValidLiveNotificationDoesNotCancelShareAndDirtyDeliveryWaits() async throws {
+    func testValidLiveNotificationHidesStaleRowsWithoutCancellingShare() async throws {
         let scratch = try attachmentScratch()
         defer { try? FileManager.default.removeItem(at: scratch) }
         let download = try attachmentFixture(scratch: scratch)
@@ -330,9 +342,10 @@ final class NativeIpadSessionCoordinatorTests: XCTestCase {
         let handle = try await fixture.coordinator.startLiveView(.items(contextID: parent), foregroundActive: { true })
         fixture.sdk.liveEmit?(.snapshot(fromCache: false, hasPendingWrites: false))
         let share = try await fixture.coordinator.shareAttachment(contextID: parent, itemID: item, foregroundActive: { true }) { file in
-            try await fixture.coordinator.deliverLiveChange(handle) { XCTAssertEqual($0, .idle) }
+            try await fixture.coordinator.deliverLiveChange(handle) { XCTAssertEqual($0, .changed) }
             XCTAssertTrue(FileManager.default.fileExists(atPath: file.url.path))
             XCTAssertEqual(fixture.sdk.liveCancels, 0)
+            fixture.sdk.liveEmit?(.snapshot(fromCache: false, hasPendingWrites: false))
             return .cancelled
         }
         XCTAssertEqual(share, .cancelled)
