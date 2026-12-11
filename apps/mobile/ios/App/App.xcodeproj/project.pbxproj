@@ -7,6 +7,11 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		95F304C157FC4C2685241E89 /* NativeFirebaseSDKAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AB12DA694DC4390AE261167 /* NativeFirebaseSDKAdapter.swift */; };
+		4EFD6AA53057412BBEB06FD8 /* FirebaseCore in Frameworks */ = {isa = PBXBuildFile; productRef = DCF1411C080B4BC489CDAF62 /* FirebaseCore */; };
+		611073934743449798CAB95B /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = 2D28DBDD31514CF8A0B0283F /* FirebaseAuth */; };
+		DA09B316D01E494BA4906A66 /* FirebaseFirestore in Frameworks */ = {isa = PBXBuildFile; productRef = 2788B2FD85DE42DBA804E59D /* FirebaseFirestore */; };
+		486F75F563424B2EA7281BB0 /* FirebaseStorage in Frameworks */ = {isa = PBXBuildFile; productRef = 869367B1955D4BAB8116CDFD /* FirebaseStorage */; };
 		F59E2CD927584FC5821BB421 /* MdcSessionCore in Frameworks */ = {isa = PBXBuildFile; productRef = 2A763B1BC9E94E529228227A /* MdcSessionCore */; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D22ABE82AF431CB00220026 /* CapApp-SPM */; };
@@ -21,6 +26,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		1AB12DA694DC4390AE261167 /* NativeFirebaseSDKAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeFirebaseSDKAdapter.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
 		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -41,6 +47,10 @@
 			files = (
 				4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */,
 				F59E2CD927584FC5821BB421 /* MdcSessionCore in Frameworks */,
+				4EFD6AA53057412BBEB06FD8 /* FirebaseCore in Frameworks */,
+				611073934743449798CAB95B /* FirebaseAuth in Frameworks */,
+				DA09B316D01E494BA4906A66 /* FirebaseFirestore in Frameworks */,
+				486F75F563424B2EA7281BB0 /* FirebaseStorage in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -71,6 +81,7 @@
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				9575E848302683D5004C1ED7 /* SceneDelegate.swift */,
+				1AB12DA694DC4390AE261167 /* NativeFirebaseSDKAdapter.swift */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
 				504EC3131FED79650016851F /* Info.plist */,
@@ -99,6 +110,10 @@
 			packageProductDependencies = (
 				4D22ABE82AF431CB00220026 /* CapApp-SPM */,
 				2A763B1BC9E94E529228227A /* MdcSessionCore */,
+				DCF1411C080B4BC489CDAF62 /* FirebaseCore */,
+				2D28DBDD31514CF8A0B0283F /* FirebaseAuth */,
+				2788B2FD85DE42DBA804E59D /* FirebaseFirestore */,
+				869367B1955D4BAB8116CDFD /* FirebaseStorage */,
 			);
 			productName = App;
 			productReference = 504EC3041FED79650016851F /* App.app */;
@@ -132,6 +147,7 @@
 			packageReferences = (
 				D4C12C0A2AAA248700AAC8A2 /* XCLocalSwiftPackageReference "CapApp-SPM" */,
 				5895800725344DAC873686E4 /* XCLocalSwiftPackageReference "SessionCore" */,
+				A32CFFBB1E994F7D84CFE3DA /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */,
 			);
 			productRefGroup = 504EC3051FED79650016851F /* Products */;
 			projectDirPath = "";
@@ -166,6 +182,7 @@
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */,
 				9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */,
+				95F304C157FC4C2685241E89 /* NativeFirebaseSDKAdapter.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -368,7 +385,38 @@
 		};
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		A32CFFBB1E994F7D84CFE3DA /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/firebase/firebase-ios-sdk.git";
+			requirement = {
+				kind = exactVersion;
+				version = 12.19.3;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
+		DCF1411C080B4BC489CDAF62 /* FirebaseCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A32CFFBB1E994F7D84CFE3DA /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseCore;
+		};
+		2D28DBDD31514CF8A0B0283F /* FirebaseAuth */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A32CFFBB1E994F7D84CFE3DA /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseAuth;
+		};
+		2788B2FD85DE42DBA804E59D /* FirebaseFirestore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A32CFFBB1E994F7D84CFE3DA /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseFirestore;
+		};
+		869367B1955D4BAB8116CDFD /* FirebaseStorage */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A32CFFBB1E994F7D84CFE3DA /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseStorage;
+		};
 		2A763B1BC9E94E529228227A /* MdcSessionCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 5895800725344DAC873686E4 /* XCLocalSwiftPackageReference "SessionCore" */;
