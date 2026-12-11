@@ -51,7 +51,7 @@ export const signOutIosNative = () => requestView({ operation: "signOut" });
 export type IosNativeContext = { id: string; title: string; createdAt: number; updatedAt: number };
 export type IosNativeItem = {
   id: string; contextId: string; createdAt: number;
-  content: { kind: "text" | "code"; text: string } | { kind: "attachment"; name: string; contentType: string; size: number };
+  content: { kind: "text" | "code"; text: string } | { kind: "attachment"; name: string; contentType: string; size: number; shareable: boolean };
 };
 
 const uuid = (value: unknown): value is string =>
@@ -92,10 +92,11 @@ export async function readIosNativeItems(contextID: string): Promise<IosNativeIt
     const base = { id: value.id, contextId: contextID, createdAt: value.createdAt };
     if (exact(content, ["kind", "text"]) && (content.kind === "text" || content.kind === "code")
       && bounded(content.text, 262_144)) return { ...base, content: { kind: content.kind, text: content.text } };
-    if (exact(content, ["kind", "name", "contentType", "size"]) && content.kind === "attachment"
+    const readyMetadata = exact(content, ["kind", "name", "contentType", "size", "shareable"]) && typeof content.shareable === "boolean";
+    if ((readyMetadata || exact(content, ["kind", "name", "contentType", "size"])) && content.kind === "attachment"
       && bounded(content.name, 255) && bounded(content.contentType, 255)
       && nonnegativeInt(content.size) && content.size > 0 && content.size <= 104_857_600) {
-      return { ...base, content: { kind: "attachment", name: content.name, contentType: content.contentType, size: content.size } };
+      return { ...base, content: { kind: "attachment", name: content.name, contentType: content.contentType, size: content.size, shareable: readyMetadata && content.shareable === true } };
     }
     throw incompatible();
   });

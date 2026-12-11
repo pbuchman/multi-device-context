@@ -5,7 +5,7 @@ export type IosReadItem = {
   id: string;
   contextId: string;
   createdAt: number;
-  content: { kind: "text" | "code"; text: string } | { kind: "attachment"; name: string; contentType: string; size: number };
+  content: { kind: "text" | "code"; text: string } | { kind: "attachment"; name: string; contentType: string; size: number; shareable: boolean };
 };
 export type IosNativeReadPort = {
   contexts(): Promise<IosReadContext[]>;
@@ -65,7 +65,7 @@ export function IosNativeContextReader({ port, share }: { port: IosNativeReadPor
   };
 
   const shareItem = (record: IosReadItem) => {
-    if (!share || loading || activeShare.current || selected !== record.contextId || record.content.kind !== "attachment") return;
+    if (!share || loading || activeShare.current || selected !== record.contextId || (record.content.kind !== "attachment" || !record.content.shareable)) return;
     const generation = Symbol();
     activeShare.current = generation;
     setShareFailed(false);
@@ -93,7 +93,7 @@ export function IosNativeContextReader({ port, share }: { port: IosNativeReadPor
     {selected && !loading && !failed && <section aria-label="Context items">
       {items.length === 0 ? <p>No items.</p> : <ul>{items.map(record => <li key={record.id}>
         {record.content.kind === "attachment" ? <><span>{record.content.name} (file)</span>
-          {share && <button type="button" disabled={sharing} aria-label={`Share ${record.content.name}`} onClick={() => shareItem(record)}>Share</button>}
+          {share && record.content.shareable && <button type="button" disabled={sharing} aria-label={`Share ${record.content.name}`} onClick={() => shareItem(record)}>Share</button>}
         </> :
           record.content.kind === "code" ? <pre>{record.content.text}</pre> : <p>{record.content.text}</p>}
       </li>)}</ul>}

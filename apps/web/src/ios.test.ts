@@ -128,3 +128,20 @@ it("offers attachment sharing only in a ready native session and never accepts f
     await expect(shareIosNativeAttachment(contextId, itemId)).rejects.toThrow("The iPad app bridge is incompatible.");
   } finally { vi.unstubAllGlobals(); }
 });
+
+it("treats missing attachment sharing readiness as false and rejects malformed readiness", async () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const itemId = "22222222-2222-4222-8222-222222222222";
+  const file = { kind: "attachment", name: "Synthetic.pdf", contentType: "application/pdf", size: 12 };
+  const makeReply = (content: object) => ({ protocolVersion: 1, items: [{ id: itemId, contextId: id, createdAt: 2, content }] });
+  const postMessage = vi.fn<(_: unknown) => Promise<unknown>>(async () => makeReply(file));
+  vi.stubGlobal("webkit", { messageHandlers: { mdcIosBootstrap: { postMessage } } });
+  try {
+    const { readIosNativeItems } = await import("./ios.js");
+    expect((await readIosNativeItems(id))[0]?.content).toEqual({ ...file, shareable: false });
+    postMessage.mockResolvedValueOnce(makeReply({ ...file, shareable: true }));
+    expect((await readIosNativeItems(id))[0]?.content).toEqual({ ...file, shareable: true });
+    postMessage.mockResolvedValueOnce(makeReply({ ...file, shareable: "true" }));
+    await expect(readIosNativeItems(id)).rejects.toThrow("The iPad app bridge is incompatible.");
+  } finally { vi.unstubAllGlobals(); }
+});

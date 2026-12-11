@@ -11,7 +11,7 @@ const contexts = vi.hoisted(() => vi.fn(async () => [{
 }]));
 const items = vi.hoisted(() => vi.fn(async () => [{
   id: "00000000-0000-4000-8000-000000000003", contextId: "00000000-0000-4000-8000-000000000001", createdAt: 2,
-  content: { kind: "attachment", name: "Synthetic.pdf", contentType: "application/pdf", size: 12 },
+  content: { kind: "attachment", name: "Synthetic.pdf", contentType: "application/pdf", size: 12, shareable: true },
 }]));
 const share = vi.hoisted(() => vi.fn(async () => "completed"));
 vi.mock("@capacitor/core", async (importOriginal) => {

@@ -61,16 +61,23 @@ it("clears previously rendered data and avoids SDK error details after an unavai
 it("offers native Share only when explicitly available and doesn't dispatch concurrent actions", async () => {
   const attachment: IosReadItem = {
     id: "00000000-0000-4000-8000-000000000004", contextId: first, createdAt: 2,
-    content: { kind: "attachment", name: "Synthetic.pdf", contentType: "application/pdf", size: 12 },
+    content: { kind: "attachment", name: "Synthetic.pdf", contentType: "application/pdf", size: 12, shareable: true },
   };
   let resolve!: (outcome: "completed" | "cancelled") => void;
-  const port = { contexts: vi.fn(async () => contexts), items: vi.fn(async () => [attachment]) };
+  const pending: IosReadItem = {
+    ...attachment,
+    id: "00000000-0000-4000-8000-000000000005",
+    content: { kind: "attachment", name: "Pending.pdf", contentType: "application/pdf", size: 12, shareable: false },
+  };
+  const port = { contexts: vi.fn(async () => contexts), items: vi.fn(async () => [attachment, pending]) };
   const share = vi.fn(() => new Promise<"completed" | "cancelled">(r => { resolve = r; }));
   const { rerender } = render(<IosNativeContextReader port={port} />);
   await userEvent.click(await screen.findByRole("button", { name: "First context" }));
   expect(await screen.findByText("Synthetic.pdf (file)")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Share Synthetic.pdf" })).toBeNull();
   rerender(<IosNativeContextReader port={port} share={share} />);
+  expect(screen.getByText("Pending.pdf (file)")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Share Pending.pdf" })).toBeNull();
   const button = screen.getByRole<HTMLButtonElement>("button", { name: "Share Synthetic.pdf" });
   await userEvent.click(button);
   await userEvent.click(button);
