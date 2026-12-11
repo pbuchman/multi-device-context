@@ -129,7 +129,10 @@ describe("first iPad write admission", () => {
     expect(documents.get(marker(current.device.id))).toMatchObject({
       protocolVersion: 1, phase: "eligible", uid: "owner", deviceId: current.device.id, grantVersion: 1,
     });
-    expect(await store.enrollIos("owner", enroll(12))).toEqual(current);
+    expect(current.freshWriteAdmission).toBe(true);
+    const {device,credential} = current;
+    expect(await store.enrollIos("owner", enroll(12), true)).toEqual({device,credential});
+    expect(await store.enrollIos("owner", enroll(12))).toEqual({device,credential});
     expect(documents.get(marker(current.device.id))).toMatchObject({ phase: "eligible" });
     const android = await store.enroll("owner", { name: "Phone", platform: "android" });
     expect(documents.has(marker(android.device.id))).toBe(false);
@@ -200,6 +203,52 @@ describe("first iPad write admission", () => {
     expect(documents.get(marker(device.id))).toMatchObject({phase:"consumed",admissionId:admitted.admissionId});
     await expect(store.enrollIos("owner",enroll(16),true)).rejects.toMatchObject({statusCode:403});
     expect(documents.has(path)).toBe(false);
+  });
+
+  it("returns fresh evidence to only one concurrent negotiated enrollment and not on replay", async () => {
+    const { store, documents } = fixture();
+    const [left,right] = await Promise.all([store.enrollIos("owner", enroll(23), true),store.enrollIos("owner", enroll(23), true)]);
+    expect([left,right].filter(row => row.freshWriteAdmission === true)).toHaveLength(1);
+    expect(right?.device).toEqual(left?.device);
+    expect(documents.size).toBe(4);
+  });
+
+  it("reads only exact consumed admission, current proof and own iPad version without touching documents", async () => {
+    const { store, documents } = fixture();
+    const { device, credential } = await store.enrollIos("owner", enroll(24), true);
+    const path = `users/owner/devices/${device.id}`, privatePath = `internalDeviceCredentials/${device.id}`;
+    const initial = documents.get(path)!;
+    const secret = documents.get(privatePath)!;
+    const interim = {deviceId:device.id,credential,admissionId:"abcdef00-0000-4000-8000-000000000022"};
+    await expect(store.statusIosWrite("owner",interim)).rejects.toMatchObject({statusCode:403});
+    const {admissionId}=await store.admitIosWrite("owner",proof(device.id,credential,25));
+    const input={deviceId:device.id,credential,admissionId};
+    const stored = documents.get(marker(device.id))!;
+    const before = [...documents];
+    await expect(store.statusIosWrite("owner",input)).resolves.toEqual({protocolVersion:1,grantVersion:1});
+    await expect(store.statusIosWrite("other",input)).rejects.toMatchObject({statusCode:403});
+    await expect(store.statusIosWrite("owner",interim)).rejects.toMatchObject({statusCode:403});
+    await expect(store.statusIosWrite("owner",{...input,credential:operation(97)})).rejects.toMatchObject({statusCode:403});
+    expect([...documents]).toEqual(before);
+    for (const changed of [{ mode:"all",version:2 },{ mode:"own",version:3 },{ platform:"desktop" }]) {
+      documents.set(path,{...initial,...changed});
+      await expect(store.statusIosWrite("owner",input)).rejects.toMatchObject({statusCode:403});
+    }
+    documents.set(path,{...initial,name:"Renamed"});
+    await expect(store.statusIosWrite("owner",input)).resolves.toEqual({protocolVersion:1,grantVersion:1});
+    const rotated = operation(76);
+    documents.set(privatePath,{...secret,digest:createHash("sha256").update(rotated).digest("hex")});
+    await expect(store.statusIosWrite("owner",input)).rejects.toMatchObject({statusCode:403});
+    await expect(store.statusIosWrite("owner",{...input,credential:rotated})).rejects.toMatchObject({statusCode:403});
+    documents.set(privatePath,secret);
+    documents.delete(marker(device.id));
+    await expect(store.statusIosWrite("owner",input)).rejects.toMatchObject({statusCode:403});
+    documents.set(marker(device.id),{...stored,grantVersion:2});
+    await expect(store.statusIosWrite("owner",input)).rejects.toMatchObject({statusCode:403});
+    documents.set(marker(device.id),stored);
+    documents.delete(path);
+    await expect(store.statusIosWrite("owner",input)).rejects.toMatchObject({statusCode:403});
+    expect(documents.get(marker(device.id))).toEqual(stored);
   });
 
   it("fails closed on transport loss rather than reclassifying the installation", async () => {

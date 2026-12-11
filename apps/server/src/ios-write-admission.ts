@@ -12,7 +12,18 @@ export const IosWriteAdmissionRequestSchema = DeviceCredentialSchema.extend({
   operationId: canonicalSecret,
 }).strict();
 
+export const IosWriteStatusRequestSchema = IosWriteAdmissionRequestSchema.omit({ operationId: true }).extend({
+  admissionId: canonicalDeviceId,
+}).strict();
+
+export const IOS_WRITE_STATUS_PATH = "/api/device/ios-write-status";
+export const IOS_WRITE_PROTOCOL_HEADER = "x-mdc-ios-write-protocol";
+export const IOS_WRITE_FRESH_HEADER = "x-mdc-ios-write-fresh";
+export const IOS_WRITE_ENROLL_NEGOTIATION = "3";
+
 export type IosWriteAdmissionRequest = ReturnType<typeof IosWriteAdmissionRequestSchema.parse>;
+export type IosWriteStatusRequest = ReturnType<typeof IosWriteStatusRequestSchema.parse>;
+export type IosWriteStatusResponse = { protocolVersion: 1; grantVersion: 1 };
 export type IosWriteAdmissionResponse = { protocolVersion: 1; admissionId: string };
 
 export class IosWriteAdmissionUnavailable extends Error {

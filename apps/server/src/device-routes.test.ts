@@ -137,12 +137,15 @@ it("exposes first-write admission only to the independently enabled iPad test co
   const validID = "abcdef00-0000-4000-8000-000000000010";
   const admissionID = "00000000-0000-4000-8000-000000000020";
   const credential = Buffer.alloc(32,18).toString("base64url");
-  const enrollIos = vi.fn(async () => ({ device:{...device,id:validID,platform:"ios" as const},credential }));
+  const normalEnroll = { device:{...device,id:validID,platform:"ios" as const},credential };
+  const enrollIos = vi.fn(async (_uid: string, _input: object, _negotiated?: true):
+    Promise<typeof normalEnroll & { freshWriteAdmission?: true }> => normalEnroll);
   const admitIosWrite = vi.fn(async () => ({ protocolVersion: 1 as const, admissionId: admissionID }));
+  const statusIosWrite = vi.fn(async () => ({ protocolVersion: 1 as const, grantVersion: 1 as const }));
   const iosAuth = {publicConfig:{auth0:{domain:config.auth0.domain,audience:"api",
     clientId:"ios",connection:"google-oauth2" as const},redirectUri:"com.example.ipad://callback/native"},
     allowedOwners:new Set(["owner","another"])};
-  const options = {publicConfig:config, backend, devices:{...devices,enrollIos,admitIosWrite}, iosAuth,
+  const options = {publicConfig:config, backend, devices:{...devices,enrollIos,admitIosWrite,statusIosWrite}, iosAuth,
     verifier:async(token:string)=>{if(token!=="google")throw Error();return {uid:"owner",subject:"google-oauth2|synthetic",azp:"native"};},
     iosVerifier:async(token:string)=>{
       if(!["ipad","non-cohort","native-azp"].includes(token))throw Error();
@@ -174,12 +177,76 @@ it("exposes first-write admission only to the independently enabled iPad test co
     expect((await admit(enabled,ipad,payload)).statusCode).toBe(400);
   }
   expect(admitIosWrite).not.toHaveBeenCalled();
-  expect((await disabled.inject({method:"POST",url:"/api/devices/enroll",headers:ipad,payload:enrollInput})).statusCode).toBe(201);
-  expect(enrollIos).toHaveBeenLastCalledWith("owner",enrollInput);
-  expect((await enabled.inject({method:"POST",url:"/api/devices/enroll",headers:nonCohort,payload:enrollInput})).statusCode).toBe(201);
-  expect(enrollIos).toHaveBeenLastCalledWith("another",enrollInput);
-  expect((await enabled.inject({method:"POST",url:"/api/devices/enroll",headers:ipad,payload:enrollInput})).statusCode).toBe(201);
+  const protocolHeader="x-mdc-ios-write-protocol", freshHeader="x-mdc-ios-write-fresh";
+  const negotiate = {...ipad,[protocolHeader]:"3"};
+  const enroll = (app:typeof enabled, headers:Record<string,string|string[]>) =>
+    app.inject({method:"POST",url:"/api/devices/enroll",headers,payload:enrollInput});
+  const ordinaryEnrolls: [typeof enabled,Record<string,string|string[]>,string][] = [
+    [disabled,negotiate,"owner"], [enabled,{...nonCohort,[protocolHeader]:"3"},"another"], [enabled,ipad,"owner"],
+    [enabled,{...ipad,[protocolHeader]:"2"},"owner"], [enabled,{...ipad,[protocolHeader]:["3","3"]},"owner"],
+  ];
+  for (const [app,headers,uid] of ordinaryEnrolls) {
+    const ordinary = await enroll(app,headers);
+    expect(ordinary.statusCode).toBe(201);
+    expect(ordinary.json()).toEqual(normalEnroll);
+    expect(ordinary.headers[freshHeader]).toBeUndefined();
+    expect(enrollIos).toHaveBeenLastCalledWith(uid,enrollInput);
+  }
+  enrollIos.mockResolvedValueOnce({...normalEnroll,freshWriteAdmission:true});
+  const first = await enroll(enabled,negotiate);
+  expect(first.statusCode).toBe(201);
+  expect(first.json()).toEqual(normalEnroll);
+  expect(first.headers[freshHeader]).toBe("3");
+  expect(first.headers["cache-control"]).toBe("no-store");
   expect(enrollIos).toHaveBeenLastCalledWith("owner",enrollInput,true);
+  // Treat the first 201 as lost; a replay cannot recreate the hint.
+  const replay = await enroll(enabled,negotiate);
+  expect(replay.statusCode).toBe(201);
+  expect(replay.json()).toEqual(normalEnroll);
+  expect(replay.headers[freshHeader]).toBeUndefined();
+
+  const statusURL="/api/device/ios-write-status";
+  const statusInput={deviceId:validID,credential,admissionId:admissionID};
+  const status=(app:typeof enabled,headers:Record<string,string>,payload:object=statusInput)=>
+    app.inject({method:"POST",url:statusURL,headers,payload});
+  for (const app of [disabled,flagOnly]) {
+    expect(app.hasRoute({method:"POST",url:statusURL})).toBe(false);
+    const off = await status(app,ipad);
+    expect(off.statusCode).toBe(404);
+    expect(off.headers["cache-control"]).toBe("no-store");
+  }
+  expect(enabled.hasRoute({method:"POST",url:statusURL})).toBe(true);
+  for (const headers of [{},{authorization:"Bearer firebase"},google,{authorization:"Bearer native-azp"},nonCohort,
+    {...ipad,cookie:"forged=1"},{...ipad,origin:"null"}]) {
+    const denied=await status(enabled,headers);
+    expect(denied.statusCode).toBe(403);
+    expect(denied.headers["cache-control"]).toBe("no-store");
+  }
+  for (const payload of [{...statusInput,uid:"owner"}, {...statusInput,deviceId:validID.toUpperCase()},
+    {...statusInput,credential:"a".repeat(43)}, {...statusInput,admissionId:"missing"}, {...statusInput,operationId:op},
+    {deviceId:validID,credential}]) {
+    const rejected=await status(enabled,ipad,payload);
+    expect(rejected.statusCode).toBe(400);
+    expect(rejected.headers["cache-control"]).toBe("no-store");
+  }
+  const malformed=await enabled.inject({method:"POST",url:statusURL,
+    headers:{...ipad,"content-type":"application/json"},payload:"{"});
+  expect(malformed.statusCode).toBe(400);
+  expect(malformed.headers["cache-control"]).toBe("no-store");
+  expect(statusIosWrite).not.toHaveBeenCalled();
+  iosAuth.allowedOwners.delete("owner");
+  expect((await status(enabled,ipad)).statusCode).toBe(403);
+  expect(statusIosWrite).not.toHaveBeenCalled();
+  iosAuth.allowedOwners.add("owner");
+  const live=await status(enabled,ipad);
+  expect(live.statusCode).toBe(200);
+  expect(live.headers["cache-control"]).toBe("no-store");
+  expect(live.json()).toEqual({protocolVersion:1,grantVersion:1});
+  expect(statusIosWrite).toHaveBeenCalledExactlyOnceWith("owner",statusInput);
+  statusIosWrite.mockRejectedValueOnce(new DependencyUnavailable());
+  const unavailable=await status(enabled,ipad);
+  expect(unavailable.statusCode).toBe(503);
+  expect(unavailable.headers["cache-control"]).toBe("no-store");
 
   const response=await admit(enabled,ipad);
   expect(response.statusCode).toBe(200);

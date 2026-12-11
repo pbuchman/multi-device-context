@@ -53,6 +53,12 @@ it("allows only one real concurrent admission and denies clients access to its m
   const eligible = await enroll(true);
   const marker = db.doc(eligible.marker);
   const grantBefore = (await db.doc(eligible.grant).get()).data();
+  expect(eligible.freshWriteAdmission).toBe(true);
+  await expect(store.enrollIos(uid, eligible.operation, true)).resolves.toEqual({
+    device: eligible.device, credential: eligible.credential,
+  });
+  const statusInput = { deviceId: eligible.device.id, credential: eligible.credential, admissionId: randomUUID() };
+  await expect(store.statusIosWrite(uid, statusInput)).rejects.toMatchObject({ statusCode: 403 });
   expect((await marker.get()).data()?.phase).toBe("eligible");
   const firestoreClient = environment!.authenticatedContext(uid, { mdcDeviceId: eligible.device.id }).firestore();
   const clientMarker = doc(firestoreClient, eligible.marker);
@@ -71,19 +77,29 @@ it("allows only one real concurrent admission and denies clients access to its m
   expect(loser).toMatchObject({ status: "rejected", reason: { statusCode: 409 } });
   // Treat the first success as a lost response: retry the exact saved operation.
   await expect(store.admitIosWrite(uid, commands[index]!)).resolves.toEqual(result);
+  const binding = { ...statusInput, admissionId: result.admissionId };
+  const tracked = [marker, db.doc(eligible.grant), db.doc(`internalDeviceCredentials/${eligible.device.id}`)];
+  const beforeStatus = await db.getAll(...tracked);
+  await expect(store.statusIosWrite(uid, binding)).resolves.toEqual({ protocolVersion: 1, grantVersion: 1 });
+  await expect(store.statusIosWrite(uid, statusInput)).rejects.toMatchObject({ statusCode: 403 });
+  const afterStatus = await db.getAll(...tracked);
+  expect(afterStatus.map(snapshot => [snapshot.data(), snapshot.updateTime?.toMillis()]))
+    .toEqual(beforeStatus.map(snapshot => [snapshot.data(), snapshot.updateTime?.toMillis()]));
   expect((await marker.get()).data()).toMatchObject({ phase: "consumed", admissionId: result.admissionId });
   expect((await db.doc(eligible.grant).get()).data()).toEqual(grantBefore);
   await assertFails(getDocFromServer(clientMarker));
   await assertFails(setDoc(clientMarker, { phase: "eligible" }));
 
   await db.doc(eligible.grant).update({ version: 3, mode: "own" });
+  await expect(store.statusIosWrite(uid, binding)).rejects.toMatchObject({ statusCode: 403 });
   await expect(store.admitIosWrite(uid, commands[index]!)).rejects.toMatchObject({ statusCode: 403 });
   expect((await marker.get()).data()).toMatchObject({ phase: "consumed", admissionId: result.admissionId });
 });
 
 it("does not make a historical installation eligible on enrollment replay", async () => {
   const historical = await enroll();
-  await expect(store.enrollIos(uid, historical.operation, true)).resolves.toMatchObject({ device: historical.device, credential: historical.credential });
+  await expect(store.enrollIos(uid, historical.operation, true))
+    .resolves.toEqual({ device: historical.device, credential: historical.credential });
   expect((await db.doc(historical.marker).get()).exists).toBe(false);
   await expect(store.admitIosWrite(uid, {
     deviceId: historical.device.id, credential: historical.credential, operationId: operationId(),
