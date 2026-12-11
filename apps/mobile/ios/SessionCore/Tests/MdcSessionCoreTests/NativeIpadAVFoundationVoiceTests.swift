@@ -1,0 +1,243 @@
+import AVFoundation
+import Foundation
+import XCTest
+@testable import MdcSessionCore
+
+@MainActor
+final class NativeIpadAVFoundationVoiceTests: XCTestCase {
+    let owner = NativeIpadVoiceScope(owner: "synthetic-owner", installation: UUID(), context: UUID(), generation: 1)
+
+    func testGenuineSyntheticAACIsPlayableAndExactStageClosesOnDiscard() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = VoiceAdapterFixture()
+        let recorder = try adapter(root, fixture: fixture)
+        let id = UUID()
+        try recorder.begin(id: id, scope: owner, durationLimit: .seconds(2), byteLimit: 2_000_000)
+        let artifact = try await recorder.finish(id: id)
+        let file = try XCTUnwrap(fixture.recorder?.url)
+        XCTAssertEqual(file.lastPathComponent, "voice.m4a")
+        XCTAssertNotNil(UUID(uuidString: file.deletingLastPathComponent().lastPathComponent))
+        let attrs = try FileManager.default.attributesOfItem(atPath: file.path)
+        XCTAssertEqual((attrs[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+        XCTAssertEqual((attrs[.size] as? NSNumber)?.intValue, artifact.byteCount)
+        #if os(iOS)
+        XCTAssertEqual(attrs[.protectionKey] as? FileProtectionType, .complete)
+        XCTAssertEqual(try file.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        #endif
+        XCTAssertEqual(artifact.contentType, "audio/mp4")
+        let audio = try AVAudioFile(forReading: file)
+        let duration = Double(audio.length) / audio.processingFormat.sampleRate
+        XCTAssertEqual(duration, 0.25, accuracy: 0.1)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: audio.processingFormat,
+                                                    frameCapacity: AVAudioFrameCount(audio.length)))
+        try audio.read(into: buffer)
+        XCTAssertGreaterThan(buffer.frameLength, 100)
+        let pcm = try XCTUnwrap(buffer.floatChannelData?[0])
+        XCTAssertGreaterThan((0..<Int(buffer.frameLength)).map { abs(pcm[$0]) }.max() ?? 0, Float(0.01))
+        recorder.discard(id: id)
+        recorder.discard(id: id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertTrue(try leftovers(root).isEmpty)
+    }
+
+    func testArtifactWithActualAudioLongerThanLimitIsRejectedNotClamped() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = VoiceAdapterFixture()
+        fixture.seconds = 0.8
+        let recorder = try adapter(root, fixture: fixture)
+        let id = UUID()
+        try recorder.begin(id: id, scope: owner, durationLimit: .milliseconds(500), byteLimit: 2_000_000)
+        do {
+            _ = try await recorder.finish(id: id)
+            XCTFail("oversize media timeline accepted")
+        } catch { XCTAssertEqual(error as? NativeIpadAVFoundationVoice.Failure, .invalidMedia) }
+        XCTAssertTrue(try leftovers(root).isEmpty)
+    }
+
+    func testDiscardDuringFinishResumesOnceAndLateCompletionDoesNotResurrect() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = VoiceAdapterFixture()
+        fixture.holdCompletion = true
+        let recorder = try adapter(root, fixture: fixture)
+        let id = UUID()
+        try recorder.begin(id: id, scope: owner, durationLimit: .seconds(2), byteLimit: 2_000_000)
+        let finisher = Task { @MainActor in try await recorder.finish(id: id) }
+        let old = try XCTUnwrap(fixture.recorder)
+        await old.awaitStop()
+        recorder.discard(id: id)
+        old.emit(.completed(success: true))
+        do { _ = try await finisher.value; XCTFail("cancelled capture returned artifact") }
+        catch { XCTAssertTrue(error is CancellationError) }
+        XCTAssertTrue(try leftovers(root).isEmpty)
+    }
+
+    func testOrphanSweepRemovesOnlyPrivateUUIDDirectoriesAndUnauthorizedCaptureNeverStarts() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let orphan = root.appendingPathComponent(UUID().uuidString.lowercased(), isDirectory: true)
+        let unrelated = root.appendingPathComponent("preserve-other-data", isDirectory: true)
+        try FileManager.default.createDirectory(at: orphan, withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(at: unrelated, withIntermediateDirectories: false)
+        let fixture = VoiceAdapterFixture()
+        fixture.foreground = false
+        let recorder = try adapter(root, fixture: fixture)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: orphan.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unrelated.path))
+        XCTAssertThrowsError(try recorder.begin(id: UUID(), scope: owner, durationLimit: .seconds(1), byteLimit: 2_000_000))
+        XCTAssertNil(fixture.recorder)
+    }
+
+    func testNativeQuotaWatchdogErasesOversizeWithoutUISampling() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = VoiceAdapterFixture()
+        fixture.holdCompletion = true
+        let driver = try adapter(root, fixture: fixture)
+        try driver.begin(id: UUID(), scope: owner, durationLimit: .seconds(2), byteLimit: 65_536)
+        let active = try XCTUnwrap(fixture.recorder)
+        XCTAssertEqual(active.configuredDuration, 1)
+        try Data(repeating: 0x11, count: 70_000).write(to: active.url)
+        for _ in 0..<30 where FileManager.default.fileExists(atPath: active.url.path) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: active.url.path))
+        XCTAssertTrue(try leftovers(root).isEmpty)
+    }
+
+    func testMissingSystemCompletionFailsBoundedlyAndErases() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = VoiceAdapterFixture()
+        fixture.holdCompletion = true
+        let driver = try adapter(root, fixture: fixture)
+        let id = UUID()
+        try driver.begin(id: id, scope: owner, durationLimit: .seconds(2), byteLimit: 2_000_000)
+        do {
+            _ = try await driver.finish(id: id)
+            XCTFail("Missing native callback returned an artifact")
+        } catch { XCTAssertEqual(error as? NativeIpadAVFoundationVoice.Failure, .unavailable) }
+        XCTAssertTrue(try leftovers(root).isEmpty)
+    }
+
+    func testLateCallbackAndDeinitCannotTouchReplacementEvenIfCallerReusesID() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = VoiceAdapterFixture()
+        fixture.holdCompletion = true
+        let driver = try adapter(root, fixture: fixture)
+        let id = UUID()
+        try driver.begin(id: id, scope: owner, durationLimit: .seconds(2), byteLimit: 2_000_000)
+        let first = try XCTUnwrap(fixture.recorder)
+        let finisher = Task { @MainActor in try await driver.finish(id: id) }
+        await first.awaitStop()
+        driver.discard(id: id)
+        fixture.holdCompletion = false
+        try driver.begin(id: id, scope: owner, durationLimit: .seconds(2), byteLimit: 2_000_000)
+        let second = try XCTUnwrap(fixture.recorder)
+        XCTAssertNotEqual(first.url, second.url)
+        do { _ = try await finisher.value; XCTFail("The discarded attempt returned a result") }
+        catch { XCTAssertTrue(error is CancellationError) }
+        first.emit(.failed)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: second.url.path))
+        _ = try await driver.finish(id: id)
+        driver.discard(id: id)
+        XCTAssertTrue(try leftovers(root).isEmpty)
+    }
+
+    func testHardLinkedTakeCannotChangeAnotherFilesPermissions() async throws {
+        let root = try scratch()
+        let outside = try scratch()
+        defer { try? FileManager.default.removeItem(at: root); try? FileManager.default.removeItem(at: outside) }
+        let sentinel = outside.appendingPathComponent("synthetic-control")
+        let manager = FileManager.default
+        XCTAssertTrue(manager.createFile(atPath: sentinel.path, contents: Data("keep".utf8),
+                                         attributes: [.posixPermissions: 0o644]))
+        let fixture = VoiceAdapterFixture()
+        fixture.holdCompletion = true
+        fixture.prepare = { url in
+            try manager.removeItem(at: url)
+            try manager.linkItem(at: sentinel, to: url)
+        }
+        let driver = try adapter(root, fixture: fixture)
+        XCTAssertThrowsError(try driver.begin(id: UUID(), scope: owner, durationLimit: .seconds(1), byteLimit: 2_000_000))
+        XCTAssertEqual(try Data(contentsOf: sentinel), Data("keep".utf8))
+        let originalAttrs = try manager.attributesOfItem(atPath: sentinel.path)
+        XCTAssertEqual((originalAttrs[.posixPermissions] as? NSNumber)?.intValue, 0o644)
+        XCTAssertTrue(try leftovers(root).isEmpty)
+    }
+
+    private func adapter(_ root: URL, fixture: VoiceAdapterFixture) throws -> NativeIpadAVFoundationVoice {
+        try .init(scratchRoot: root, currentScope: { self.owner }, foreground: { fixture.foreground }, permissionGranted: { true }) {
+            url, emit in
+            let recorder = FixtureAudioRecorder(url: url, seconds: fixture.seconds, holdCompletion: fixture.holdCompletion, emit: emit)
+            fixture.recorder = recorder
+            recorder.prepareHook = fixture.prepare
+            return recorder
+        }
+    }
+
+    private func scratch() throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        return root
+    }
+
+    private func leftovers(_ root: URL) throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+    }
+}
+
+@MainActor private final class VoiceAdapterFixture {
+    var recorder: FixtureAudioRecorder?
+    var prepare: (@MainActor (URL) throws -> Void)?
+    var seconds = 0.25
+    var holdCompletion = false
+    var foreground = true
+}
+
+@MainActor private final class FixtureAudioRecorder: NativeIpadAudioRecorderBackend {
+    let url: URL
+    let seconds: Double
+    let holdCompletion: Bool
+    let emit: @MainActor (NativeIpadAudioRecorderEvent) -> Void
+    var configuredDuration: TimeInterval?
+    var prepareHook: (@MainActor (URL) throws -> Void)?
+    private var stopped = false
+    private var listener: CheckedContinuation<Void, Never>?
+    init(url: URL, seconds: Double, holdCompletion: Bool, emit: @escaping @MainActor (NativeIpadAudioRecorderEvent) -> Void) {
+        self.url = url
+        self.seconds = seconds
+        self.holdCompletion = holdCompletion
+        self.emit = emit
+    }
+    func prepare() throws { try prepareHook?(url) }
+    func start(forDuration duration: TimeInterval) -> Bool { configuredDuration = duration; return true }
+    func level() -> Double { 0.5 }
+    func stop() {
+        guard !stopped else { return }
+        stopped = true
+        listener?.resume()
+        listener = nil
+        guard !holdCompletion else { return }
+        do { try writePCM(); emit(.completed(success: true)) }
+        catch { emit(.failed) }
+    }
+    func awaitStop() async {
+        if stopped { return }
+        await withCheckedContinuation { listener = $0 }
+    }
+    private func writePCM() throws {
+        let format = AVAudioFormat(standardFormatWithSampleRate: 22_050, channels: 1)!
+        let frames = AVAudioFrameCount(22_050 * seconds)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames)!
+        buffer.frameLength = frames
+        let samples = buffer.floatChannelData![0]
+        for index in 0..<Int(frames) { samples[index] = 0.25 * sin(Float(index) / 8) }
+        let writer = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: 22_050, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 32_000])
+        try writer.write(from: buffer)
+    }
+}

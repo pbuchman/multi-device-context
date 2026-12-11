@@ -1,0 +1,114 @@
+#if os(iOS)
+import AVFoundation
+import Foundation
+import UIKit
+
+@MainActor
+final class NativeIpadSystemAudioRecorder: NSObject, NativeIpadAudioRecorderBackend, AVAudioRecorderDelegate {
+    private let url: URL
+    private let emit: @MainActor @Sendable (NativeIpadAudioRecorderEvent) -> Void
+    private let session = AVAudioSession.sharedInstance()
+    private var recorder: AVAudioRecorder?
+    private var activated = false
+    private var didReport = false
+    private var lifecycle: [any NSObjectProtocol] = []
+
+    init(url: URL, emit: @escaping @MainActor @Sendable (NativeIpadAudioRecorderEvent) -> Void) throws {
+        self.url = url
+        self.emit = emit
+        super.init()
+    }
+
+    func prepare() throws {
+        guard recorder == nil, !didReport else { throw NativeIpadAVFoundationVoice.Failure.unavailable }
+        do {
+            try session.setCategory(.record, mode: .default, options: [])
+            try session.setActive(true)
+            activated = true
+            let settings: [String: Any] = [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: 22_050,
+                AVNumberOfChannelsKey: 1,
+                AVEncoderBitRateKey: 32_000,
+                AVEncoderBitRateStrategyKey: AVAudioBitRateStrategy_Constant,
+            ]
+            let candidate = try AVAudioRecorder(url: url, settings: settings)
+            candidate.delegate = self
+            candidate.isMeteringEnabled = true
+            guard candidate.prepareToRecord() else { throw NativeIpadAVFoundationVoice.Failure.unavailable }
+            recorder = candidate
+            observeLifecycle()
+        } catch {
+            releaseSession()
+            throw error
+        }
+    }
+
+    func start(forDuration duration: TimeInterval) -> Bool {
+        guard duration.isFinite, duration > 0 else { return false }
+        return recorder?.record(forDuration: duration) ?? false
+    }
+
+    func level() -> Double {
+        guard let recorder, recorder.isRecording else { return 0 }
+        recorder.updateMeters()
+        return pow(10, Double(recorder.averagePower(forChannel: 0)) / 20)
+    }
+
+    func stop() {
+        recorder?.stop()
+        releaseSession()
+    }
+
+    private func observeLifecycle() {
+        let center = NotificationCenter.default
+        lifecycle = [
+            center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: nil) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.report(.failed) }
+            },
+            center.addObserver(forName: UIScene.willDeactivateNotification, object: nil, queue: nil) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.report(.failed) }
+            },
+            center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: nil) { [weak self] note in
+                guard (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? NSNumber)?.uintValue
+                    == AVAudioSession.InterruptionType.began.rawValue else { return }
+                Task { @MainActor [weak self] in self?.report(.failed) }
+            },
+            center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: nil) { [weak self] note in
+                guard (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.uintValue
+                    == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue else { return }
+                Task { @MainActor [weak self] in self?.report(.failed) }
+            },
+            center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: session, queue: nil) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.report(.failed) }
+            },
+        ]
+    }
+
+    private func releaseSession() {
+        let center = NotificationCenter.default
+        for observer in lifecycle { center.removeObserver(observer) }
+        lifecycle.removeAll()
+        if activated {
+            activated = false
+            try? session.setActive(false, options: [.notifyOthersOnDeactivation])
+        }
+    }
+
+    private func report(_ event: NativeIpadAudioRecorderEvent) {
+        guard !didReport else { return }
+        didReport = true
+        if case .failed = event { recorder?.stop() }
+        releaseSession()
+        emit(event)
+    }
+
+    nonisolated func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
+        Task { @MainActor [weak self] in self?.report(.completed(success: flag)) }
+    }
+
+    nonisolated func audioRecorderEncodeErrorDidOccur(_ recorder: AVAudioRecorder, error: (any Error)?) {
+        Task { @MainActor [weak self] in self?.report(.failed) }
+    }
+}
+#endif
