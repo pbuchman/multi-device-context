@@ -27,7 +27,7 @@ signer, bundle ID and existing app data still needs physical verification.
 
    ```sh
    node apps/mobile/scripts/ios-device-metadata.mjs \
-     --version 0.10.3 --build 43 --previous-build 42
+     --version "$(node -p "require('./apps/mobile/package.json').version")" --build 43 --previous-build 42
    ```
 
    Apply the two reported Xcode settings to the App target for the chosen device
@@ -41,7 +41,7 @@ signer, bundle ID and existing app data still needs physical verification.
 
    ```sh
    node apps/mobile/scripts/ios-device-metadata.mjs \
-     --version 0.10.3 --build 43 --previous-build 42 \
+     --version "$(node -p "require('./apps/mobile/package.json').version")" --build 43 --previous-build 42 \
      --device-os 18.5 --app-info "$DEVICE_APP/Info.plist"
    ```
 

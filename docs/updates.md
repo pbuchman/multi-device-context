@@ -147,6 +147,16 @@ against the exact candidate, readiness, and older client compatibility.
 Publish the complete release as a **prerelease** only after its additional
 acceptance gates below pass.
 
+For 0.10.4, use Android code 43 only if the previous published and intended
+installed codes are lower; keep the application ID and existing signer.
+Verify an in-place upgrade from the official 0.10.3/code 42 APK with queued
+work preserved, and separately verify each desktop candidate against the
+previous 0.10.3 Preview installer. The optional DUDU companion is unchanged.
+The private Xcode development-signed iPad pilot is not a public release asset
+or catalog entry; keep its app, signing profile and private evidence out of
+GitHub. The iPad source and operator procedures are included, but iPad sign-in
+is not generally available.
+
 For 0.10.3, the release APK uses code 42. Verify an in-place upgrade from the
 official 0.10.2/code 41 APK, the same package identity and signer, and retained
 queued work. Use the existing signing procedure, not a new identity. Verify
