@@ -102,13 +102,13 @@ update a privately signed installation.
 
 Set an explicit positive `MDC_ANDROID_VERSION_CODE` for every device build and
 increase it for each update. It is not automatically incremented. Keep the
-application ID and signing key unchanged. The 0.10.3 build uses code 42. A
+application ID and signing key unchanged. The 0.10.4 build uses code 43. A
 higher code can update an older installation in place only when signed with the
-same key. Verify the 0.10.2/code 41 to 0.10.3/code 42 path on the exact accepted
+same key. Verify the 0.10.3/code 42 to 0.10.4/code 43 path on the exact accepted
 release APK. Reserve published codes for their original releases.
 
 ```sh
-export MDC_ANDROID_VERSION_CODE=42
+export MDC_ANDROID_VERSION_CODE=43
 pnpm --filter @mdc/mobile android:release
 ```
 
@@ -284,8 +284,8 @@ For a DUDU head unit with a privileged APP1 launcher and Android 13 or later,
 install the standard **Multi Device Context** 0.10.1 Preview APK in place, then
 install the optional **MDC Voice Toggle** 1.1.0/code 2 APK from the same release.
 Use the Android installer to replace an older local DUDU build in place.
-Both APKs must use the existing MDC signing key. To build the pair, use the
-normal release configuration and include the companion module:
+Both APKs must use the existing MDC signing key. This historical build example
+applies only to the 0.10.1 source. Do not reuse code 40 for a newer build:
 
 ```sh
 MDC_ANDROID_DUDU_BRIDGE=true MDC_ANDROID_VERSION_CODE=40 pnpm --filter @mdc/mobile android:release
