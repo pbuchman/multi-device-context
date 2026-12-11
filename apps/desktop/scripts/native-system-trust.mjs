@@ -318,16 +318,72 @@ export function packagedElectronExecutable(desktopDirectory) {
   return join(desktopDirectory, "release", "win-unpacked", "Multi Device Context.exe");
 }
 
+// The main process creates its hidden window before connect()/loadURL().
+// Sample from the controller: an unresolved promise in the target cannot
+// report whether startup or the network probe used up the phase deadline.
+const startupSample = `(async () => {
+  const { app, BrowserWindow } = require("electron");
+  if (!app.isReady()) return "initializing";
+  const window = BrowserWindow.getAllWindows()[0];
+  if (!window) return "no-window";
+  const contents = window.webContents;
+  const url = contents.getURL();
+  if (contents.isCrashed()) return "crashed";
+  if (url.startsWith("file:")) {
+    // A PR points at example.invalid. The TLS check uses the main process,
+    // not window visibility; native-smoke checks the installed UI separately.
+    const { join } = process.getBuiltinModule("path");
+    const { pathToFileURL } = process.getBuiltinModule("url");
+    const recovery = pathToFileURL(join(app.getAppPath(), "dist", "resources", "recovery.html")).href;
+    if (url !== recovery) return "unexpected-document";
+    if (contents.isLoadingMainFrame()) return "recovery loading";
+    const ready = await contents.executeJavaScript(
+      'document.readyState === "complete" && !!document.getElementById("retry")'
+    );
+    return ready === true && !contents.isCrashed() && !contents.isLoadingMainFrame() && contents.getURL() === recovery
+      ? "recovery ready" : "recovery loading";
+  }
+  const page = url.startsWith("https:") ? "workspace" : "initial";
+  return page + (contents.isLoadingMainFrame() ? " loading" : window.isVisible() ? " ready" : " hidden");
+})()`;
+
+export async function evaluateWhenReady(inspector, expression, now = Date.now, pause = ms => new Promise(resolve => setTimeout(resolve, ms))) {
+  const deadline = now() + ELECTRON_DEADLINE_MS;
+  let state = "initial";
+  while (now() < deadline) {
+    let sample;
+    try {
+      sample = await inspector.send("Runtime.evaluate", {
+        expression: startupSample, includeCommandLineAPI: true, awaitPromise: true, returnByValue: true,
+      }, Math.min(5_000, Math.max(1, deadline - now())));
+    } catch {
+      throw new Error("Electron startup sample failed: " + state);
+    }
+    const value = sample.result?.value;
+    assert(!sample.exceptionDetails && typeof value === "string" &&
+      /^(?:initializing|no-window|crashed|unexpected-document|(?:initial|recovery|workspace) (?:loading|hidden|ready))$/u.test(value),
+      "Invalid packaged Electron startup sample");
+    state = value;
+    const remaining = deadline - now();
+    if (remaining <= 0) break;
+    if (state === "workspace ready" || state === "recovery ready") {
+      try {
+        return await inspector.send("Runtime.evaluate", {
+          expression, includeCommandLineAPI: true, awaitPromise: true, returnByValue: true,
+        }, remaining);
+      } catch {
+        throw new Error("Electron TLS probe did not return: " + state);
+      }
+    }
+    await pause(Math.min(100, remaining));
+  }
+  throw new Error("Electron startup deadline: " + state);
+}
+
 export function buildElectronProbeExpression(bundlePath, url) {
   assert(isAbsolute(bundlePath), "Electron probe bundle path must be absolute");
   return `(async () => {
-    const { app, BrowserWindow } = require("electron");
-    await app.whenReady();
-    const windowDeadline = Date.now() + ${ELECTRON_DEADLINE_MS};
-    while (BrowserWindow.getAllWindows().length === 0 && Date.now() < windowDeadline)
-      await new Promise(resolvePromise => setTimeout(resolvePromise, 50));
-    if (BrowserWindow.getAllWindows().length === 0)
-      throw new Error("Packaged application did not finish startup");
+    const { app } = require("electron");
     let result;
     try {
       const { createRequire: createMainRequire } = process.getBuiltinModule("module");
@@ -413,6 +469,11 @@ export async function closeElectronApplication(application) {
             setImmediate(() => {
               checkpoint("closing inspector");
               inspector.close();
+              // A startup timeout can precede the probe's own login-item cleanup.
+              if (app.isReady()) {
+                try { app.setLoginItemSettings({ openAtLogin: false, args: ["--background"] }); }
+                catch { /* The probe still requires verified cleanup on every successful phase. */ }
+              }
               for (const event of ${JSON.stringify(QUIT_EVENTS)}) app.once(event, () => checkpoint(event));
               // app.exit() forcibly destroys all windows and can stall here on Windows.
               checkpoint("calling app.quit");
@@ -502,8 +563,8 @@ function launchPackagedElectron(electronPath, userDataPath) {
   });
 }
 
-async function connectElectronInspector(url) {
-  const socket = new WebSocket(url);
+export async function connectElectronInspector(url, Socket = WebSocket) {
+  const socket = new Socket(url);
   await withDeadline(new Promise((resolvePromise, reject) => {
     socket.addEventListener("open", resolvePromise, { once: true });
     socket.addEventListener("error", () => reject(new Error("Could not connect to packaged Electron inspector")), { once: true });
@@ -512,8 +573,11 @@ async function connectElectronInspector(url) {
   return {
     send(method, params = {}, deadlineMs = ELECTRON_DEADLINE_MS) {
       const id = ++nextId;
-      return withDeadline(new Promise((resolvePromise, reject) => {
-        const cleanup = () => {
+      // Time out only this command. A late reply cannot match a subsequent
+      // id and the controller still needs this exact session for app.quit().
+      let cleanup;
+      const reply = new Promise((resolvePromise, reject) => {
+        cleanup = () => {
           socket.removeEventListener("message", onMessage);
           socket.removeEventListener("close", onClose);
           socket.removeEventListener("error", onError);
@@ -521,17 +585,17 @@ async function connectElectronInspector(url) {
         const onMessage = event => {
           const message = JSON.parse(String(event.data));
           if (message.id !== id) return;
-          cleanup();
           if (message.error) reject(new Error(`Electron inspector ${method} failed: ${message.error.message}`));
           else resolvePromise(message.result);
         };
-        const onClose = () => { cleanup(); reject(new Error("Packaged Electron inspector closed unexpectedly")); };
-        const onError = () => { cleanup(); reject(new Error("Packaged Electron inspector failed")); };
+        const onClose = () => reject(new Error("Packaged Electron inspector closed unexpectedly"));
+        const onError = () => reject(new Error("Packaged Electron inspector failed"));
         socket.addEventListener("message", onMessage);
         socket.addEventListener("close", onClose, { once: true });
         socket.addEventListener("error", onError, { once: true });
         socket.send(JSON.stringify({ id, method, params }));
-      }), deadlineMs, `Electron inspector ${method}`, () => socket.close());
+      });
+      return withDeadline(reply, deadlineMs, `Electron inspector ${method}`).finally(cleanup);
     },
     close() { socket.close(); },
   };
@@ -545,12 +609,7 @@ async function runElectronPhaseController(arguments_) {
     application = await launchPackagedElectron(electronPath, userDataPath);
     application.inspector = await connectElectronInspector(application.inspectorUrl);
     await application.inspector.send("Runtime.enable");
-    const evaluation = await application.inspector.send("Runtime.evaluate", {
-      expression: buildElectronProbeExpression(bundlePath, url),
-      includeCommandLineAPI: true,
-      awaitPromise: true,
-      returnByValue: true,
-    });
+    const evaluation = await evaluateWhenReady(application.inspector, buildElectronProbeExpression(bundlePath, url));
     if (evaluation.exceptionDetails) {
       const detail = evaluation.exceptionDetails.exception?.description ?? evaluation.exceptionDetails.text;
       throw new Error(`Packaged Electron probe failed: ${detail}`);
