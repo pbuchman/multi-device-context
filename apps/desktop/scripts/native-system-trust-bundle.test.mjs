@@ -37,6 +37,8 @@ test("detaches the main-process inspector before requesting ordinary Electron qu
   });
   const events = [];
   const app = new EventEmitter();
+  app.isReady = () => true;
+  app.setLoginItemSettings = settings => events.push("login:" + settings.openAtLogin);
   app.exit = code => {
     events.push("app.exit");
     child.exitCode = code;
@@ -62,7 +64,7 @@ test("detaches the main-process inspector before requesting ordinary Electron qu
     close() {},
   };
   await harness.closeElectronApplication({ child, inspector });
-  assert.deepEqual(events, ["inspector.close", "app.quit"]);
+  assert.deepEqual(events, ["inspector.close", "login:false", "app.quit"]);
 });
 
 test("builds an importable probe around the production network module boundary", async () => {
@@ -140,38 +142,55 @@ test("binds the acceptance runtime expectation to the desktop manifest's exact E
   assert.equal(harness.expectedElectronVersion, metadata.devDependencies.electron);
 });
 
-test("delays the packaged trust probe and teardown until the foreground window has finished loading", async () => {
+test("samples startup over short inspector calls before running the TLS probe", async () => {
   const expression = harness.buildElectronProbeExpression(resolve("private/probe.cjs"), "https://localhost:43210/");
-  for (const stalled of [false, true]) {
-    let tick = 0;
-    const events = [];
-    const window = {
-      isVisible: () => tick >= 2,
-      webContents: { isLoadingMainFrame: () => stalled || tick === 2 },
-    };
-    const app = {
-      whenReady: async () => {},
-      getPath: () => "owned-profile",
-      setLoginItemSettings: () => events.push("cleanup"),
-      getLoginItemSettings: () => ({ openAtLogin: false }),
-      isPackaged: true,
-    };
-    const probe = { runSystemTrustProbe: async () => { events.push("probe:" + tick); return { ok: true }; } };
-    const result = runInNewContext(expression, {
-      require: () => ({ app, BrowserWindow: { getAllWindows: () => tick ? [window] : [] } }),
-      process: {
-        versions: { electron: "fixture" },
-        getBuiltinModule: () => ({ createRequire: () => () => probe }),
-      },
-      Date: { now: () => tick * 10_000 },
-      setTimeout: callback => { tick++; callback(); },
-    });
-    if (stalled) {
-      await assert.rejects(result, /did not finish startup/u);
-      assert.deepEqual(events, ["cleanup"]);
-    } else {
-      assert.equal((await result).result.ok, true);
-      assert.deepEqual(events, ["probe:3", "cleanup"]);
-    }
-  }
+  let tick = 0;
+  const window = {
+    isVisible: () => tick >= 2,
+    webContents: { isLoadingMainFrame: () => tick === 2, getURL: () => "file:///private/recovery.html" },
+  };
+  const inspector = {
+    async send(method, options, timeout) {
+      assert.equal(method, "Runtime.evaluate");
+      if (options.awaitPromise) {
+        assert.equal(options.expression, expression);
+        assert.equal(tick, 3);
+        assert.ok(timeout <= 45_000);
+        return { result: { value: "probe" } };
+      }
+      assert.ok(timeout <= 5_000);
+      const value = runInNewContext(options.expression, {
+        require: () => ({
+          app: { isReady: () => true },
+          BrowserWindow: { getAllWindows: () => tick ? [window] : [] },
+        }),
+      });
+      return { result: { value } };
+    },
+  };
+  const result = await harness.evaluateWhenReady(inspector, expression, () => tick * 100, async () => { tick++; });
+  assert.equal(result.result.value, "probe");
+});
+
+test("distinguishes stalled startup from a stalled probe without exposing URLs", async () => {
+  const window = {
+    isVisible: () => false,
+    webContents: { getURL: () => "file:///private/recovery.html", isLoadingMainFrame: () => false },
+  };
+  const inspector = {
+    async send(_, options) {
+      if (options.awaitPromise) throw new Error("timed out at private URL");
+      const value = runInNewContext(options.expression, {
+        require: () => ({ app: { isReady: () => true }, BrowserWindow: { getAllWindows: () => [window] } }),
+      });
+      return { result: { value } };
+    },
+  };
+  let time = 0;
+  await assert.rejects(harness.evaluateWhenReady(inspector, "", () => time, async () => { time += 45_000; }),
+    { message: "Electron startup deadline: recovery hidden" });
+  window.isVisible = () => true;
+  await assert.rejects(harness.evaluateWhenReady(inspector, ""), { message: "Electron TLS probe did not return: recovery ready" });
+  inspector.send = async () => { throw new Error("stalled at private URL"); };
+  await assert.rejects(harness.evaluateWhenReady(inspector, ""), { message: "Electron startup sample failed: initial" });
 });

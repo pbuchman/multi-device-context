@@ -318,25 +318,59 @@ export function packagedElectronExecutable(desktopDirectory) {
   return join(desktopDirectory, "release", "win-unpacked", "Multi Device Context.exe");
 }
 
+// The main process creates its hidden window before connect()/loadURL().
+// Sample from the controller: an unresolved promise in the target cannot
+// report whether startup or the network probe used up the phase deadline.
+const startupSample = `(() => {
+  const { app, BrowserWindow } = require("electron");
+  if (!app.isReady()) return "initializing";
+  const window = BrowserWindow.getAllWindows()[0];
+  if (!window) return "no-window";
+  const contents = window.webContents;
+  const url = contents.getURL();
+  const page = url.startsWith("file:") ? "recovery" : url.startsWith("https:") ? "workspace" : "initial";
+  return page + (contents.isLoadingMainFrame() ? " loading" : window.isVisible() ? " ready" : " hidden");
+})()`;
+
+export async function evaluateWhenReady(inspector, expression, now = Date.now, pause = ms => new Promise(resolve => setTimeout(resolve, ms))) {
+  const deadline = now() + ELECTRON_DEADLINE_MS;
+  let state = "initial";
+  while (now() < deadline) {
+    let sample;
+    try {
+      sample = await inspector.send("Runtime.evaluate", {
+        expression: startupSample, includeCommandLineAPI: true, returnByValue: true,
+      }, Math.min(5_000, Math.max(1, deadline - now())));
+    } catch {
+      throw new Error("Electron startup sample failed: " + state);
+    }
+    const value = sample.result?.value;
+    assert(!sample.exceptionDetails && typeof value === "string" &&
+      /^(?:initializing|no-window|(?:initial|recovery|workspace) (?:loading|hidden|ready))$/u.test(value),
+      "Invalid packaged Electron startup sample");
+    state = value;
+    const remaining = deadline - now();
+    if (remaining <= 0) break;
+    if (state === "workspace ready" || state === "recovery ready") {
+      try {
+        return await inspector.send("Runtime.evaluate", {
+          expression, includeCommandLineAPI: true, awaitPromise: true, returnByValue: true,
+        }, remaining);
+      } catch {
+        throw new Error("Electron TLS probe did not return: " + state);
+      }
+    }
+    await pause(Math.min(100, remaining));
+  }
+  throw new Error("Electron startup deadline: " + state);
+}
+
 export function buildElectronProbeExpression(bundlePath, url) {
   assert(isAbsolute(bundlePath), "Electron probe bundle path must be absolute");
   return `(async () => {
-    const { app, BrowserWindow } = require("electron");
-    await app.whenReady();
-    const windowDeadline = Date.now() + ${ELECTRON_DEADLINE_MS};
+    const { app } = require("electron");
     let result;
     try {
-      // main.ts creates a hidden window before its initial connection. As in
-      // native-smoke, allow the workspace or recovery page to finish starting
-      // before the probe can end and request an ordinary Electron quit.
-      const ready = () => {
-        const window = BrowserWindow.getAllWindows()[0];
-        return window?.isVisible() && !window.webContents.isLoadingMainFrame();
-      };
-      while (!ready()) {
-        if (Date.now() >= windowDeadline) throw new Error("Packaged application did not finish startup");
-        await new Promise(resolvePromise => setTimeout(resolvePromise, 50));
-      }
       const { createRequire: createMainRequire } = process.getBuiltinModule("module");
       const probe = createMainRequire(${JSON.stringify(bundlePath)})(${JSON.stringify(bundlePath)});
       result = await probe.runSystemTrustProbe(${JSON.stringify(url)});
@@ -420,6 +454,11 @@ export async function closeElectronApplication(application) {
             setImmediate(() => {
               checkpoint("closing inspector");
               inspector.close();
+              // A startup timeout can precede the probe's own login-item cleanup.
+              if (app.isReady()) {
+                try { app.setLoginItemSettings({ openAtLogin: false, args: ["--background"] }); }
+                catch { /* The probe still requires verified cleanup on every successful phase. */ }
+              }
               for (const event of ${JSON.stringify(QUIT_EVENTS)}) app.once(event, () => checkpoint(event));
               // app.exit() forcibly destroys all windows and can stall here on Windows.
               checkpoint("calling app.quit");
@@ -552,12 +591,7 @@ async function runElectronPhaseController(arguments_) {
     application = await launchPackagedElectron(electronPath, userDataPath);
     application.inspector = await connectElectronInspector(application.inspectorUrl);
     await application.inspector.send("Runtime.enable");
-    const evaluation = await application.inspector.send("Runtime.evaluate", {
-      expression: buildElectronProbeExpression(bundlePath, url),
-      includeCommandLineAPI: true,
-      awaitPromise: true,
-      returnByValue: true,
-    });
+    const evaluation = await evaluateWhenReady(application.inspector, buildElectronProbeExpression(bundlePath, url));
     if (evaluation.exceptionDetails) {
       const detail = evaluation.exceptionDetails.exception?.description ?? evaluation.exceptionDetails.text;
       throw new Error(`Packaged Electron probe failed: ${detail}`);
