@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, link, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -120,6 +120,7 @@ it("fails closed on permissive, linked, duplicate and wrong-target approvals wit
   refused(await approval(details(uid) + `owner=${uid}\n`));
   const shared = join(local, "permissive");
   await mkdir(shared, { mode: 0o755 });
+  await chmod(shared, 0o755); // Exercise denial even under an operator umask of 077.
   const unsafe = join(shared, "approval.txt");
   await writeFile(unsafe, details(uid), { mode: 0o600 });
   refused(unsafe);
@@ -269,7 +270,22 @@ it("captures a unique scoped enrollment without Firestore writes or exposing ide
     refused(result, options);
     expect(await readFile(result, "utf8")).toBe(exact);
     expect(await Promise.all(readpoints.map(async point => (await point.get()).data()))).toEqual(original);
-    expect(invoke(result, ["--retire-exact"])).toEqual({ code: 0, stdout: '{"status":"retired"}\n', stderr: "" });
+    // Model an interruption after exclusive publication and before unlinking the
+    // staging name: the two visible names share one inode and are not usable.
+    const orphan = await mkdtemp(join(dirname(file), ".pilot-handoff-crash-"));
+    await link(result, join(orphan, "handoff"));
+    expect((await lstat(result)).nlink).toBe(2);
+    refused(result, ["--retire-exact"]);
+    expect(await Promise.all(readpoints.map(async point => (await point.get()).data()))).toEqual(original);
+    // Recover from the untouched approval, not by altering the orphan paths.
+    const fresh = await approval(await readFile(file, "utf8"));
+    const recovered = `${fresh}.retirement`;
+    expect(invoke(fresh, options)).toEqual({ code: 0, stdout: '{"status":"captured"}\n', stderr: "" });
+    expect(await readFile(recovered, "utf8")).toBe(exact);
+    expect((await lstat(recovered)).nlink).toBe(1);
+    expect((await lstat(result)).nlink).toBe(2);
+    expect(await readFile(result, "utf8")).toBe(exact);
+    expect(invoke(recovered, ["--retire-exact"])).toEqual({ code: 0, stdout: '{"status":"retired"}\n', stderr: "" });
   } finally {
     await Promise.all([db.recursiveDelete(db.doc(`users/${uid}`)), db.recursiveDelete(db.doc(`users/${foreign}`)),
       db.doc(iosPilotSlotPath(uid)).delete(), db.doc(iosPilotSlotPath(foreign)).delete(), leaf.delete(),

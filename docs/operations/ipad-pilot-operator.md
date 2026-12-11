@@ -92,10 +92,18 @@ content. It prints only `{"status":"captured"}` upon success.
 The command atomically publishes the approved pins to a new sibling
 `$APPROVAL_FILE.retirement` with mode 0600; nothing is appended to the original
 file, and an existing destination (including a link) is never replaced. Independently
-check the protected sibling before use. After an interrupted capture, do not
-assume an output or hand-edit one: a hidden staging file may exist and an
-ambiguous/incomplete result must not be used. Keep this operator-only file,
-its path and contents out of Git and logs. A captured receipt is not a warrant
+check the protected sibling before use. An interruption after publication but
+before staging cleanup can leave the destination and a hidden staging name
+hard-linked. The retirement command refuses that multi-link receipt. Preserve
+both names and their contents as evidence; do not edit, remove, or repurpose
+them. After re-verifying the exact authorized project, operator principal and
+original four-line owner approval, copy that approval unchanged to a new
+operator-owned mode-0700 directory as a regular single-link mode-0600 file.
+Run the same read-only capture against the fresh approval. Use only a newly
+captured, independently verified single-link receipt for any separately
+authorized retirement. If the read-only capture cannot verify matching active
+state, stop; do not alter the evidence or enroll again. Keep these operator-only
+files, their paths and contents out of Git and logs. A captured receipt is not a warrant
 to retire and does not prove the installation remains active after the
 transaction; the normal retirement command rechecks the exact state.
 
