@@ -14,6 +14,7 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
     private let firestore: Firestore
     private let projectID: String
     private var revision = UUID()
+    private var activeWrite: NativeFirebasePreparedWrite?
 
     private init(app: FirebaseApp, projectID: String) {
         auth = Auth.auth(app: app)
@@ -60,6 +61,7 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
 
     func signOut() throws {
         revision = UUID()
+        activeWrite?.revokeTransaction()
         try auth.signOut()
     }
 
@@ -198,6 +200,149 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
     }
 
     private func bool(_ value: Any?) -> Bool? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+        return number.boolValue
+    }
+}
+
+extension NativeFirebaseSDKAdapter: NativeFirebaseWriteDriver {
+    func observe(_ request: NativeFirebasePreparedWrite) async throws -> NativeFirebaseWriteObservation {
+        try await authenticateWrite(request)
+        try request.requireCurrent()
+        let contexts = writeContexts(request)
+        var query = contexts.whereField("deleting", isEqualTo: false)
+            .whereField(FieldPath.documentID(), isEqualTo: request.command.contextID)
+        if request.mode == .own {
+            query = query.whereField("originDeviceId", isEqualTo: request.deviceID)
+        }
+        let parents = try await query.limit(to: 2).getDocuments(source: .server)
+        try request.requireCurrent()
+        try requireServer(parents.metadata)
+        guard parents.documents.count <= 1 else { throw NativeFirebaseWriteSession.Failure.unavailable }
+        guard let parentDocument = parents.documents.first else { return .init() }
+        let parent = try Self.writeParent(parentDocument)
+        guard let itemID = request.command.itemID else { return .init(parent: parent) }
+        guard parent.id == request.command.contextID,
+              request.mode != .own || parent.originDeviceID == request.deviceID else {
+            throw NativeFirebaseWriteSession.Failure.denied
+        }
+        try request.requireCurrent()
+        let items = try await parentDocument.reference.collection("items")
+            .whereField("deleting", isEqualTo: false)
+            .whereField(FieldPath.documentID(), isEqualTo: itemID)
+            .limit(to: 2).getDocuments(source: .server)
+        try request.requireCurrent()
+        try requireServer(items.metadata)
+        guard items.documents.count <= 1 else { throw NativeFirebaseWriteSession.Failure.unavailable }
+        let observedItem: NativeFirebaseItem?
+        if let document = items.documents.first {
+            try requireServer(document.metadata)
+            observedItem = try item(document, contextID: request.command.contextID)
+        } else {
+            observedItem = nil
+        }
+        return .init(parent: parent, item: observedItem)
+    }
+
+    func commit(_ request: NativeFirebasePreparedWrite) async throws {
+        try await authenticateWrite(request)
+        try request.requireCurrent()
+        guard activeWrite == nil else { throw NativeFirebaseWriteSession.Failure.busy }
+        activeWrite = request
+        defer { activeWrite = nil }
+
+        let parent = writeContexts(request).document(request.command.contextID)
+        let item = request.command.itemID.map { parent.collection("items").document($0) }
+        let options = TransactionOptions()
+        options.maxAttempts = 1
+
+        // This is an online transaction, never a Firestore write batch or
+        // offline queued mutation. The callback receives no app actor state.
+        try await withCheckedThrowingContinuation { (completion: CheckedContinuation<Void, Error>) in
+            firestore.runTransaction(with: options, block: { transaction, errorPointer in
+                do {
+                    try request.claimTransaction()
+                    switch request.command {
+                    case let .createText(_, itemID, title, text, manualTitle):
+                        guard let item else { throw NativeFirebaseWriteSession.Failure.invalidInput }
+                        // A missing direct parent get is denied by the existing
+                        // rules. The scoped server query was the preflight; the
+                        // rules make a collision (including a tombstone) fail
+                        // the whole atomic context + immutable item transaction.
+                        try request.authorizeMutation()
+                        let now = FieldValue.serverTimestamp()
+                        transaction.setData([
+                            "title": title, "createdAt": now, "updatedAt": now, "deleting": false,
+                            "originDeviceId": request.deviceID, "firstItemId": itemID,
+                            "ready": true, "titleState": manualTitle ? "manual" : "pending",
+                        ], forDocument: parent)
+                        transaction.setData(Self.textItem(request, text: text), forDocument: item)
+                    case let .replyText(_, _, text):
+                        guard let item else { throw NativeFirebaseWriteSession.Failure.invalidInput }
+                        let current = try transaction.getDocument(parent)
+                        try request.validateExistingParent(Self.writeParent(current))
+                        try request.authorizeMutation()
+                        transaction.setData(Self.textItem(request, text: text), forDocument: item)
+                        transaction.updateData(["updatedAt": FieldValue.serverTimestamp()], forDocument: parent)
+                    case let .rename(_, _, title):
+                        let current = try transaction.getDocument(parent)
+                        try request.validateExistingParent(Self.writeParent(current))
+                        try request.authorizeMutation()
+                        transaction.updateData([
+                            "title": title, "titleState": "manual", "updatedAt": FieldValue.serverTimestamp(),
+                        ], forDocument: parent)
+                    }
+                } catch {
+                    errorPointer?.pointee = error as NSError
+                }
+                return nil
+            }, completion: { _, error in
+                if let error { completion.resume(throwing: error) }
+                else { completion.resume() }
+            })
+        }
+    }
+
+    private func authenticateWrite(_ request: NativeFirebasePreparedWrite) async throws {
+        try request.requireCurrent()
+        let grant = try await signedGrant(forcingRefresh: false)
+        try request.requireCurrent()
+        guard grant.uid == request.uid, grant.mdcDeviceId == request.deviceID else {
+            throw NativeFirebaseWriteSession.Failure.authorityRevoked
+        }
+    }
+
+    private func writeContexts(_ request: NativeFirebasePreparedWrite) -> CollectionReference {
+        firestore.collection("users").document(request.uid).collection("contexts")
+    }
+
+    private nonisolated static func textItem(_ request: NativeFirebasePreparedWrite, text: String) -> [String: Any] {
+        [
+            "content": ["kind": "text", "text": text],
+            "device": ["id": request.deviceID, "name": request.itemDeviceName],
+            "createdAt": FieldValue.serverTimestamp(), "ready": true, "deleting": false,
+        ]
+    }
+
+    private nonisolated static func writeParent(_ snapshot: DocumentSnapshot) throws -> NativeFirebaseWriteParent {
+        guard !snapshot.metadata.isFromCache, !snapshot.metadata.hasPendingWrites,
+              let fields = snapshot.data(), let deleting = writeBool(fields["deleting"]),
+              let title = fields["title"] as? String else {
+            throw NativeFirebaseWriteSession.Failure.unavailable
+        }
+        let origin = fields["originDeviceId"] as? String
+        let first = fields["firstItemId"] as? String
+        let state = fields["titleState"] as? String
+        let ready = writeBool(fields["ready"])
+        guard fields["originDeviceId"] == nil || origin != nil,
+              fields["firstItemId"] == nil || first != nil,
+              fields["titleState"] == nil || state != nil,
+              fields["ready"] == nil || ready != nil else { throw NativeFirebaseWriteSession.Failure.unavailable }
+        return .init(id: snapshot.documentID, title: title, originDeviceID: origin,
+                     firstItemID: first, titleState: state, ready: ready, deleting: deleting)
+    }
+
+    private nonisolated static func writeBool(_ value: Any?) -> Bool? {
         guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
         return number.boolValue
     }

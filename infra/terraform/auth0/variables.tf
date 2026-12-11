@@ -17,3 +17,16 @@ variable "android_auth0_domain" {
     error_message = "Use the Auth0 hostname without scheme or path."
   }
 }
+
+variable "ipad_auth0_domain" {
+  type        = string
+  description = "Exact lower-case HTTPS issuer hostname for the approved iPad client. Null provisions nothing for iPad."
+  default     = null
+  validation {
+    condition = var.ipad_auth0_domain == null ? true : (
+      length(var.ipad_auth0_domain) <= 253 &&
+      can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", var.ipad_auth0_domain))
+    )
+    error_message = "Use the canonical issuer hostname without scheme, wildcard, path, port or trailing dot."
+  }
+}

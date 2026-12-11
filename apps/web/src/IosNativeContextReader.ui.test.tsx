@@ -1,0 +1,59 @@
+// @vitest-environment jsdom
+import { act, cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vitest";
+import { IosNativeContextReader, type IosReadItem } from "./IosNativeContextReader.js";
+
+const first = "00000000-0000-4000-8000-000000000001";
+const second = "00000000-0000-4000-8000-000000000002";
+const contexts = [
+  { id: first, title: "First context", createdAt: 1, updatedAt: 2 },
+  { id: second, title: "Second context", createdAt: 1, updatedAt: 3 },
+];
+const item = (contextId: string, text: string): IosReadItem =>
+  ({ id: "00000000-0000-4000-8000-000000000003", contextId, createdAt: 2, content: { kind: "text", text } });
+
+afterEach(cleanup);
+
+it("uses the chosen native context and renders text as text, not markup", async () => {
+  const marker = "<script>synthetic</script>";
+  const port = { contexts: vi.fn(async () => contexts), items: vi.fn(async (id: string) => [item(id, marker)]) };
+  render(<IosNativeContextReader port={port} />);
+  expect(port.items).not.toHaveBeenCalled();
+  await userEvent.click(await screen.findByRole("button", { name: "First context" }));
+  expect(await screen.findByText(marker)).toBeTruthy();
+  expect(port.items).toHaveBeenCalledWith(first);
+});
+
+it("does not start an overlapping native request while an item read is pending", async () => {
+  let resolve!: (items: IosReadItem[]) => void;
+  const port = { contexts: vi.fn(async () => contexts), items: vi.fn(() => (
+    new Promise<IosReadItem[]>(r => { resolve = r; })
+  )) };
+  render(<IosNativeContextReader port={port} />);
+  await userEvent.click(await screen.findByRole("button", { name: "First context" }));
+  const secondButton = screen.getByRole<HTMLButtonElement>("button", { name: "Second context" });
+  const refresh = screen.getByRole<HTMLButtonElement>("button", { name: "Refresh contexts" });
+  expect(secondButton.disabled).toBe(true);
+  expect(refresh.disabled).toBe(true);
+  await userEvent.click(secondButton);
+  await userEvent.click(refresh);
+  expect(port.items).toHaveBeenCalledTimes(1);
+  expect(port.contexts).toHaveBeenCalledTimes(1);
+  await act(async () => { resolve([item(first, "First result")]); });
+  expect(await screen.findByText("First result")).toBeTruthy();
+  expect(secondButton.disabled).toBe(false);
+  expect(refresh.disabled).toBe(false);
+});
+
+it("clears previously rendered data and avoids SDK error details after an unavailable access refresh", async () => {
+  const port = { contexts: vi.fn(async () => contexts), items: vi.fn(async (id: string) => [item(id, "Old data")]) };
+  render(<IosNativeContextReader port={port} />);
+  await userEvent.click(await screen.findByRole("button", { name: "First context" }));
+  expect(await screen.findByText("Old data")).toBeTruthy();
+  port.contexts.mockRejectedValueOnce(new Error("synthetic private raw error"));
+  await userEvent.click(screen.getByRole("button", { name: "Refresh contexts" }));
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  expect(screen.queryByText("Old data")).toBeNull();
+  expect(screen.queryByText("synthetic private raw error")).toBeNull();
+});

@@ -72,11 +72,11 @@ public actor NativeAuthorizationFlow {
 
     public init() {}
 
-    public func begin(_ configuration: NativeAuthorizationConfiguration) throws -> NativeAuthorizationAttempt {
-        try begin(configuration, now: .now)
+    public func begin(_ configuration: NativeAuthorizationConfiguration, selectAccount: Bool = false) throws -> NativeAuthorizationAttempt {
+        try begin(configuration, now: .now, selectAccount: selectAccount)
     }
 
-    func begin(_ configuration: NativeAuthorizationConfiguration, now: ContinuousClock.Instant) throws -> NativeAuthorizationAttempt {
+    func begin(_ configuration: NativeAuthorizationConfiguration, now: ContinuousClock.Instant, selectAccount: Bool = false) throws -> NativeAuthorizationAttempt {
         try Task.checkCancellation()
         if let pending, now < pending.deadline { throw NativeAuthorizationError.busy }
         self.pending = nil
@@ -94,10 +94,11 @@ public actor NativeAuthorizationFlow {
             .init(name: "redirect_uri", value: configuration.redirect.absoluteString),
             .init(name: "audience", value: configuration.audience),
             .init(name: "connection", value: configuration.connection),
-            .init(name: "scope", value: "openid profile email offline_access"),
+            .init(name: "scope", value: "openid offline_access"),
             .init(name: "state", value: state), .init(name: "nonce", value: nonce),
             .init(name: "code_challenge", value: challenge), .init(name: "code_challenge_method", value: "S256"),
         ]
+        if selectAccount { url.queryItems?.append(.init(name: "prompt", value: "select_account")) }
         // The authorization endpoint parses query input as form data.
         url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let request = url.url else { throw NativeAuthorizationError.invalidConfiguration }
@@ -113,7 +114,12 @@ public actor NativeAuthorizationFlow {
     /// A native owner/session invalidation (e.g. sign-out), not a browser callback.
     public func invalidateAll() { pending = nil }
 
-    public func receive(_ callback: URL) throws -> NativeAuthorizationGrant {
+    public func receive(_ callback: URL, for attempt: NativeAuthorizationAttempt) throws -> NativeAuthorizationGrant {
+        guard pending?.id == attempt.id else { throw NativeAuthorizationError.invalidCallback }
+        return try receive(callback, now: .now)
+    }
+
+    func receive(_ callback: URL) throws -> NativeAuthorizationGrant {
         try receive(callback, now: .now)
     }
 

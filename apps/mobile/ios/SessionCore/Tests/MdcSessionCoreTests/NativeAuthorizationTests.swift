@@ -18,7 +18,7 @@ final class NativeAuthorizationTests: XCTestCase {
         XCTAssertEqual(parameters["connection"], "google-oauth2")
         XCTAssertEqual(parameters["redirect_uri"], callback.absoluteString)
         XCTAssertEqual(parameters["code_challenge_method"], "S256")
-        XCTAssertEqual(parameters["scope"], "openid profile email offline_access")
+        XCTAssertEqual(parameters["scope"], "openid offline_access")
         XCTAssertNil(parameters["code_verifier"])
         XCTAssertNil(parameters["client_secret"])
         let grant = try await flow.receive(redirect(state: try XCTUnwrap(parameters["state"])))
@@ -67,6 +67,18 @@ final class NativeAuthorizationTests: XCTestCase {
         let denial = redirect(state: fresh, code: nil, extra: [.init(name: "error", value: "access_denied")])
         await expect(.authorizationDenied) { try await flow.receive(denial) }
         await expect(.noPending) { try await flow.receive(self.redirect(state: fresh)) }
+    }
+
+    func testAttemptFencesCallbackEvenIfReplacementStateMatches() async throws {
+        let flow = NativeAuthorizationFlow()
+        let previous = try await flow.begin(configuration())
+        await flow.cancel(previous)
+        let attempt = try await flow.begin(configuration(), selectAccount: true)
+        let params = query(attempt.url)
+        XCTAssertEqual(params["prompt"], "select_account")
+        let currentCallback = redirect(state: try XCTUnwrap(params["state"]))
+        await expect(.invalidCallback) { try await flow.receive(currentCallback, for: previous) }
+        _ = try await flow.receive(currentCallback, for: attempt)
     }
 
     func testExpiryUsesMonotonicTimeAndProviderConfigurationPinsCallback() async throws {

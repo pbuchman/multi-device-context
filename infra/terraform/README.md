@@ -86,18 +86,30 @@ The callbacks are `${app_origin}/auth/callback` and
 `multi-device-context://auth/callback`. Both clients use authorization code with
 PKCE and rotating refresh tokens; no client secret belongs in either application.
 
+The optional private input `ipad_auth0_domain` adds a **distinct** public native
+iPad client; leave it unset on existing environments. Match the staging issuer's
+canonical host exactly. The iPad callback follows
+[Auth0's native callback format](https://support.auth0.com/center/s/article/Setting-callback-urls-for-mobile-app):
+`com.multidevicecontext.ipad://<issuer-host>/ios/com.multidevicecontext.ipad/callback`.
+Review a plan against the correct isolated state and require only the three new
+iPad client, public credentials and Google connection membership resources, with
+no resource updates or deletes. Review explicitly before any apply. The separate
+`ipad_native_connection` output does not enable the server's iPad feature or
+grant an owner access. See the [iPad rollout checklist](../../docs/operations/ipad-native-auth.md).
+
+
 The existing `google-oauth2` connection is read with `hide_client_secret` and
 `skip_enabled_clients`. Individual connection-client resources preserve every
 other app's connection links. Some tenants automatically enable the password
-connection for new clients: **check and disable non-Google links for only these
-two new client IDs after creation**. Use Auth0's dedicated endpoints:
+connection for new clients: **check and disable non-Google links for only newly
+created client IDs after creation**. Use Auth0's dedicated endpoints:
 
 - `GET /api/v2/connections/{id}/clients`, following its `next` cursor.
 - `PATCH /api/v2/connections/{id}/clients` with only
   `[{"client_id":"NEW_APP_CLIENT_ID","status":false}]` for unwanted links.
 
 Do not replace a connection's complete client list. The older connection-level
-`enabled_clients` field is deprecated. Verify both new clients remain linked to
+`enabled_clients` field is deprecated. Verify the newly created clients remain linked to
 Google and all unrelated memberships match the pre-change inventory. This check
 is required before claiming Google-only login.
 

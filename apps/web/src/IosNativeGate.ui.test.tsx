@@ -1,0 +1,59 @@
+// @vitest-environment jsdom
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vitest";
+import { IosNativeGate, type IosNativeSessionPort, type IosNativePhase } from "./IosNativeGate.js";
+
+afterEach(cleanup);
+function fixture(initial: IosNativePhase = "signedOut") {
+  return {
+    read: vi.fn(async (): Promise<IosNativePhase> => initial),
+    signIn: vi.fn(async (_options: { selectAccount?: boolean }): Promise<IosNativePhase> => "ready"),
+    signOut: vi.fn(async (): Promise<IosNativePhase> => "signedOut"),
+  } satisfies IosNativeSessionPort;
+}
+
+it("keeps an unconfigured build closed and does not offer a browser sign-in fallback", async () => {
+  const port = fixture("unavailable");
+  render(<IosNativeGate port={port} />);
+  expect(await screen.findByText("The iPad app is not ready to sign in.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Continue with Google" })).toBeNull();
+  expect(port.signIn).not.toHaveBeenCalled();
+});
+
+it("uses the native port only after an explicit sign-in and clears the ready view before switching accounts", async () => {
+  const port = fixture();
+  render(<IosNativeGate port={port} />);
+  await userEvent.click(await screen.findByRole("button", { name: "Continue with Google" }));
+  expect(port.signIn).toHaveBeenLastCalledWith({});
+  expect(await screen.findByRole("heading", { name: "Signed in on this iPad" })).toBeTruthy();
+  let resolve!: (phase: IosNativePhase) => void;
+  port.signIn.mockImplementationOnce(() => new Promise(value => { resolve = value; }));
+  await userEvent.click(screen.getByRole("button", { name: "Switch account" }));
+  expect(port.signIn).toHaveBeenLastCalledWith({ selectAccount: true });
+  expect(screen.queryByRole("heading", { name: "Signed in on this iPad" })).toBeNull();
+  await act(async () => { resolve("signedOut"); });
+  expect(await screen.findByRole("button", { name: "Continue with Google" })).toBeTruthy();
+});
+
+it("revalidates on return and hides a now-unavailable native session", async () => {
+  const port = fixture("ready");
+  render(<IosNativeGate port={port} />);
+  expect(await screen.findByRole("heading", { name: "Signed in on this iPad" })).toBeTruthy();
+  port.read.mockResolvedValue("unavailable");
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  await waitFor(() => expect(port.read).toHaveBeenCalledTimes(2));
+  expect(await screen.findByText("The iPad app is not ready to sign in.")).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Signed in on this iPad" })).toBeNull();
+});
+
+it("uses the native sign-out path and does not show internal rejection details", async () => {
+  const port = fixture("ready");
+  port.signOut.mockRejectedValueOnce(new Error("synthetic-internal-error"));
+  render(<IosNativeGate port={port} />);
+  await userEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  expect(screen.queryByText("synthetic-internal-error")).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Signed in on this iPad" })).toBeNull();
+  expect(port.signOut).toHaveBeenCalledTimes(1);
+});

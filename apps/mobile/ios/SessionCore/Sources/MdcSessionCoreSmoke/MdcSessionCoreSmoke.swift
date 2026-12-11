@@ -7,17 +7,12 @@ struct InstallationSessionTests {
     private let other = "22222222-2222-4222-8222-222222222222"
 
     func testNativeProofNeverProjectsCredentialBackToWebView() throws {
-        let token = "fixture-bearer"
         let proof = try InstallationProof.enrolled(from: enrollment(), expectedPlatform: "ios")
         precondition(proof.deviceId == id)
         precondition(proof.credential == credential)
         let device = try InstallationSessionResult.validate(session(), owner: "fixture-owner", proof: proof)
-        let projected = try JSONSerialization.jsonObject(with: JSONEncoder().encode(device)) as! [String: Any]
-        precondition(Set(projected.keys) == Set(["uid", "customToken", "device"]))
-        precondition(projected["customToken"] as? String == "fixture-firebase")
-        let json = String(decoding: try JSONEncoder().encode(device), as: UTF8.self)
-        precondition(!json.contains(credential))
-        precondition(!json.contains(token))
+        precondition(!((device as Any) is any Encodable))
+        try device.requireSignedFirebaseGrant(uid: "fixture-owner", mdcDeviceId: id)
     }
 
     func testRejectsWrongOwnerInstallationAndPlatform() throws {

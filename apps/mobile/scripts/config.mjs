@@ -48,3 +48,8 @@ if(process.argv[1]===fileURLToPath(import.meta.url)) await generateConfig({relea
 export function mobileCsp(config) {
  return `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; media-src 'self' blob:; connect-src 'self' ${config.appOrigin} https://${config.auth0.domain} https://firestore.googleapis.com https://firebasestorage.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'`;
 }
+
+/** Auth, streaming and files are native. WKWebView only renders bundled assets. */
+export function ipadCsp() {
+ return "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; media-src 'self' blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; child-src 'none'; worker-src 'none'";
+}

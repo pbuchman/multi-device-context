@@ -12,6 +12,10 @@ export function createCapacitorConfig(platform = 'android') {
     webDir: '../web/dist-ipad',
     server: { hostname: 'localhost', iosScheme: 'capacitor' },
     ios: { preferredContentMode: 'desktop' },
+    plugins: {
+      CapacitorHttp: { enabled: false, disabled: true },
+      CapacitorCookies: { enabled: false, disabled: true },
+    },
   };
 }
 

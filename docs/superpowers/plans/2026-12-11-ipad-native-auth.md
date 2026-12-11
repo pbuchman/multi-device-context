@@ -2,6 +2,8 @@
 
 > For implementers: use Superpowers subagent-driven development or executing-plans, TDD, fresh independent review at each PR, and verification before completion. Planning only: no deployment, login, provisioning or app changes in this pass.
 
+> Delivery update: keep the increments below as separate local commits and review them locally; open one combined pull request only after the integrated review passes. Publish a new release only after the reviewed pull request merges and its release checks pass. This does not waive the provider and platform verification gates.
+
 **Goal:** A native iPad can sign in once through the system browser, resume safely, sync the same owner's existing MDC workspace at normal installation scope, and perform the Mac workflows listed in the design.
 
 **Architecture:** Keep local WKWebView UI and an iPad-only public Auth0 client; in eventual production, reuse the tenant, Google identity connection, RS256 API audience, MDC API, Firebase project and rules, storage, and existing owner derivation. Initial development is local; first provider proof uses corresponding isolated staging resources, not production. Use native HTTPS for MDC control plane and native Firebase by default; qualify provider-enforced restrictions in a mandatory spike. No Auth0, installation or Firebase token or proof is exported to WKWebView.

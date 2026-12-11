@@ -3,8 +3,8 @@ import Foundation
 
 /// Output of the local test verifier or a future reviewed, issuer-pinned JWS SDK.
 /// The verifier must also reject ambiguous compact/JSON encodings and unknown keys.
-/// The application does not currently link this module or configure a live verifier.
-struct SignatureVerifiedNativeIDToken {
+/// The bootstrap does not enable a live verifier without trusted native configuration.
+struct SignatureVerifiedNativeIDToken: Sendable {
     let issuer: URL
     let algorithm: String
     let keyID: String

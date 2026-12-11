@@ -1,3 +1,4 @@
+import { Capacitor } from "@capacitor/core";
 import { expect, it, vi } from "vitest";
 import { createIosPlatform, readIosBootstrap } from "./ios.js";
 
@@ -37,4 +38,72 @@ it("stops the real session manager before configuration fetch or browser fallbac
     expect(fetcher).not.toHaveBeenCalled();
     expect(bootstrap).toHaveBeenCalledTimes(2);
   } finally { manager.dispose(); }
+});
+
+it("uses the dedicated WebKit reply channel with no renderer-provided URLs or tokens", async () => {
+  const postMessage = vi.fn(async () => ({ protocolVersion: 1, authentication: "unavailable" }));
+  const native = vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
+  const platform = vi.spyOn(Capacitor, "getPlatform").mockReturnValue("ios");
+  vi.stubGlobal("webkit", { messageHandlers: { mdcIosBootstrap: { postMessage } } });
+  try {
+    await expect(createIosPlatform()).rejects.toThrow("The iPad app is not ready to sign in.");
+    expect(postMessage).toHaveBeenCalledExactlyOnceWith({ operation: "bootstrap" });
+  } finally { vi.unstubAllGlobals(); native.mockRestore(); platform.mockRestore(); }
+});
+
+it("validates the credential-free native phase and sends only predefined operations", async () => {
+  const postMessage = vi.fn(async () => ({ protocolVersion: 1, phase: "unavailable" }));
+  vi.stubGlobal("webkit", { messageHandlers: { mdcIosBootstrap: { postMessage } } });
+  try {
+    const { readIosNativeSession, signInIosNative, signOutIosNative } = await import("./ios.js");
+    expect(await readIosNativeSession()).toBe("unavailable");
+    expect(await signInIosNative({ selectAccount: true })).toBe("unavailable");
+    expect(await signOutIosNative()).toBe("unavailable");
+    expect(postMessage.mock.calls).toEqual([
+      [{ operation: "status" }], [{ operation: "signIn", selectAccount: true }], [{ operation: "signOut" }],
+    ]);
+    postMessage.mockResolvedValue(Object.assign({ protocolVersion: 1, phase: "ready" }, { token: "never accepted" }));
+    await expect(readIosNativeSession()).rejects.toThrow("The iPad app bridge is incompatible.");
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("decodes only typed read projections and rejects credential-bearing or cross-context replies", async () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const postMessage = vi.fn(async () => ({
+    protocolVersion: 1, contexts: [{ id, title: "Context", createdAt: 1, updatedAt: 2 }],
+  }));
+  vi.stubGlobal("webkit", { messageHandlers: { mdcIosBootstrap: { postMessage } } });
+  try {
+    const { readIosNativeContexts, readIosNativeItems } = await import("./ios.js");
+    expect(await readIosNativeContexts()).toEqual([{ id, title: "Context", createdAt: 1, updatedAt: 2 }]);
+    expect(postMessage).toHaveBeenLastCalledWith({ operation: "contexts" });
+    postMessage.mockImplementation(async () => ({
+      protocolVersion: 1, items: [{ id, contextId: id, createdAt: 2, content: { kind: "text", text: "hello" } }],
+    }) as never);
+    expect(await readIosNativeItems(id)).toEqual([{ id, contextId: id, createdAt: 2, content: { kind: "text", text: "hello" } }]);
+    expect(postMessage).toHaveBeenLastCalledWith({ operation: "items", contextId: id });
+    postMessage.mockImplementation(async () => ({
+      protocolVersion: 1, items: [{ id, contextId: id, createdAt: 2, content: { kind: "text", text: "hello", token: "hidden" } }],
+    }) as never);
+    await expect(readIosNativeItems(id)).rejects.toThrow("The iPad app bridge is incompatible.");
+    await expect(readIosNativeItems("https://elsewhere.test")).rejects.toThrow("The iPad app bridge is incompatible.");
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("writes only fixed text commands and never retries ambiguous writes", async () => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  const itemId = "22222222-2222-4222-8222-222222222222";
+  const postMessage = vi.fn(async () => ({ protocolVersion: 1, contextId: id, itemId }));
+  vi.stubGlobal("webkit", { messageHandlers: { mdcIosBootstrap: { postMessage } } });
+  try {
+    const { writeIosNative } = await import("./ios.js");
+    const command = { kind: "replyText", contextId: id, itemId, text: "hello" } as const;
+    expect(await writeIosNative(command)).toEqual({ contextId: id, itemId });
+    expect(postMessage).toHaveBeenLastCalledWith({ operation: "write", command });
+    postMessage.mockRejectedValueOnce(new Error("network ambiguous"));
+    await expect(writeIosNative(command)).rejects.toThrow("The iPad app could not confirm the write.");
+    expect(postMessage).toHaveBeenCalledTimes(2);
+    postMessage.mockResolvedValueOnce({ protocolVersion: 1, contextId: id, itemId: id });
+    await expect(writeIosNative(command)).rejects.toThrow("The iPad app bridge is incompatible.");
+  } finally { vi.unstubAllGlobals(); }
 });

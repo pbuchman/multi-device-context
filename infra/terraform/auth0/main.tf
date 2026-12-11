@@ -31,7 +31,9 @@ resource "auth0_resource_server" "api" {
 }
 
 locals {
-  clients = {
+  ipad_bundle_id = "com.multidevicecontext.ipad"
+  ipad_callback  = var.ipad_auth0_domain == null ? null : "${local.ipad_bundle_id}://${var.ipad_auth0_domain}/ios/${local.ipad_bundle_id}/callback"
+  existing_clients = {
     web = {
       name      = "Multi Device Context Web"
       type      = "spa"
@@ -43,6 +45,14 @@ locals {
       callbacks = concat(["multi-device-context://auth/callback"], var.android_auth0_domain == null ? [] : ["com.multidevicecontext.mobile://${var.android_auth0_domain}/android/com.multidevicecontext.mobile/callback"])
     }
   }
+  ipad_client = local.ipad_callback == null ? {} : {
+    ipad = {
+      name      = "Multi Device Context iPad"
+      type      = "native"
+      callbacks = [local.ipad_callback]
+    }
+  }
+  clients = merge(local.existing_clients, local.ipad_client)
 }
 
 resource "auth0_client" "app" {
@@ -53,7 +63,7 @@ resource "auth0_client" "app" {
   oidc_conformant     = true
   grant_types         = ["authorization_code", "refresh_token"]
   callbacks           = each.value.callbacks
-  allowed_logout_urls = [var.app_origin]
+  allowed_logout_urls = each.key == "ipad" ? [] : [var.app_origin]
   web_origins         = each.key == "web" ? [var.app_origin] : []
   allowed_origins     = each.key == "web" ? [var.app_origin] : []
   jwt_configuration { alg = "RS256" }

@@ -1,7 +1,9 @@
 import Foundation
+import CoreFoundation
 import SwiftUI
 import WebKit
 import Capacitor
+import MdcSessionCore
 
 public struct CapacitorView: UIViewControllerRepresentable {
     public func makeUIViewController(context: Context) -> CAPBridgeViewController {
@@ -11,28 +13,230 @@ public struct CapacitorView: UIViewControllerRepresentable {
     public func updateUIViewController(_ vc: CAPBridgeViewController, context: Context) {}
 }
 
-final class MdcBridgeViewController: CAPBridgeViewController {
+final class MdcBridgeViewController: CAPBridgeViewController, WKNavigationDelegate {
+    private var capacitorNavigation: (any WKNavigationDelegate)?
+
+    // Keep an installed iPad on the signed, bundled assets; no Cordova-style
+    // persisted external snapshot is authoritative for this renderer.
+    override func updateAppLocationIfNeeded() {}
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let trustedFrame = navigationAction.sourceFrame.isMainFrame || webView.url == nil
+        let accepted = trustedFrame && navigationAction.targetFrame?.isMainFrame == true &&
+            MdcBundledDocument.allows(navigationAction.request.url)
+        decisionHandler(accepted ? .allow : .cancel)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        let accepted = navigationResponse.isForMainFrame && MdcBundledDocument.allows(navigationResponse.response.url)
+        decisionHandler(accepted ? .allow : .cancel)
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        capacitorNavigation?.webView?(webView, didStartProvisionalNavigation: navigation)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        capacitorNavigation?.webView?(webView, didFinish: navigation)
+    }
     override func capacitorDidLoad() {
-        bridge?.registerPluginInstance(MdcIosBootstrap())
+        capacitorNavigation = webView?.navigationDelegate
+        webView?.navigationDelegate = self
+        // A separate WebKit handler keeps the sending frame visible. A
+        // Capacitor plug-in call alone does not carry frame provenance.
+        webView?.configuration.userContentController.addScriptMessageHandler(
+            MdcIosBootstrap(), contentWorld: .page, name: "mdcIosBootstrap"
+        )
     }
 }
 
-@objc(MdcIosBootstrap)
-final class MdcIosBootstrap: CAPPlugin, CAPBridgedPlugin {
-    let identifier = "MdcIosBootstrap"
-    let jsName = "MdcIosBootstrap"
-    let pluginMethods: [CAPPluginMethod] = [CAPPluginMethod(name: "bootstrap", returnType: CAPPluginReturnPromise)]
+@MainActor
+final class MdcIosBootstrap: NSObject, WKScriptMessageHandlerWithReply {
+    private static let writesEnabled = NativeIpadWriteAdmission.bundleOptIn(
+        Bundle.main.object(forInfoDictionaryKey: "MdcNativeIpadWritesEnabled")
+    )
+    private let coordinator = MdcIosBootstrap.makeCoordinator(writeEnabled: MdcIosBootstrap.writesEnabled)
+    private var browser: NativeSystemBrowser?
 
-    @objc func bootstrap(_ call: CAPPluginCall) {
-        DispatchQueue.main.async { [weak self] in
-            guard let url = self?.bridge?.webView?.url,
-                  url.scheme == "capacitor", url.host == "localhost", url.port == nil,
-                  url.user == nil, url.password == nil else {
-                call.reject("The iPad app must load its bundled interface.")
+    override init() {
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(suspendWrites),
+            name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(suspendWrites),
+            name: UIScene.willDeactivateNotification, object: nil)
+    }
+
+    @objc private func suspendWrites() { coordinator?.suspendWrites() }
+
+    private static func makeCoordinator(writeEnabled: Bool) -> NativeIpadSessionCoordinator? {
+        let bundle = Bundle.main
+        guard let settings = bundle.object(forInfoDictionaryKey: "MdcNativeIpadAuth") as? [String: String],
+              Set(settings.keys) == Set(["origin", "issuer", "clientID", "audience", "redirect"]),
+              let origin = settings["origin"].flatMap(URL.init(string:)),
+              let issuer = settings["issuer"].flatMap(URL.init(string:)),
+              let clientID = settings["clientID"], let audience = settings["audience"],
+              let redirect = settings["redirect"].flatMap(URL.init(string:)),
+              let installation = UIDevice.current.identifierForVendor?.uuidString.lowercased(),
+              let sdk = NativeFirebaseSDKAdapter.makeFromBundledConfiguration() else { return nil }
+        let firebase = NativeFirebaseSession(driver: sdk)
+        let data = NativeFirebaseDataSession(session: firebase, driver: sdk)
+        return try? .init(origin: origin, issuer: issuer, clientID: clientID, audience: audience,
+                          redirect: redirect, installationID: installation, firebase: firebase, data: data,
+                          writeDriver: writeEnabled ? sdk : nil)
+    }
+
+    private func phasePayload() -> [String: Any] {
+        ["protocolVersion": 1, "phase": coordinator?.phase.rawValue ?? "unavailable"]
+    }
+
+    func userContentController(
+        _ userContentController: WKUserContentController,
+        didReceive message: WKScriptMessage,
+        replyHandler: @escaping (Any?, String?) -> Void
+    ) {
+        let frame = message.frameInfo
+        let origin = frame.securityOrigin
+        guard message.name == "mdcIosBootstrap",
+              frame.isMainFrame,
+              origin.protocol == "capacitor", origin.host == "localhost", origin.port == 0,
+              MdcBundledDocument.allows(frame.request.url), MdcBundledDocument.allows(message.webView?.url),
+              let request = message.body as? [String: Any], let operation = request["operation"] as? String else {
+            replyHandler(nil, "The iPad app bridge is unavailable.")
+            return
+        }
+        switch operation {
+        case "bootstrap" where request.count == 1:
+            replyHandler(["protocolVersion": 1, "authentication": "unavailable"], nil)
+        case "status":
+            guard request.count == 1 else { replyHandler(nil, "The iPad app bridge is unavailable."); return }
+            guard let coordinator else { replyHandler(phasePayload(), nil); return }
+            Task { @MainActor in
+                await coordinator.resumeIfNeeded()
+                replyHandler(phasePayload(), nil)
+            }
+        case "signOut":
+            guard request.count == 1 else { replyHandler(nil, "The iPad app bridge is unavailable."); return }
+            browser?.cancel()
+            do {
+                try coordinator?.signOut()
+                replyHandler(phasePayload(), nil)
+            } catch { replyHandler(nil, "The iPad app could not finish signing out.") }
+        case "signIn":
+            guard request.count == 2, let value = request["selectAccount"] as? NSNumber,
+                  CFGetTypeID(value) == CFBooleanGetTypeID() else {
+                replyHandler(nil, "The iPad app bridge is unavailable.")
                 return
             }
-            // Deliberately never provides identity or credentials.
-            call.resolve(["protocolVersion": 1, "authentication": "unavailable"])
+            guard let coordinator, let window = message.webView?.window, browser == nil else {
+                replyHandler(phasePayload(), nil)
+                return
+            }
+            let presenter = NativeSystemBrowser(window: window)
+            browser = presenter
+            let selectAccount = value.boolValue
+            Task { @MainActor [weak self] in
+                guard let self else { replyHandler(nil, "The iPad app bridge is unavailable."); return }
+                defer { self.browser = nil }
+                do {
+                    try await coordinator.signIn(selectAccount: selectAccount) {
+                        try await presenter.open($0, selectAccount: selectAccount)
+                    }
+                    replyHandler(self.phasePayload(), nil)
+                } catch is CancellationError {
+                    replyHandler(self.phasePayload(), nil)
+                } catch {
+                    replyHandler(nil, "The iPad app could not sign in.")
+                }
+            }
+        case "contexts":
+            guard request.count == 1, let coordinator else { replyHandler(nil, "The iPad app data is unavailable."); return }
+            Task { @MainActor in
+                do {
+                    try await coordinator.deliverContexts { records in
+                        replyHandler(["protocolVersion": 1, "contexts": records.map(Self.contextPayload)], nil)
+                    }
+                } catch { replyHandler(nil, "The iPad app data is unavailable.") }
+            }
+        case "items":
+            guard request.count == 2, let coordinator, let contextID = request["contextId"] as? String,
+                  UUID(uuidString: contextID)?.uuidString.lowercased() == contextID else {
+                replyHandler(nil, "The iPad app data is unavailable.")
+                return
+            }
+            Task { @MainActor in
+                do {
+                    try await coordinator.deliverItems(contextID: contextID) { items in
+                        replyHandler(["protocolVersion": 1, "items": items.map(Self.itemPayload)], nil)
+                    }
+                } catch { replyHandler(nil, "The iPad app data is unavailable.") }
+            }
+        case "write":
+            guard request.count == 2, let coordinator, let webView = message.webView, let scene = webView.window?.windowScene,
+                  NativeIpadWriteAdmission.permits(bundleOptIn: Self.writesEnabled,
+                      foregroundActive: webView.window?.windowScene?.activationState == .foregroundActive),
+                  let fields = request["command"] as? [String: Any], let command = Self.writeCommand(fields) else {
+                replyHandler(nil, "The iPad app could not confirm the write.")
+                return
+            }
+            Task { @MainActor [weak webView, weak scene] in
+                do {
+                    try await coordinator.deliverWrite(command, foregroundActive: {
+                        guard let scene, let webView else { return false }
+                        return webView.window?.windowScene === scene && scene.activationState == .foregroundActive &&
+                            MdcBundledDocument.allows(webView.url)
+                    }) {
+                        var result: [String: Any] = ["protocolVersion": 1, "contextId": command.contextID]
+                        if let id = command.itemID { result["itemId"] = id }
+                        replyHandler(result, nil)
+                    }
+                } catch { replyHandler(nil, "The iPad app could not confirm the write.") }
+            }
+        default:
+            replyHandler(nil, "The iPad app bridge is unavailable.")
         }
+    }
+    private static func writeCommand(_ fields: [String: Any]) -> NativeFirebaseWriteCommand? {
+        guard let kind = fields["kind"] as? String, let contextID = fields["contextId"] as? String else { return nil }
+        switch kind {
+        case "createText" where fields.count == 6:
+            guard let itemID = fields["itemId"] as? String, let title = fields["title"] as? String,
+                  let text = fields["text"] as? String, let manual = fields["manualTitle"] as? NSNumber,
+                  CFGetTypeID(manual) == CFBooleanGetTypeID() else { return nil }
+            return .createText(contextID: contextID, itemID: itemID, title: title, text: text, manualTitle: manual.boolValue)
+        case "replyText" where fields.count == 4:
+            guard let itemID = fields["itemId"] as? String, let text = fields["text"] as? String else { return nil }
+            return .replyText(contextID: contextID, itemID: itemID, text: text)
+        case "rename" where fields.count == 4:
+            guard let expected = fields["expectedTitle"] as? String, let title = fields["title"] as? String else { return nil }
+            return .rename(contextID: contextID, expectedTitle: expected, title: title)
+        default:
+            return nil
+        }
+    }
+
+    private static func contextPayload(_ record: NativeFirebaseContext) -> [String: Any] {
+        ["id": record.id, "title": record.title, "createdAt": record.createdAt, "updatedAt": record.updatedAt]
+    }
+
+    private static func itemPayload(_ record: NativeFirebaseItem) -> [String: Any] {
+        let content: [String: Any]
+        switch record.content {
+        case .text(let text): content = ["kind": "text", "text": text]
+        case .code(let text): content = ["kind": "code", "text": text]
+        case .attachment(let name, let contentType, let size):
+            content = ["kind": "attachment", "name": name, "contentType": contentType, "size": size]
+        }
+        return ["id": record.id, "contextId": record.contextID, "createdAt": record.createdAt, "content": content]
+    }
+
+}
+
+private enum MdcBundledDocument {
+    static func allows(_ url: URL?) -> Bool {
+        guard let url, !CapacitorBridge.isInternalProxyPath(url.path) else { return false }
+        return url.scheme == "capacitor" && url.host == "localhost" &&
+            url.port == nil && url.user == nil && url.password == nil
     }
 }
