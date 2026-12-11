@@ -132,6 +132,45 @@ it("isolates iPad OAuth bearer, exact enrollment and proof exchange from all leg
   expect((await disabled.inject({url:"/api/device",headers:{authorization:"Bearer firebase"}})).statusCode).toBe(401);
 });
 
+it.each(["own", "all"] as const)("keeps every iPad Firebase mutation read-only in %s scope", async mode => {
+  const { backend, devices, device, attachments, settings } = fixture();
+  vi.mocked(devices.authenticate).mockResolvedValue({ uid: "owner", device: { ...device, platform: "ios", mode } });
+  const voice = { put: vi.fn(async () => true), retry: vi.fn(async () => {}), getDictionary: vi.fn(async () => ({ revision: 0, entries: [] })),
+    putDictionary: vi.fn<import("./voice-routes.js").VoicePort["putDictionary"]>(async (_identity, dictionary) => dictionary) };
+  const getOrigins = vi.fn(async () => ({ records: [] }));
+  const app = buildServer({ publicConfig: config, backend, devices, attachments, settings, voice,
+    verifier: async () => { throw Error(); }, contextOrigins: { get: getOrigins },
+    iosAuth: { publicConfig: { auth0: { domain: config.auth0.domain, audience: "api", clientId: "ios", connection: "google-oauth2" },
+      redirectUri: "com.example.ipad://callback/native" }, allowedOwners: new Set(["owner"]) }, iosVerifier: async () => ({ uid: "owner", subject: "google-oauth2|synthetic", azp: "ios" }) });
+  servers.push(app);
+  const headers = { authorization: "Bearer firebase" };
+  const path = `/api/contexts/${id}/items/${id}`;
+  const voicePath = `/api/contexts/${id}/voice-notes/${id}`;
+  const cases = [
+    { method: "PATCH", url: "/api/device", payload: { name: "New" } },
+    { method: "PATCH", url: "/api/settings", payload: { aiTitlesEnabled: true } },
+    { method: "POST", url: path + "/complete" },
+    { method: "DELETE", url: `/api/contexts/${id}` },
+    { method: "DELETE", url: path },
+    { method: "PUT", url: path + "/content", headers: { "content-type": "application/octet-stream" }, payload: Buffer.from([0, 255, 1]) },
+    { method: "PUT", url: voicePath + "?new=1", headers: { "content-type": "audio/mp4" }, payload: Buffer.from([0, 1]) },
+    { method: "POST", url: voicePath + "/retry", payload: {} },
+    { method: "PUT", url: "/api/voice/dictionary", payload: { revision: 0, entries: [] } },
+  ] as const;
+  const outcomes = [];
+  for (const { headers: extraHeaders, ...request } of cases.map(entry => ({ headers: undefined, ...entry }))) {
+    outcomes.push((await app.inject({ ...request, headers: { ...headers, ...extraHeaders } })).statusCode);
+  }
+  expect(outcomes).toEqual(cases.map(() => 403));
+  for (const method of [devices.rename, backend.completeUpload, backend.deleteContext, backend.deleteItem,
+    attachments.upload, settings.set, voice.put, voice.retry, voice.putDictionary]) expect(method).not.toHaveBeenCalled();
+  expect((await app.inject({ url: "/api/device", headers })).statusCode).toBe(200);
+  expect((await app.inject({ url: path + "/content", headers })).statusCode).toBe(200);
+  expect((await app.inject({ method: "POST", url: "/api/context-origins", headers, payload: { contextIds: [id] } })).statusCode).toBe(403);
+  expect(getOrigins).not.toHaveBeenCalled();
+  if (mode === "all") expect((await app.inject({ url: "/api/voice/dictionary", headers })).statusCode).toBe(200);
+});
+
 it("exposes first-write admission only to the independently enabled iPad test cohort", async () => {
   const { backend, devices, device } = fixture();
   const validID = "abcdef00-0000-4000-8000-000000000010";

@@ -28,6 +28,15 @@ service cloud.firestore {
         && device(uid).data.mode in ['own', 'all'];
     }
 
+    // The pilot is read-only at the trusted installation record, not from
+    // mutable client flags or token fields. No iPad admission becomes a
+    // product write grant by default.
+    function canWrite(uid) {
+      return registered(uid)
+        && ('platform' in device(uid).data)
+        && device(uid).data.platform in ['browser', 'desktop', 'android'];
+    }
+
     function canAccess(uid, data) {
       return registered(uid)
         && (device(uid).data.mode == 'all'
@@ -101,7 +110,7 @@ service cloud.firestore {
 
     match /users/{uid}/contexts/{contextId} {
       allow get, list: if canAccess(uid, resource.data) && resource.data.deleting == false;
-      allow create: if registered(uid)
+      allow create: if canWrite(uid)
         && isUuid(contextId)
         && !exists(/databases/$(database)/documents/users/$(uid)/deletedContexts/$(contextId))
         && validContext(request.resource.data)
@@ -112,7 +121,7 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time
         && request.resource.data.deleting == false;
-      allow update: if canAccess(uid, resource.data)
+      allow update: if canWrite(uid) && canAccess(uid, resource.data)
         && validContext(request.resource.data)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'updatedAt', 'titleState'])
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['titleState']) || request.resource.data.titleState == 'manual')
@@ -121,7 +130,7 @@ service cloud.firestore {
         && request.resource.data.deleting == false;
       // Pinning is an online-only metadata transaction on a saved, live context.
       // The timestamp is authoritative server time and never changes updatedAt.
-      allow update: if canAccess(uid, resource.data)
+      allow update: if canWrite(uid) && canAccess(uid, resource.data)
         && resource.data.deleting == false
         && validContext(request.resource.data)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pinnedAt'])
@@ -135,7 +144,7 @@ service cloud.firestore {
         allow get, list: if registered(uid)
           && resource.data.deleting == false
           && liveParent(uid, contextId);
-        allow create: if registered(uid)
+        allow create: if canWrite(uid)
           && isUuid(contextId)
           && isUuid(itemId)
           && !exists(/databases/$(database)/documents/users/$(uid)/deletedItems/$(contextId + '_' + itemId))

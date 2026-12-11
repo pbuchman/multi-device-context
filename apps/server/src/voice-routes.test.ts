@@ -16,7 +16,7 @@ it("returns authoritative acceptance and authenticates before reading voice byte
     verifier: async () => { throw Error(); }, backend: { close: async () => {}, checkReady: async () => {} },
     devices: { authenticate: async (token: string) => {
       if (token !== "test") throw Error();
-      return { uid: "fixture", device: { id: randomUUID(), mode: "all" } };
+      return { uid: "fixture", device: { id: randomUUID(), platform: "desktop", mode: "all" } };
     } }, voice: { put },
   } as unknown as BuildServerOptions);
   try {

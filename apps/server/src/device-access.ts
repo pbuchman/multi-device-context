@@ -14,6 +14,11 @@ export class DeviceForbidden extends Error { statusCode = 403; }
 export class DeviceContextNotFound extends Error { statusCode = 404; }
 export type DevicePrincipal = { uid: string; device: AccessDevice };
 export type DeviceIdentity = Pick<DevicePrincipal, "uid"> & { deviceId: string };
+/** Matches Firestore's trusted installation-platform write rule. The iPad
+ * login pilot never grants product mutations, even for an admitted test device. */
+export function allowsDeviceMutation(device: AccessDevice): boolean {
+  return device.platform === "browser" || device.platform === "desktop" || device.platform === "android";
+}
 export const deviceIdentity = (principal: DevicePrincipal): DeviceIdentity => ({ uid: principal.uid, deviceId: principal.device.id });
 type IosEnrollmentResult = { device: AccessDevice; credential: string; freshWriteAdmission?: true };
 

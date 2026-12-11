@@ -8,7 +8,7 @@ import { join } from "node:path";
 import fastifyStatic from "@fastify/static";
 import { ContextOriginsRequestSchema, DeviceCredentialSchema, DeviceEnrollmentSchema, DeviceRenameSchema, IosEnrollmentSchema, IdSchema, type RuntimeConfig } from "@mdc/contracts";
 import { createHash } from "node:crypto";
-import { deviceIdentity, type DeviceAccessPort, type DeviceIdentity, type DevicePrincipal } from "./device-access.js";
+import { allowsDeviceMutation, deviceIdentity, type DeviceAccessPort, type DeviceIdentity, type DevicePrincipal } from "./device-access.js";
 import type { AttachmentPort } from "./attachments.js";
 import type { AccessAdministrationPort } from "./access.js";
 import type { ContextOriginsPort } from "./context-origins.js";
@@ -407,6 +407,7 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     reply.header("cache-control", "no-store");
     const identity = await authenticatedDevice(request);
     if (!identity) return reply.code(401).send({ error: "Unauthorized" });
+    if (!allowsDeviceMutation(identity.device)) return reply.code(403).send({ error: "Forbidden" });
     const parsed = DeviceRenameSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "Bad Request" });
     return options.devices!.rename(deviceIdentity(identity), parsed.data);
@@ -414,6 +415,9 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
   app.post("/api/context-origins", { bodyLimit: 8_192 }, async (request, reply) => {
     const identity = await authenticatedDevice(request);
     if (!identity) return reply.code(401).send({ error: "Unauthorized" });
+    // Despite its lookup shape, the legacy palette endpoint lazily allocates
+    // Admin-owned metadata. The native iPad UI does not use this route.
+    if (!allowsDeviceMutation(identity.device)) return reply.code(403).send({ error: "Forbidden" });
     const parsed = ContextOriginsRequestSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "Bad Request" });
     if (!options.contextOrigins) return reply.code(503).send({ error: "Unavailable" });
@@ -430,6 +434,7 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     app.patch("/api/settings", async (request, reply) => {
       const identity = await authenticatedDevice(request);
       if (!identity) return reply.code(401).send({ error: "Unauthorized" });
+      if (!allowsDeviceMutation(identity.device)) return reply.code(403).send({ error: "Forbidden" });
       if (identity.device.mode !== "all") return reply.code(403).send({ error: "Forbidden" });
       const body = request.body as { aiTitlesEnabled?: unknown } | undefined;
       if (!body || typeof body !== "object" || Object.keys(body).length !== 1 || typeof body.aiTitlesEnabled !== "boolean") return reply.code(400).send({ error: "Bad Request" });
@@ -443,6 +448,7 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     async (request, reply) => {
       const identity = await authenticatedDevice(request);
       if (!identity) return reply.code(401).send({ error: "Unauthorized" });
+      if (!allowsDeviceMutation(identity.device)) return reply.code(403).send({ error: "Forbidden" });
       if (!hasNoBodyFields(request.body)) return reply.code(400).send({ error: "Bad Request" });
       const contextId = parseId(request.params.contextId);
       const itemId = parseId(request.params.itemId);
@@ -464,6 +470,7 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     async (request, reply) => {
       const identity = await authenticatedDevice(request);
       if (!identity) return reply.code(401).send({ error: "Unauthorized" });
+      if (!allowsDeviceMutation(identity.device)) return reply.code(403).send({ error: "Forbidden" });
       const contextId = parseId(request.params.contextId);
       if (!contextId) return reply.code(400).send({ error: "Bad Request" });
       try {
@@ -481,6 +488,7 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     async (request, reply) => {
       const identity = await authenticatedDevice(request);
       if (!identity) return reply.code(401).send({ error: "Unauthorized" });
+      if (!allowsDeviceMutation(identity.device)) return reply.code(403).send({ error: "Forbidden" });
       const contextId = parseId(request.params.contextId);
       const itemId = parseId(request.params.itemId);
       if (!contextId || !itemId) return reply.code(400).send({ error: "Bad Request" });
@@ -502,6 +510,8 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     files.addHook("onRequest", async (request, reply) => {
       const principal = await authenticatedDevice(request);
       if (!principal) return reply.code(401).send({ error: "Unauthorized" });
+      if (request.method !== "GET" && request.method !== "HEAD" && !allowsDeviceMutation(principal.device))
+        return reply.code(403).send({ error: "Forbidden" });
       (request as FastifyRequest & { device: DevicePrincipal }).device = principal;
       reply.header("cache-control", "no-store");
     });

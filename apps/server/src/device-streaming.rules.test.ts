@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { attachmentPath } from "@mdc/contracts";
 import { initializeApp, deleteApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
@@ -8,6 +9,7 @@ import { DeviceAccessStore } from "./device-access.js";
 import { AttachmentStore } from "./attachments.js";
 import { FirebaseBackend } from "./firebase.js";
 import { emulatorAddress } from "../../../infra/emulator-address.js";
+import { ContextOriginsStore } from "./context-origins.js";
 import { buildServer } from "./server.js";
 emulatorAddress(process.env.FIRESTORE_EMULATOR_HOST);
 emulatorAddress(process.env.FIREBASE_STORAGE_EMULATOR_HOST);
@@ -25,7 +27,7 @@ const server = buildServer({
   verifier: async () => { throw new Error(); },
   iosAuth: { allowedOwners:new Set([uid]), publicConfig:{auth0:{domain:"login.example.test",audience:"api",clientId:"ios",connection:"google-oauth2"},redirectUri:"com.multidevicecontext.ipad://login.example.test/ios/com.multidevicecontext.ipad/callback"} },
   iosVerifier: async () => { throw new Error(); },
-  backend, devices, attachments: new AttachmentStore(db, bucket, backend),
+  backend, devices, attachments: new AttachmentStore(db, bucket, backend), contextOrigins: new ContextOriginsStore(db),
 });
 beforeAll(async () => {
   await db.recursiveDelete(db.doc(`users/${uid}`));
@@ -53,7 +55,7 @@ it.each([
   expect((await server.inject({ url, headers })).statusCode).toBe(404);
 });
 
-it("revokes only the removed iPad installation from the Storage-backed attachment API", async () => {
+it("denies iPad uploads and revokes only the removed iPad installation from the Storage-backed attachment API", async () => {
   const ipadGrant=db.doc(`users/${uid}/devices/${ipadId}`), peerGrant=db.doc(`users/${uid}/devices/${peerId}`);
   const common={version:1,createdAt:1,updatedAt:1};
   await ipadGrant.set({...common,name:"Synthetic iPad",platform:"ios",mode:"own"});
@@ -66,7 +68,12 @@ it("revokes only the removed iPad installation from the Storage-backed attachmen
   await parent.collection("items").doc(itemId).set({content:{kind:"attachment",name:"synthetic",contentType:"text/plain",size:bytes.length},deleting:false,ready:false});
   const url=`/api/contexts/${contextId}/items/${itemId}/content`;
   const ipad={authorization:"Bearer synthetic-ipad"}, peer={authorization:"Bearer synthetic-peer"};
-  expect((await server.inject({method:"PUT",url,headers:{...ipad,"content-type":"application/octet-stream"},payload:bytes})).statusCode).toBe(204);
+  const object = bucket.file(attachmentPath(uid, contextId, itemId));
+  expect((await object.exists())[0]).toBe(false);
+  expect((await server.inject({method:"PUT",url,headers:{...ipad,"content-type":"application/octet-stream"},payload:bytes})).statusCode).toBe(403);
+  expect((await object.exists())[0]).toBe(false);
+  expect((await server.inject({url,headers:ipad})).statusCode).toBe(409);
+  expect((await server.inject({method:"PUT",url,headers:{...peer,"content-type":"application/octet-stream"},payload:bytes})).statusCode).toBe(204);
   const initial=await server.inject({url,headers:ipad});
   expect(initial.statusCode).toBe(200);
   expect(initial.rawPayload).toEqual(bytes);
@@ -76,4 +83,26 @@ it("revokes only the removed iPad installation from the Storage-backed attachmen
   expect(unaffected.statusCode).toBe(200);
   expect(unaffected.rawPayload).toEqual(bytes);
   expect((await peerGrant.get()).data()).toEqual(peerBefore);
+});
+
+it("cannot allocate palette metadata when the iPad has a visible context", async () => {
+  const account = db.doc(`internalContextOriginAccounts/${uid}`);
+  const allocation = account.collection("origins").doc(ipadId);
+  const contextId = randomUUID();
+  await db.doc(`users/${uid}/devices/${ipadId}`).set({ name: "Synthetic iPad", platform: "ios", mode: "own", version: 1, createdAt: 1, updatedAt: 1 });
+  await db.doc(`users/${uid}/devices/${peerId}`).set({ name: "Synthetic peer", platform: "desktop", mode: "all", version: 1, createdAt: 1, updatedAt: 1 });
+  await db.doc(`users/${uid}/contexts/${contextId}`).set({ title: "Synthetic", originDeviceId: ipadId, deleting: false });
+  try {
+    expect((await account.get()).exists).toBe(false);
+    expect((await allocation.get()).exists).toBe(false);
+    const request = { method: "POST" as const, url: "/api/context-origins", payload: { contextIds: [contextId] } };
+    const ios = await server.inject({ ...request, headers: { authorization: "Bearer synthetic-ipad" } });
+    expect({ status: ios.statusCode, account: (await account.get()).exists, allocation: (await allocation.get()).exists })
+      .toEqual({ status: 403, account: false, allocation: false });
+    const legacy = await server.inject({ ...request, headers: { authorization: "Bearer synthetic-peer" } });
+    expect(legacy.statusCode).toBe(200);
+    expect(legacy.json()).toMatchObject({ records: [{ id: ipadId, name: "Synthetic iPad" }] });
+    expect((await account.get()).exists).toBe(true);
+    expect((await allocation.get()).exists).toBe(true);
+  } finally { await db.recursiveDelete(account); }
 });

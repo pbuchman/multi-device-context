@@ -10,6 +10,35 @@ Follow the [implementation plan](../superpowers/plans/2026-12-11-ipad-native-aut
 - Before enabling iPad writes, verify an already-authenticated synthetic iPad installation can be fenced without affecting a second installation on the same account. Disabling the iPad API option stops new iPad requests to that API; it does not by itself revoke access using already-issued native Firebase credentials. Reversibility requires a tested per-installation grant/proof recovery or revocation and no automatic recreation after revoke. Do not revoke an entire Firebase user session as an iPad-only rollback.
 - For local and staging work, use a dedicated synthetic simulator rather than an existing simulator someone is viewing. Record the exact runtime and test results. The iPadOS 18/device run and signed private installation are separate; obtain approval before registering a physical device, using a paid program, or distributing a signed build.
 
+## Read-only pilot boundary
+
+- The server's installation platform is authoritative, not the bundle flags,
+  token hints, or a test write-admission receipt. App-layer device mutations
+  and direct Firestore context/item mutations are unavailable for every iPad
+  installation during this pilot. Existing browser/Desktop/Android device
+  routes and scoped reads remain unchanged. The separate operator/agent
+  credentials and lifecycle actions are not iPad write permissions. The legacy
+  context-origins lookup is also unavailable to iPads: it can allocate palette
+  records, and the native iPad UI does not call it.
+- Before a separately authorized rollout, use the trusted deployment operator
+  to audit device metadata as counts only: total trusted device records and
+  counts for each supported platform (browser, desktop, android, ios). Report
+  only aggregates, not record contents or identifiers. A nonzero remainder
+  means missing or unknown platforms. Stop the rollout and reconcile via a
+  separate reviewed owner-approved workflow; do not silently grant writes,
+  pick a legacy default, or modify live documents during the audit.
+- An approved smoke may enroll one new iPad installation (control-plane
+  metadata), confirm own read scope, close/reopen without a second enrollment,
+  and sign out. Fresh own installations can only read contexts they originated;
+  a previously existing desktop context should not be made visible simply to
+  satisfy a production test. Do not edit/delete existing user data or enable
+  all or writes to force a positive fixture. Local tests cover positive file
+  and content behavior separately.
+- A change or loss of the server-side device grant takes effect for Firestore
+  on the next authenticated operation regardless of token age. Route disabling
+  alone is not a Firebase revocation. An editor grant and its independently
+  tested runtime revocation remain distinct future work.
+
 ## Increment acceptance
 
 - Native attachment export uses the existing scoped download endpoint at the bundle-configured HTTPS origin. Test a known file from a displayed iPad context and compare its checksum with the source after saving through the system share sheet. Test not-ready and newly unauthorized attachments, changing context, sign-out, cancellation before handoff, and removal of private temporary bytes. A file already handed to a selected destination is outside the app's control.
