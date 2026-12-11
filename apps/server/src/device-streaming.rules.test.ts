@@ -7,16 +7,25 @@ import { beforeAll, afterAll, expect, it } from "vitest";
 import { DeviceAccessStore } from "./device-access.js";
 import { AttachmentStore } from "./attachments.js";
 import { FirebaseBackend } from "./firebase.js";
+import { emulatorAddress } from "../../../infra/emulator-address.js";
 import { buildServer } from "./server.js";
-if (!process.env.FIRESTORE_EMULATOR_HOST || !process.env.FIREBASE_STORAGE_EMULATOR_HOST) throw new Error("Emulators required");
+emulatorAddress(process.env.FIRESTORE_EMULATOR_HOST);
+emulatorAddress(process.env.FIREBASE_STORAGE_EMULATOR_HOST);
 const app = initializeApp({ projectId: "demo-mdc", storageBucket: "demo-mdc.appspot.com" }, "device-streaming-integration");
 const db = getFirestore(app), bucket = getStorage(app).bucket();
-const uid = "device-streaming-owner", deviceId = randomUUID();
+const uid = "device-streaming-owner", deviceId = randomUUID(), ipadId = randomUUID(), peerId = randomUUID();
 const backend = new FirebaseBackend({ firestore: db, bucket, auth: getAuth(app) });
-const devices = new DeviceAccessStore(db, { verifyIdToken: async (token: string) => { if (token !== "firebase") throw new Error(); return { uid, mdcDeviceId: deviceId }; } } as never);
+const devices = new DeviceAccessStore(db, { verifyIdToken: async (token: string) => {
+  const claimed = new Map([["firebase",deviceId],["synthetic-ipad",ipadId],["synthetic-peer",peerId]]).get(token);
+  if (!claimed) throw new Error();
+  return { uid, mdcDeviceId: claimed };
+} } as never);
 const server = buildServer({
   publicConfig: { appOrigin: "https://app.example.test", auth0: { domain: "login.example.test", audience: "api", webClientId: "web", nativeClientId: "native", connection: "google-oauth2" }, firebase: { apiKey: "public", authDomain: "demo-mdc.firebaseapp.com", projectId: "demo-mdc", storageBucket: "demo-mdc.appspot.com" }, limits: { maxTextBytes: 262144, maxAttachmentBytes: 104857600 }, bridgeVersion: 1 },
-  verifier: async () => { throw new Error(); }, backend, devices, attachments: new AttachmentStore(db, bucket, backend),
+  verifier: async () => { throw new Error(); },
+  iosAuth: { allowedOwners:new Set([uid]), publicConfig:{auth0:{domain:"login.example.test",audience:"api",clientId:"ios",connection:"google-oauth2"},redirectUri:"com.multidevicecontext.ipad://login.example.test/ios/com.multidevicecontext.ipad/callback"} },
+  iosVerifier: async () => { throw new Error(); },
+  backend, devices, attachments: new AttachmentStore(db, bucket, backend),
 });
 beforeAll(async () => {
   await db.recursiveDelete(db.doc(`users/${uid}`));
@@ -42,4 +51,29 @@ it.each([
   expect((await server.inject({ url, headers })).statusCode).toBe(200);
   await db.doc(`users/${uid}/devices/${deviceId}`).update({ mode: "own" });
   expect((await server.inject({ url, headers })).statusCode).toBe(404);
+});
+
+it("revokes only the removed iPad installation from the Storage-backed attachment API", async () => {
+  const ipadGrant=db.doc(`users/${uid}/devices/${ipadId}`), peerGrant=db.doc(`users/${uid}/devices/${peerId}`);
+  const common={version:1,createdAt:1,updatedAt:1};
+  await ipadGrant.set({...common,name:"Synthetic iPad",platform:"ios",mode:"own"});
+  await peerGrant.set({...common,name:"Synthetic peer",platform:"desktop",mode:"all"});
+  const peerBefore=(await peerGrant.get()).data();
+  const contextId=randomUUID(), itemId=randomUUID();
+  const parent=db.doc(`users/${uid}/contexts/${contextId}`);
+  const bytes=Buffer.from("Synthetic installation-scoped attachment");
+  await parent.set({title:"Synthetic",originDeviceId:ipadId,deleting:false,firstItemId:itemId,ready:false});
+  await parent.collection("items").doc(itemId).set({content:{kind:"attachment",name:"synthetic",contentType:"text/plain",size:bytes.length},deleting:false,ready:false});
+  const url=`/api/contexts/${contextId}/items/${itemId}/content`;
+  const ipad={authorization:"Bearer synthetic-ipad"}, peer={authorization:"Bearer synthetic-peer"};
+  expect((await server.inject({method:"PUT",url,headers:{...ipad,"content-type":"application/octet-stream"},payload:bytes})).statusCode).toBe(204);
+  const initial=await server.inject({url,headers:ipad});
+  expect(initial.statusCode).toBe(200);
+  expect(initial.rawPayload).toEqual(bytes);
+  await ipadGrant.delete();
+  expect((await server.inject({url,headers:ipad})).statusCode).toBe(401);
+  const unaffected=await server.inject({url,headers:peer});
+  expect(unaffected.statusCode).toBe(200);
+  expect(unaffected.rawPayload).toEqual(bytes);
+  expect((await peerGrant.get()).data()).toEqual(peerBefore);
 });
