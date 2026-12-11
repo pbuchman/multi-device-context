@@ -26,29 +26,46 @@ function result(value: unknown): AccessResult {
 }
 export class AccessClient implements AgentKeyClient {
   constructor(private readonly token: () => Promise<string>, private readonly fetcher: typeof fetch = (...args) => fetch(...args), private readonly passkeys: Passkeys = { authenticate: startAuthentication, register: startRegistration }) {}
-  private async request(path: string, body?: unknown): Promise<unknown> {
-    const response = await this.fetcher(`/api/access/${path}`, { method: body === undefined ? "GET" : "POST", headers: { authorization: `Bearer ${await this.token()}`, ...(body === undefined ? {} : { "content-type": "application/json" }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), cache: "no-store" });
+  private devicesVersion?: "legacy" | "v2";
+  private async send(path: string, body?: unknown): Promise<Response> {
+    return await this.fetcher(`/api/access/${path}`, { method: body === undefined ? "GET" : "POST", headers: { authorization: `Bearer ${await this.token()}`, ...(body === undefined ? {} : { "content-type": "application/json" }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), cache: "no-store", redirect: "error" });
+  }
+  private read(response: Response): Promise<unknown> {
     if (!response.ok) {
       const message = response.status === 401 ? "Sign in again to manage access." : response.status === 409 ? "Access changed. Refresh the page and confirm again." : response.status === 410 ? "This confirmation expired or was already used. Start again." : response.status === 429 ? "Too many attempts. Wait a minute and try again." : "Access could not be changed. Confirm with your registered passkey.";
       throw new Error(message);
     }
     return response.json();
   }
+  private async request(path: string, body?: unknown): Promise<unknown> {
+    return await this.read(await this.send(path, body));
+  }
   async status(): Promise<{ passkeyRegistered: boolean }> {
     const value = object(await this.request("status"));
     if (typeof value.passkeyRegistered !== "boolean") throw new Error("Invalid access status.");
     return { passkeyRegistered: value.passkeyRegistered };
   }
-  async devices(): Promise<AccessDevice[]> { return AccessDeviceSchema.array().parse(await this.request("devices")); }
+  async devices(): Promise<AccessDevice[]> {
+    const response = await this.send("v2/devices");
+    // Capability detection is read-only. Never replay a mutation on another route.
+    const version = response.status === 404 ? "legacy" : "v2";
+    const devices = AccessDeviceSchema.array().parse(await (version === "legacy" ? this.request("devices") : this.read(response)));
+    this.devicesVersion = version;
+    return devices;
+  }
   async register(): Promise<void> {
     const ceremony = challenge(await this.request("passkey/registration/options", {}));
     const response = await this.passkeys.register({ optionsJSON: ceremony.options as unknown as PublicKeyCredentialCreationOptionsJSON });
     await this.request("passkey/registration/verify", { challengeId: ceremony.challengeId, response });
   }
   async perform(action: AccessAction): Promise<AccessResult> {
-    const ceremony = challenge(await this.request("challenges", AccessActionSchema.parse(action)));
+    const validated = AccessActionSchema.parse(action);
+    const deviceAction = validated.action === "rename-device" || validated.action === "set-device-access";
+    if (deviceAction && this.devicesVersion === undefined) await this.devices();
+    const path = deviceAction && this.devicesVersion === "v2" ? "v2/challenges" : "challenges";
+    const ceremony = challenge(await this.request(path, validated));
     const response = await this.passkeys.authenticate({ optionsJSON: ceremony.options as unknown as PublicKeyCredentialRequestOptionsJSON });
-    return result(await this.request(`challenges/${ceremony.challengeId}/complete`, { response }));
+    return result(await this.request(`${path}/${ceremony.challengeId}/complete`, { response }));
   }
   async listKeys(): Promise<AgentKeyInfo[]> { return AgentKeyInfoSchema.array().parse(await this.request("agent-keys")); }
   async createKey(name: string): Promise<AgentKeyInfo & { key: string }> {
