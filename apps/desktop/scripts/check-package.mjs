@@ -1,5 +1,6 @@
 import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { assertProductionUpdateBoundary } from './production-update-boundary.mjs';
 const root = process.argv[2] ?? 'bundle';
@@ -17,9 +18,14 @@ assertProductionUpdateBoundary(manifest, main, preload, buildInfoText);
 assert(main.includes('https://pbuchman.github.io/multi-device-context/updates/preview.json'));
 assert(main.includes('https://pbuchman.github.io/multi-device-context/updates/preview/'));
 const notices = await readFile(join(root, 'THIRD_PARTY_NOTICES.txt'), 'utf8');
+const workspace = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+const updater = createRequire(import.meta.url)('electron-updater/package.json');
+assert.equal(updater.name, 'electron-updater');
+assert.equal(updater.version, workspace.devDependencies['electron-updater'], 'Installed electron-updater must match the exact desktop dependency pin');
+const noticeVersions = new Set(notices.split(/\r?\n/u).map(line => /^([^\s]+) \(/u.exec(line)?.[1]));
 for (const dependency of [
-  'electron-updater@6.8.9', 'builder-util-runtime@9.7.0', 'fs-extra@10.1.0',
+  `electron-updater@${updater.version}`, 'builder-util-runtime@9.7.0', 'fs-extra@10.1.0',
   'js-yaml@4.3.2', 'lazy-val@1.0.5', 'lodash.escaperegexp@4.1.2',
   'lodash.isequal@4.5.0', 'semver@7.7.4', 'tiny-typed-emitter@2.1.0',
-]) assert(notices.includes(dependency), `Missing bundled license notice for ${dependency}`);
+]) assert(noticeVersions.has(dependency), `Missing bundled license notice for ${dependency}`);
 console.log('PASS isolated desktop package: bundled runtime, MIT and dependency notices; no server packages or source maps');
