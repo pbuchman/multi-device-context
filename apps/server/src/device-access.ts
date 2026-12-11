@@ -260,17 +260,31 @@ export class DeviceAccessStore implements DeviceAccessPort {
       return { device, epoch };
     }));
   }
-  /** Operator integration only; not exposed as an application endpoint. */
-  async retireIosPilot(uid: string, deviceId: string, epoch: string): Promise<void> {
-    if (!validAdmissionOwner(uid) || !IdSchema.safeParse(deviceId).success || !IdSchema.safeParse(epoch).success) throw new DeviceForbidden();
+  /** Operator integration only; not exposed as an application endpoint. The
+   * normal CLI supplies the original enrollment digest. Marker-only recovery
+   * after slot loss remains an internal operation, unavailable in that CLI. */
+  async retireIosPilot(uid: string, deviceId: string, epoch: string, enrollmentDigest?: string): Promise<void> {
+    if (!validAdmissionOwner(uid) || !IdSchema.safeParse(deviceId).success || !IdSchema.safeParse(epoch).success ||
+        (enrollmentDigest !== undefined && !/^[a-f0-9]{64}$/.test(enrollmentDigest))) throw new DeviceForbidden();
     return this.iosFirestore(() => this.db.runTransaction(async tx => {
       const ref = this.db.doc(iosPilotMarkerPath(deviceId));
       const data = (await tx.get(ref)).data();
-      // Retire only the exact independently identified marker. A broken
-      // owner slot must not prevent retirement and cause later resurrection.
       if (!data || Object.keys(data).length !== 4 ||
           data.uid !== uid || data.deviceId !== deviceId || data.epoch !== epoch ||
           (data.state !== "active" && data.state !== "retired")) throw new DeviceForbidden();
+      if (enrollmentDigest !== undefined) {
+        const slot = await tx.get(this.db.doc(iosPilotSlotPath(uid)));
+        const [op, grant, proof] = await tx.getAll(
+          this.db.doc(`internalIosEnrollments/${enrollmentDigest}`),
+          this.db.doc(`users/${uid}/devices/${deviceId}`), this.db.doc(`internalDeviceCredentials/${deviceId}`),
+          { fieldMask: ["uid", "deviceId", "epoch", "platform", "mode", "iosPilotEpoch", "digest"] },
+        );
+        const enrollment = op?.data(), device = grant?.data(), credential = proof?.data();
+        if (!matchesIosPilotSlot(deviceId, epoch, slot.data()) || enrollment?.uid !== uid ||
+            enrollment.deviceId !== deviceId || enrollment.platform !== "ios" || enrollment.iosPilotEpoch !== epoch ||
+            device?.platform !== "ios" || device.mode !== "own" || credential?.uid !== uid || credential.iosPilotEpoch !== epoch ||
+            typeof credential.digest !== "string" || !/^[a-f0-9]{64}$/.test(credential.digest)) throw new DeviceForbidden();
+      }
       if (data.state === "active") tx.update(ref, { state: "retired" });
     }));
   }

@@ -58,9 +58,10 @@ Follow the [implementation plan](../superpowers/plans/2026-12-11-ipad-native-aut
   and blocked; browser/desktop/Android and unmarked iPad policies are unchanged.
 - Under a separately reviewed and approved operator integration only, retire the
   exact pilot marker and keep its bound slot and prior records. A retained token
-  can no longer begin protected reads. No operator endpoint or live invocation
-  is shipped by this change; exercise the exact scoped operator procedure and a
-  healthy peer before enabling real sign-in. Disabling config alone does not
+  can no longer begin protected reads. The [local operator tool](ipad-pilot-operator.md)
+  provides count-only preflight and strict normal retirement, with no HTTP endpoint.
+  Exercise the exact scoped procedure and a healthy peer before enabling real
+  sign-in. Disabling config alone does not
   retire Firestore access; do not remove the marker to free the slot, revoke an
   entire account, or promise recall of a response already handed off.
 
