@@ -48,10 +48,19 @@ jobs:
       - name: Launch isolated iPad simulator
         run: |
           set -euo pipefail
-          udid=$(xcrun simctl list devices available --json | python3 -c 'import json,sys; print(next(d["udid"] for runtime,devices in json.load(sys.stdin)["devices"].items() if ".iOS-" in runtime for d in devices if d["name"].startswith("iPad")))')
-          xcrun simctl bootstatus "$udid" -b
+          runtime=$(xcrun simctl list runtimes --json | python3 -c 'import json,sys; print(max((r for r in json.load(sys.stdin)["runtimes"] if ".iOS-" in r["identifier"] and r["isAvailable"]), key=lambda r: tuple(map(int,r["version"].split("."))))["identifier"])')
+          udid=$(xcrun simctl create MDC-CI com.apple.CoreSimulator.SimDeviceType.iPad-A16 "$runtime")
+          trap 'xcrun simctl delete "$udid" || true' EXIT
           app=$(find ~/Library/Developer/Xcode/DerivedData -path '*/Build/Products/Release-iphonesimulator/App.app' -print -quit)
-          xcrun simctl install "$udid" "$app"
+          test -d "$app"
+          install_app() {
+            xcrun simctl bootstatus "$udid" -b && xcrun simctl install "$udid" "$app"
+          }
+          if ! install_app; then
+            xcrun simctl list devices | grep -F "($udid) (Shutdown)"
+            echo "CoreSimulator shut down before installation. Booting the same device once more."
+            install_app
+          fi
           xcrun simctl launch "$udid" com.multidevicecontext.ipad
           sleep 5
           xcrun simctl spawn "$udid" launchctl list | grep -E '^[0-9]+[[:space:]].*com\.multidevicecontext\.ipad'
