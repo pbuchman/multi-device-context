@@ -9,7 +9,7 @@ import { MAX_ATTACHMENT_BYTES, VoiceDictionarySchema, type VoiceDictionary } fro
 import { FieldValue, type Firestore, type Transaction } from "firebase-admin/firestore";
 import type { Storage } from "firebase-admin/storage";
 import { BackendConflictError, BackendNotFoundError } from "./backend-errors.js";
-import { accessDevice, assertDeviceContext, assertFullDevice, DeviceUnauthorized, type DeviceIdentity } from "./device-access.js";
+import { assertDeviceWriteContext, assertFullDevice, assertMutableDevice, DeviceUnauthorized, type DeviceIdentity } from "./device-access.js";
 import { defaultVoiceTitle, dictionaryRef, emptyDictionary, voiceCollection, voiceFormats, voiceObjectPath, voiceRefs, type VoiceJob } from "./voice-data.js";
 export { voiceFormats };
 type Bucket = ReturnType<Storage["bucket"]>;
@@ -42,7 +42,7 @@ export class VoiceStore {
   constructor(readonly db: Firestore, readonly bucket: Bucket) {}
   async getDictionary(identity: DeviceIdentity) {
     return this.db.runTransaction(async tx => {
-      await assertFullDevice(this.db, identity, tx);
+      await assertFullDevice(this.db, identity, tx, false);
       return VoiceDictionarySchema.parse((await tx.get(dictionaryRef(this.db, identity.uid))).data() ?? emptyDictionary());
     });
   }
@@ -61,9 +61,7 @@ export class VoiceStore {
     const refs = voiceRefs(this.db, identity.uid, contextId, itemId);
     const [context, source, deletedContext, deletedItem, job] = await tx.getAll(refs.parent, refs.item, refs.contextMarker, refs.marker(itemId), refs.job);
     const record = context!.data();
-    const device = (await tx.get(this.db.doc(`users/${identity.uid}/devices/${identity.deviceId}`))).data();
-    let policy;
-    try { policy = accessDevice(identity.deviceId, device); } catch { throw new DeviceUnauthorized(); }
+    const policy = await assertMutableDevice(this.db, identity, tx);
     if (deletedContext!.exists || deletedItem!.exists || source!.data()?.deleting || (record && record.deleting !== false) || (!record && !createsContext)
       || (record && policy.mode === "own" && record.originDeviceId !== identity.deviceId)) throw new BackendNotFoundError();
     if (createsContext && record && record.originDeviceId !== identity.deviceId) throw new BackendConflictError();
@@ -89,6 +87,7 @@ export class VoiceStore {
           const storedDuration = existing?.durationMs ?? durationMs;
           const job: VoiceJob = {
             ...(storedDuration !== undefined ? { durationMs: storedDuration } : {}),
+            ...(identity.iosWorkspaceEpoch !== undefined ? { iosWorkspaceEpoch: identity.iosWorkspaceEpoch } : {}),
             uid: identity.uid, deviceId: identity.deviceId, contextId, itemId, createsContext, digest, size, type,
             state: "uploading", uploadId: existing?.uploadId ?? randomUUID(),
             recoverAt: Date.now() + uploadLease, lease: randomUUID(),
@@ -182,7 +181,7 @@ export class VoiceStore {
     const refs = voiceRefs(this.db, identity.uid, contextId, itemId);
     await this.db.runTransaction(async tx => {
       const [parent, source, doc, parentMarker, marker] = await tx.getAll(refs.parent, refs.item, refs.job, refs.contextMarker, refs.marker(itemId));
-      await assertDeviceContext(this.db, identity, parent!.data(), tx);
+      await assertDeviceWriteContext(this.db, identity, parent!.data(), tx);
       const job = doc!.data() as VoiceJob | undefined;
       const item = source!.data();
       if (!job || parentMarker!.exists || marker!.exists || parent!.data()?.deleting !== false || item?.deleting !== false ||

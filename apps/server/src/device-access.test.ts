@@ -186,7 +186,8 @@ describe("first iPad write admission", () => {
       expect(documents.get(marker(device.id))).toEqual(eligible);
     }
     documents.set(path, initial);
-    await store.rename({ uid: "owner", deviceId: device.id }, { name: "Renamed iPad" });
+    await expect(store.rename({ uid: "owner", deviceId: device.id }, { name: "Denied self-rename" })).rejects.toMatchObject({ statusCode: 403 });
+    documents.set(path, { ...initial, name: "Passkey-renamed iPad" });
     const admitted = await store.admitIosWrite("owner", request);
     expect(admitted.protocolVersion).toBe(1);
 

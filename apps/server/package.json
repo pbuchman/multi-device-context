@@ -9,6 +9,7 @@
   "scripts": {
     "build": "esbuild src/index.ts --bundle --platform=node --format=esm --target=node24 --outfile=dist/index.js --external:@sentry/node --external:fastify --external:@fastify/static --external:firebase-admin/*",
     "build:ipad-pilot-operator": "esbuild src/ios-pilot-operator.ts --bundle --platform=node --format=esm --target=node24 --outfile=dist/ios-pilot-operator.js --external:firebase-admin/*",
+    "build:ipad-workspace-operator": "esbuild src/ios-workspace-operator.mjs --bundle --platform=node --format=esm --target=node24 --outfile=dist/ios-workspace-operator.js --external:firebase-admin/*",
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {

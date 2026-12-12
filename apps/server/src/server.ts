@@ -26,11 +26,12 @@ import {
   IOS_WRITE_ENROLL_NEGOTIATION, IOS_WRITE_PROTOCOL_HEADER, IOS_WRITE_STATUS_PATH,
   IosWriteAdmissionRequestSchema, IosWriteStatusRequestSchema,
 } from "./ios-write-admission.js";
+import { IOS_WORKSPACE_HEADER, IOS_WORKSPACE_PROTOCOL } from "./ios-workspace.js";
 
 export { BackendNotFoundError, BackendConflictError } from "./backend-errors.js";
 
 export interface Backend {
-  createCustomToken(uid: string, deviceId: string, iosPilotEpoch?: string): Promise<string>;
+  createCustomToken(uid: string, deviceId: string, iosPilotEpoch?: string, iosWorkspaceEpoch?: string): Promise<string>;
   completeUpload(uid: string, contextId: string, itemId: string, device?: DeviceIdentity): Promise<void>;
   deleteContext(uid: string, contextId: string, device?: DeviceIdentity): Promise<void>;
   deleteItem(uid: string, contextId: string, itemId: string, device?: DeviceIdentity, deleteEmptyContext?: boolean): Promise<void>;
@@ -161,7 +162,7 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     catch (error) { if (error instanceof DependencyUnavailable) throw error; return undefined; }
     if (principal.device.platform === "ios" && (!iosAuth?.allowedOwners.has(principal.uid) || !nativeTransport(request) ||
         (principal.iosPilotEpoch !== undefined) !== pilotCohort(principal.uid) ||
-        (principal.iosPilotEpoch !== undefined && principal.device.mode !== "own"))) return undefined;
+        (principal.iosPilotEpoch !== undefined && (principal.device.mode !== "own" || principal.iosWorkspaceEpoch !== undefined)))) return undefined;
     allowOwner(request, principal.uid);
     return principal;
   };
@@ -249,6 +250,10 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
   app.get("/api/config/ios", async (_request, reply) => {
     reply.header("cache-control", "no-store");
     return iosAuth?.publicConfig ?? reply.code(404).send({error:"Not Found"});
+  });
+  app.get("/api/ios/workspace-version", async (_request, reply) => {
+    reply.header("cache-control", "no-store");
+    return iosAuth && options.devices?.exchangeIosWorkspace ? { version: 1 } : reply.code(404).send({ error: "Not Found" });
   });
   const buildMetadata = readBuildMetadata(options.webDist);
   app.get("/api/version", async (_request, reply) => {
@@ -366,14 +371,19 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     }
     if (!proof) return reply.code(428).send({ error: "device_enrollment_required" });
     if (!options.devices) return reply.code(503).send({ error: "Unavailable" });
-    let device, epoch: string | undefined;
+    let device, pilotEpoch: string | undefined, workspaceEpoch: string | undefined;
     try {
       if (ios && pilotCohort(identity.uid)) {
         if (!options.devices.exchangeIosPilot) return reply.code(503).send({ error: "Unavailable" });
         const pilot = await options.devices.exchangeIosPilot(identity.uid, proof.deviceId, proof.credential);
         device = pilot.device;
-        epoch = pilot.epoch;
-        if (!IdSchema.safeParse(epoch).success || device.mode !== "own") return reply.code(403).send({ error: "Forbidden" });
+        pilotEpoch = pilot.epoch;
+        if (!IdSchema.safeParse(pilotEpoch).success || device.mode !== "own") return reply.code(403).send({ error: "Forbidden" });
+      } else if (ios && request.headers[IOS_WORKSPACE_HEADER] === IOS_WORKSPACE_PROTOCOL && options.devices.exchangeIosWorkspace) {
+        const workspace = await options.devices.exchangeIosWorkspace(identity.uid, proof.deviceId, proof.credential);
+        device = workspace.device;
+        workspaceEpoch = workspace.epoch;
+        if (workspaceEpoch !== undefined && !IdSchema.safeParse(workspaceEpoch).success) return reply.code(403).send({ error: "Forbidden" });
       } else device = ios ? await options.devices.exchange(identity.uid, proof.deviceId, proof.credential, true)
         : await options.devices.exchange(identity.uid, proof.deviceId, proof.credential);
     }
@@ -383,9 +393,10 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     }
     if ((device.platform === "ios") !== Boolean(ios)) return reply.code(403).send({error:"Forbidden"});
     try {
-      const customToken = epoch === undefined ? await backend.createCustomToken(identity.uid, device.id)
-        : await backend.createCustomToken(identity.uid, device.id, epoch);
-      return { uid: identity.uid, customToken, device };
+      const customToken = workspaceEpoch !== undefined ? await backend.createCustomToken(identity.uid, device.id, undefined, workspaceEpoch)
+        : pilotEpoch !== undefined ? await backend.createCustomToken(identity.uid, device.id, pilotEpoch)
+        : await backend.createCustomToken(identity.uid, device.id);
+      return { uid: identity.uid, customToken, device, ...(workspaceEpoch ? { workspace: true } : {}) };
     } catch {
       return reply.code(500).send({ error: "Internal Server Error" });
     }
@@ -423,7 +434,7 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     reply.header("cache-control", "no-store");
     const identity = await authenticatedDevice(request);
     if (!identity) return reply.code(401).send({ error: "Unauthorized" });
-    if (!allowsDeviceMutation(identity.device)) return reply.code(403).send({ error: "Forbidden" });
+    if (!allowsDeviceMutation(identity)) return reply.code(403).send({ error: "Forbidden" });
     const parsed = DeviceRenameSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "Bad Request" });
     return options.devices!.rename(deviceIdentity(identity), parsed.data);
@@ -433,7 +444,7 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     if (!identity) return reply.code(401).send({ error: "Unauthorized" });
     // Despite its lookup shape, the legacy palette endpoint lazily allocates
     // Admin-owned metadata. The native iPad UI does not use this route.
-    if (!allowsDeviceMutation(identity.device)) return reply.code(403).send({ error: "Forbidden" });
+    if (!allowsDeviceMutation(identity)) return reply.code(403).send({ error: "Forbidden" });
     const parsed = ContextOriginsRequestSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: "Bad Request" });
     if (!options.contextOrigins) return reply.code(503).send({ error: "Unavailable" });
@@ -451,7 +462,7 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     app.patch("/api/settings", async (request, reply) => {
       const identity = await authenticatedDevice(request);
       if (!identity) return reply.code(401).send({ error: "Unauthorized" });
-      if (!allowsDeviceMutation(identity.device)) return reply.code(403).send({ error: "Forbidden" });
+      if (!allowsDeviceMutation(identity)) return reply.code(403).send({ error: "Forbidden" });
       if (identity.device.mode !== "all") return reply.code(403).send({ error: "Forbidden" });
       const body = request.body as { aiTitlesEnabled?: unknown } | undefined;
       if (!body || typeof body !== "object" || Object.keys(body).length !== 1 || typeof body.aiTitlesEnabled !== "boolean") return reply.code(400).send({ error: "Bad Request" });
@@ -465,7 +476,7 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     async (request, reply) => {
       const identity = await authenticatedDevice(request);
       if (!identity) return reply.code(401).send({ error: "Unauthorized" });
-      if (!allowsDeviceMutation(identity.device)) return reply.code(403).send({ error: "Forbidden" });
+      if (!allowsDeviceMutation(identity)) return reply.code(403).send({ error: "Forbidden" });
       if (!hasNoBodyFields(request.body)) return reply.code(400).send({ error: "Bad Request" });
       const contextId = parseId(request.params.contextId);
       const itemId = parseId(request.params.itemId);
@@ -487,7 +498,7 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     async (request, reply) => {
       const identity = await authenticatedDevice(request);
       if (!identity) return reply.code(401).send({ error: "Unauthorized" });
-      if (!allowsDeviceMutation(identity.device)) return reply.code(403).send({ error: "Forbidden" });
+      if (!allowsDeviceMutation(identity)) return reply.code(403).send({ error: "Forbidden" });
       const contextId = parseId(request.params.contextId);
       if (!contextId) return reply.code(400).send({ error: "Bad Request" });
       try {
@@ -505,7 +516,7 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     async (request, reply) => {
       const identity = await authenticatedDevice(request);
       if (!identity) return reply.code(401).send({ error: "Unauthorized" });
-      if (!allowsDeviceMutation(identity.device)) return reply.code(403).send({ error: "Forbidden" });
+      if (!allowsDeviceMutation(identity)) return reply.code(403).send({ error: "Forbidden" });
       const contextId = parseId(request.params.contextId);
       const itemId = parseId(request.params.itemId);
       if (!contextId || !itemId) return reply.code(400).send({ error: "Bad Request" });
@@ -527,7 +538,7 @@ export function buildServer(options: BuildServerOptions): FastifyInstance {
     files.addHook("onRequest", async (request, reply) => {
       const principal = await authenticatedDevice(request);
       if (!principal) return reply.code(401).send({ error: "Unauthorized" });
-      if (request.method !== "GET" && request.method !== "HEAD" && !allowsDeviceMutation(principal.device))
+      if (request.method !== "GET" && request.method !== "HEAD" && !allowsDeviceMutation(principal))
         return reply.code(403).send({ error: "Forbidden" });
       (request as FastifyRequest & { device: DevicePrincipal }).device = principal;
       reply.header("cache-control", "no-store");

@@ -40,26 +40,47 @@ service cloud.firestore {
         : (!('platform' in device(uid).data) || device(uid).data.platform != 'ios' || !exists(path));
     }
 
+    function activeIosWorkspace(uid) {
+      let approval = get(/databases/$(database)/documents/internalIosWorkspace/approval).data;
+      let history = get(/databases/$(database)/documents/internalIosWorkspaceInstallations/$(request.auth.token.mdcDeviceId)).data;
+      return 'mdcIosWorkspaceEpoch' in request.auth.token
+        && isUuid(request.auth.token.mdcIosWorkspaceEpoch)
+        && !('mdcIosPilotEpoch' in request.auth.token)
+        && device(uid).data.platform == 'ios'
+        && approval.keys().hasOnly(['uid', 'deviceId', 'epoch'])
+        && approval.uid == uid && approval.deviceId == request.auth.token.mdcDeviceId
+        && approval.epoch == request.auth.token.mdcIosWorkspaceEpoch
+        && history.uid == uid && history.deviceId == request.auth.token.mdcDeviceId;
+    }
+
+    function validIosWorkspaceScope(uid) {
+      return !('mdcIosWorkspaceEpoch' in request.auth.token) || activeIosWorkspace(uid);
+    }
+
     function registered(uid) {
       return isOwner(uid)
         && 'mdcDeviceId' in request.auth.token
         && isUuid(request.auth.token.mdcDeviceId)
-        && device(uid).data.mode in ['own', 'all'] && validPilotScope(uid);
+        && device(uid).data.mode in ['own', 'all'] && validPilotScope(uid) && validIosWorkspaceScope(uid);
     }
 
-    // The pilot is read-only at the trusted installation record, not from
-    // mutable client flags or token fields. No iPad admission becomes a
-    // product write grant by default.
     function canWrite(uid) {
       return registered(uid)
         && ('platform' in device(uid).data)
-        && device(uid).data.platform in ['browser', 'desktop', 'android'];
+        && (device(uid).data.platform in ['browser', 'desktop', 'android'] || 'mdcIosWorkspaceEpoch' in request.auth.token);
+    }
+
+    function contextScope(uid, data) {
+      let history = /databases/$(database)/documents/internalIosWorkspaceInstallations/$(request.auth.token.mdcDeviceId);
+      let grant = device(uid).data;
+      return (grant.mode == 'all'
+            && (!('platform' in grant) || grant.platform != 'ios'
+              || 'mdcIosWorkspaceEpoch' in request.auth.token || !exists(history)))
+        || ('originDeviceId' in data && data.originDeviceId == request.auth.token.mdcDeviceId);
     }
 
     function canAccess(uid, data) {
-      return registered(uid)
-        && (device(uid).data.mode == 'all'
-          || ('originDeviceId' in data && data.originDeviceId == request.auth.token.mdcDeviceId));
+      return registered(uid) && contextScope(uid, data);
     }
 
     function validContext(data) {
@@ -73,6 +94,19 @@ service cloud.firestore {
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
         && data.deleting is bool;
+    }
+
+    function validContextEdit(current, next) {
+      let changes = next.diff(current).affectedKeys();
+      return (changes.hasOnly(['title', 'updatedAt', 'titleState'])
+          && (!changes.hasAny(['titleState']) || next.titleState == 'manual')
+          && next.createdAt == current.createdAt
+          && next.updatedAt == request.time && next.deleting == false)
+        // Pinning is online-only and never changes the history timestamp.
+        || (current.deleting == false && changes.hasOnly(['pinnedAt'])
+          && 'pinnedAt' in next
+          && (next.pinnedAt == null || (next.pinnedAt == request.time
+            && (!('pinnedAt' in current) || current.pinnedAt == null))));
     }
 
     function validDevice(device) {
@@ -119,7 +153,7 @@ service cloud.firestore {
 
     function liveParentAfter(uid, contextId) {
       let parent = /databases/$(database)/documents/users/$(uid)/contexts/$(contextId);
-      return existsAfter(parent) && getAfter(parent).data.deleting == false && canAccess(uid, getAfter(parent).data);
+      return existsAfter(parent) && getAfter(parent).data.deleting == false && contextScope(uid, getAfter(parent).data);
     }
 
     function liveParent(uid, contextId) {
@@ -140,28 +174,13 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time
         && request.resource.data.deleting == false;
-      allow update: if canWrite(uid) && canAccess(uid, resource.data)
+      allow update: if canWrite(uid) && contextScope(uid, resource.data)
         && validContext(request.resource.data)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'updatedAt', 'titleState'])
-        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['titleState']) || request.resource.data.titleState == 'manual')
-        && request.resource.data.createdAt == resource.data.createdAt
-        && request.resource.data.updatedAt == request.time
-        && request.resource.data.deleting == false;
-      // Pinning is an online-only metadata transaction on a saved, live context.
-      // The timestamp is authoritative server time and never changes updatedAt.
-      allow update: if canWrite(uid) && canAccess(uid, resource.data)
-        && resource.data.deleting == false
-        && validContext(request.resource.data)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pinnedAt'])
-        && 'pinnedAt' in request.resource.data
-        && (request.resource.data.pinnedAt == null
-          || (request.resource.data.pinnedAt == request.time
-            && (!('pinnedAt' in resource.data) || resource.data.pinnedAt == null)));
+        && validContextEdit(resource.data, request.resource.data);
       allow delete: if false;
 
       match /items/{itemId} {
-        allow get, list: if registered(uid)
-          && resource.data.deleting == false
+        allow get, list: if resource.data.deleting == false
           && liveParent(uid, contextId);
         allow create: if canWrite(uid)
           && isUuid(contextId)
@@ -192,7 +211,7 @@ service cloud.firestore {
     match /users/{uid}/devices/{deviceId} {
       // Public self-policy only: no secrets live here. Management uses the API.
       allow get: if isOwner(uid) && request.auth.token.mdcDeviceId == deviceId
-        && isUuid(deviceId) && validPilotScope(uid);
+        && isUuid(deviceId) && validPilotScope(uid) && validIosWorkspaceScope(uid);
       allow list, write: if false;
     }
     // UUID markers prevent offline clients resurrecting removed

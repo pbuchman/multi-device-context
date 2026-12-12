@@ -5,6 +5,7 @@ import type { Firestore, Transaction, DocumentData } from "firebase-admin/firest
 export const voiceFormats: Record<string, string> = { "audio/mp4": "m4a", "audio/webm": "webm", "audio/ogg": "ogg", "audio/wav": "wav" };
 export type VoiceJob = {
   uid: string; contextId: string; itemId: string; deviceId: string;
+  iosWorkspaceEpoch?: string;
   durationMs?: number;
   type: string; size: number; digest: string; createsContext: boolean; uploadId: string;
   state: "uploading" | "discarding" | "queued" | "submitting" | "polling" | "completed" | "failed" | "cancelled";

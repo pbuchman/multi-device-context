@@ -2,7 +2,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { cancelVoiceItem } from "./voice-data.js";
 import { diagnostic } from "./diagnostics.js";
 import { IoWatchdog, type IoOperation, type DependencyGuard } from "./io-watchdog.js";
-import { assertDeviceContext, assertDeviceDeletion, type DeviceIdentity } from "./device-access.js";
+import { assertDeviceWriteContext, assertDeviceDeletion, type DeviceIdentity } from "./device-access.js";
 import type { Auth } from "firebase-admin/auth";
 import type { DocumentReference, Firestore, Transaction } from "firebase-admin/firestore";
 import type { Storage } from "firebase-admin/storage";
@@ -96,8 +96,12 @@ export class FirebaseBackend implements Backend {
     });
   }
 
-  async createCustomToken(uid: string, deviceId: string, iosPilotEpoch?: string): Promise<string> {
-    return this.auth.createCustomToken(uid, { mdcDeviceId: deviceId, ...(iosPilotEpoch ? { mdcIosPilotEpoch: iosPilotEpoch } : {}) });
+  async createCustomToken(uid: string, deviceId: string, iosPilotEpoch?: string, iosWorkspaceEpoch?: string): Promise<string> {
+    return this.auth.createCustomToken(uid, {
+      mdcDeviceId: deviceId,
+      ...(iosPilotEpoch ? { mdcIosPilotEpoch: iosPilotEpoch } : {}),
+      ...(iosWorkspaceEpoch ? { mdcIosWorkspaceEpoch: iosWorkspaceEpoch } : {}),
+    });
   }
 
   async completeUpload(uid: string, contextId: string, itemId: string, device?: DeviceIdentity): Promise<void> {
@@ -107,7 +111,7 @@ export class FirebaseBackend implements Backend {
     if (!contextSnapshot.exists || !itemSnapshot.exists) throw new BackendNotFoundError();
 
     const context = contextSnapshot.data() as ContextRecord;
-    if (device) await assertDeviceContext(this.firestore, device, contextSnapshot.data());
+    if (device) await assertDeviceWriteContext(this.firestore, device, contextSnapshot.data());
     const item = itemSnapshot.data() as ItemRecord;
     this.assertCompletable(context, item);
     if (item.ready === true) return;
@@ -150,7 +154,7 @@ export class FirebaseBackend implements Backend {
         throw new BackendNotFoundError();
       }
       const currentContext = currentContextSnapshot.data() as ContextRecord;
-      if (device) await assertDeviceContext(this.firestore, device, currentContextSnapshot.data(), transaction);
+      if (device) await assertDeviceWriteContext(this.firestore, device, currentContextSnapshot.data(), transaction);
       const currentItem = currentItemSnapshot.data() as ItemRecord;
       this.assertCompletable(currentContext, currentItem);
       if (currentItem.ready === true) return;

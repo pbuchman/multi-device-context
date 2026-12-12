@@ -105,6 +105,11 @@ it("isolates iPad OAuth bearer, exact enrollment and proof exchange from all leg
   expect((await app.inject("/api/config")).json()).toEqual(config);
   expect((await app.inject("/api/config/ios")).json()).toEqual(options.iosAuth.publicConfig);
   expect((await disabled.inject("/api/config/ios")).statusCode).toBe(404);
+  expect((await app.inject("/api/ios/workspace-version")).statusCode).toBe(404);
+  const disabledWorkspace = buildServer({ ...disabledOptions,
+    devices: { ...disabledOptions.devices, exchangeIosWorkspace: async () => ({ device: iosDevice }) } });
+  servers.push(disabledWorkspace);
+  expect((await disabledWorkspace.inject("/api/ios/workspace-version")).statusCode).toBe(404);
   expect((await enroll(google)).statusCode).toBe(403);
   expect((await enroll(foreign)).statusCode).toBe(403);
   expect((await enroll({...ipad,cookie:"forged=1"})).statusCode).toBe(403);

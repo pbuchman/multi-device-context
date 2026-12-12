@@ -1,6 +1,6 @@
-import { ContextOriginSchema, ContextOriginsRequestSchema, DeviceSchema, IdSchema, type AccessDevice, type ContextOrigin } from "@mdc/contracts";
+import { ContextOriginSchema, ContextOriginsRequestSchema, DeviceSchema, IdSchema, type ContextOrigin } from "@mdc/contracts";
 import { FieldPath, type DocumentSnapshot, type Firestore, type Transaction } from "firebase-admin/firestore";
-import { accessDevice, DeviceUnauthorized, type DeviceIdentity } from "./device-access.js";
+import { assertMutableDevice, type DeviceIdentity } from "./device-access.js";
 
 export interface ContextOriginsPort {
   get(identity: DeviceIdentity, contextIds: string[]): Promise<{ records: ContextOrigin[] }>;
@@ -31,15 +31,10 @@ export class ContextOriginsStore implements ContextOriginsPort {
     const input = ContextOriginsRequestSchema.parse({ contextIds });
     const ids = [...new Set(input.contextIds)];
     return this.db.runTransaction(async tx => {
-      const deviceRef = this.db.doc(`users/${identity.uid}/devices/${identity.deviceId}`);
-      const [deviceSnapshot, contexts] = await Promise.all([
-        tx.get(deviceRef),
+      const [device, contexts] = await Promise.all([
+        assertMutableDevice(this.db, identity, tx),
         ids.length ? tx.getAll(...ids.map(id => this.db.doc(`users/${identity.uid}/contexts/${id}`)), { fieldMask: ["originDeviceId", "deleting", "firstItemId"] }) : Promise.resolve([]),
       ]);
-      // Authentication happened before this transaction. Re-read the live grant so a
-      // policy change/removal racing that authentication cannot disclose other origins.
-      let device: AccessDevice;
-      try { device = accessDevice(identity.deviceId, deviceSnapshot.data()); } catch { throw new DeviceUnauthorized(); }
       const visible = contexts.filter(context => {
         const data = context.data();
         return data?.deleting === false && (device.mode === "all" || data.originDeviceId === device.id);
