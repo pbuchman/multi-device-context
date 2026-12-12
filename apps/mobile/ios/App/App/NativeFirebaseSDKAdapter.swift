@@ -60,9 +60,25 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
 
     func signIn(customToken: String) async throws -> String {
         grantDiagnostic = "sign-in"
-        let uid = try await auth.signIn(withCustomToken: customToken).user.uid
-        grantDiagnostic = nil
-        return uid
+        do {
+            let uid = try await auth.signIn(withCustomToken: customToken).user.uid
+            grantDiagnostic = nil
+            return uid
+        } catch { classifyAuthError(error); throw error }
+    }
+
+    private func classifyAuthError(_ error: Error) {
+        let ns = error as NSError
+        guard ns.domain == "FIRAuthErrorDomain" else { return }
+        switch AuthErrorCode(rawValue: ns.code) {
+        case .keychainError: grantDiagnostic = "keychain"
+        case .malformedJWT: grantDiagnostic = "malformed"
+        case .networkError: grantDiagnostic = "network"
+        case .invalidCustomToken, .customTokenMismatch: grantDiagnostic = "custom-token"
+        case .appNotAuthorized, .invalidAPIKey: grantDiagnostic = "client"
+        case .userTokenExpired, .invalidUserToken: grantDiagnostic = "expired"
+        default: break
+        }
     }
 
     func signedGrant(forcingRefresh: Bool) async throws -> FirebaseVerifiedGrant {
@@ -180,7 +196,9 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
         grantDiagnostic = "current-user"
         guard let user = auth.currentUser else { throw NativeFirebaseSession.Failure.unavailable }
         grantDiagnostic = "id-token"
-        let result = try await user.getIDTokenResult(forcingRefresh: forcingRefresh)
+        let result: AuthTokenResult
+        do { result = try await user.getIDTokenResult(forcingRefresh: forcingRefresh) }
+        catch { classifyAuthError(error); throw error }
         try Task.checkCancellation()
         func verify(_ condition: Bool, _ label: String) throws {
             guard condition else {
