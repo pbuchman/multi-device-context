@@ -32,7 +32,7 @@ const nativeBootstrap: IosBootstrapPlugin = {
 
 export type IosNativeSessionPhase = "unavailable" | "signedOut" | "working" | "ready";
 
-export type IosNativeSessionView = { phase: IosNativeSessionPhase; attachmentSharing?: true; liveSync?: true; workspace?: true };
+export type IosNativeSessionView = { signInIssue?: "login" | "installation" | "sync" | "storage"; phase: IosNativeSessionPhase; attachmentSharing?: true; liveSync?: true; workspace?: true };
 
 async function requestView(request: IosRequest): Promise<IosNativeSessionView> {
   let response: unknown;
@@ -40,12 +40,16 @@ async function requestView(request: IosRequest): Promise<IosNativeSessionView> {
   catch { throw new Error("The iPad app bridge is unavailable."); }
   if (!response || typeof response !== "object" || Array.isArray(response)) throw incompatible();
   const capabilities = ["attachmentSharing", "liveSync", "workspace"].filter(key => key in response);
-  if (!exact(response, ["protocolVersion", "phase", ...capabilities]) || response.protocolVersion !== 1
+  const issue = "signInIssue" in response ? response.signInIssue : undefined;
+  if (!exact(response, ["protocolVersion", "phase", ...capabilities, ...(issue === undefined ? [] : ["signInIssue"])]) || response.protocolVersion !== 1
     || (response.phase !== "unavailable" && response.phase !== "signedOut"
       && response.phase !== "working" && response.phase !== "ready")
+    || (issue !== undefined && (request.operation !== "signIn" || response.phase !== "signedOut" || response.workspace !== true
+      || (issue !== "login" && issue !== "installation" && issue !== "sync" && issue !== "storage")))
     || capabilities.some(key => response[key] !== true || (key !== "workspace" && response.phase !== "ready"))) throw incompatible();
   return {
     phase: response.phase,
+    ...(issue === undefined ? {} : { signInIssue: issue }),
     ...(response.attachmentSharing === true ? { attachmentSharing: true } : {}),
     ...(response.liveSync === true ? { liveSync: true } : {}),
     ...(response.workspace === true ? { workspace: true } : {}),

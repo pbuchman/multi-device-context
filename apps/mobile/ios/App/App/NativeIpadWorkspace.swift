@@ -1106,12 +1106,19 @@ final class NativeIpadWorkspace: NSObject {
         refreshCounts()
         let state = capture?.snapshot().phase
         let saving = voiceSaving || state == .saving || state == .saved
-        let status: [String: Any] = [
+        var status: [String: Any] = [
             "build": Self.build, "ready": rendererReady, "recording": state == .recording,
             "saving": saving, "session": phaseText, "connected": connected,
             "queued": queuedCount, "delivered": deliveredCount, "drafts": draftCount, "updatedAt": Int64(Date().timeIntervalSince1970),
             "synced": synced, "writesEnabled": coordinator.workspaceScope != nil && store != nil,
         ]
+        if let failure = coordinator.lastSignInFailure {
+            status["signInFailure"] = failure
+            if let detail = sdk.grantDiagnostic, failure.hasPrefix("firebase-") || failure.hasPrefix("grant-verification.") || failure.hasPrefix("device-bearer.") {
+                status["grantFailure"] = detail
+            }
+        }
+        if let fingerprint = coordinator.lastEnrollmentFingerprint { status["enrollmentFingerprint"] = fingerprint }
         Self.writeStatus(status)
     }
 

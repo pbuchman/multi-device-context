@@ -54,8 +54,15 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
         return NativeFirebaseSDKAdapter(app: app, projectID: projectID, workspaceEnabled: workspaceEnabled)
     }
 
+    // Retain a fixed diagnostic category only. Firebase errors and token
+    // values must never reach WebKit, app diagnostics or console output.
+    private(set) var grantDiagnostic: String?
+
     func signIn(customToken: String) async throws -> String {
-        try await auth.signIn(withCustomToken: customToken).user.uid
+        grantDiagnostic = "sign-in"
+        let uid = try await auth.signIn(withCustomToken: customToken).user.uid
+        grantDiagnostic = nil
+        return uid
     }
 
     func signedGrant(forcingRefresh: Bool) async throws -> FirebaseVerifiedGrant {
@@ -170,17 +177,27 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
     private func verifiedCredential(forcingRefresh: Bool) async throws -> (grant: FirebaseVerifiedGrant, token: String) {
         try Task.checkCancellation()
         let current = revision
+        grantDiagnostic = "current-user"
         guard let user = auth.currentUser else { throw NativeFirebaseSession.Failure.unavailable }
+        grantDiagnostic = "id-token"
         let result = try await user.getIDTokenResult(forcingRefresh: forcingRefresh)
         try Task.checkCancellation()
-        guard current == revision, auth.currentUser?.uid == user.uid,
-              result.claims["sub"] as? String == user.uid,
-              result.claims["aud"] as? String == projectID,
-              result.claims["iss"] as? String == "https://securetoken.google.com/" + projectID,
-              result.expirationDate > Date(),
-              let deviceID = result.claims["mdcDeviceId"] as? String else {
+        func verify(_ condition: Bool, _ label: String) throws {
+            guard condition else {
+                grantDiagnostic = label
+                throw NativeFirebaseSession.Failure.invalidGrant
+            }
+        }
+        try verify(current == revision && auth.currentUser?.uid == user.uid, "session-changed")
+        try verify(result.claims["sub"] as? String == user.uid, "subject")
+        try verify(result.claims["aud"] as? String == projectID, "audience")
+        try verify(result.claims["iss"] as? String == "https://securetoken.google.com/" + projectID, "issuer")
+        try verify(result.expirationDate > Date(), "expired")
+        grantDiagnostic = "device-claim"
+        guard let deviceID = result.claims["mdcDeviceId"] as? String else {
             throw NativeFirebaseSession.Failure.invalidGrant
         }
+        grantDiagnostic = nil
         return (.init(uid: user.uid, mdcDeviceId: deviceID), result.token)
     }
 

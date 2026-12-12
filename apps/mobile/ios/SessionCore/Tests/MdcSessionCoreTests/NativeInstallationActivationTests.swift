@@ -6,12 +6,19 @@ import XCTest
 final class NativeInstallationActivationTests: XCTestCase {
     func testWrongSignedOwnerNeverRequestsBearerOrActivatesAndClearsFirebase() async throws {
         let test = try fixture(signedUID: "wrong-owner")
+        var stage: NativeSignInStage?
+        var fingerprint: String?
         do {
-            try await test.activation.activate(tokens: test.tokens, scope: test.scope, deviceName: "Fixture") { _, _ in
+            try await test.activation.activate(tokens: test.tokens, scope: test.scope, deviceName: "Fixture",
+                onStage: { stage = $0 }, onEnrollmentFingerprint: { fingerprint = $0 }) { _, _ in
                 XCTFail("Unsigned installation activated")
             }
             XCTFail("Wrong signed owner passed")
-        } catch { XCTAssertEqual(error as? InstallationSessionError, .invalidSession) }
+        } catch {
+            XCTAssertEqual(error as? InstallationSessionError, .invalidSession)
+            XCTAssertEqual(stage?.failureCode(for: error), "grant-verification.invalid-session")
+        }
+        XCTAssertEqual(fingerprint, "bd7662a5eeb41614e720d477")
         XCTAssertEqual(test.firebase.bearerRequests, 0)
         XCTAssertEqual(test.firebase.signOuts, 1)
         XCTAssertEqual(test.activation.state, .signedOut)
@@ -19,12 +26,16 @@ final class NativeInstallationActivationTests: XCTestCase {
 
     func testExactFirebaseAndAuthoritativeDeviceCanActivate() async throws {
         let test = try fixture(signedUID: "fixture-owner")
-        try await test.activation.activate(tokens: test.tokens, scope: test.scope, deviceName: "Fixture") { installation, device in
+        var stages: [NativeSignInStage] = []
+        try await test.activation.activate(tokens: test.tokens, scope: test.scope, deviceName: "Fixture",
+            onStage: { stages.append($0) }) { installation, device in
             XCTAssertEqual(installation.uid, "fixture-owner")
             XCTAssertEqual(device.id, NativeActivationFirebase.deviceID)
         }
         XCTAssertEqual(test.firebase.bearerRequests, 1)
         XCTAssertEqual(test.activation.state, .ready)
+        XCTAssertEqual(stages, [.enrollment, .sessionExchange, .firebaseSignIn, .grantVerification,
+                                .deviceBearer, .revalidate, .dataActivation])
     }
 
     private func fixture(signedUID: String) throws -> (activation: NativeInstallationActivation, firebase: NativeActivationFirebase, tokens: NativeVerifiedOidcTokens, scope: NativeInstallationVault.Scope) {
