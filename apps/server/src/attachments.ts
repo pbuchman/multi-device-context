@@ -6,16 +6,16 @@ import { attachmentPath } from "@mdc/contracts";
 import { voiceObjectPath } from "./voice-data.js";
 import type { Backend } from "./server.js";
 import { BackendConflictError, BackendNotFoundError } from "./backend-errors.js";
-import { assertDeviceContext, type DeviceIdentity } from "./device-access.js";
+import { assertDeviceContext, assertDeviceWriteContext, type DeviceIdentity } from "./device-access.js";
 
 export type AttachmentPort = Pick<AttachmentStore, "download" | "upload">;
 /** Shared by device and intentionally privileged agent routes. No signed/public URLs. */
 export class AttachmentStore {
   constructor(readonly db: Firestore, readonly bucket: ReturnType<Storage["bucket"]>, readonly backend: Backend) {}
-  async attachment(uid: string, id: string, itemId: string, identity?: DeviceIdentity) {
+  async attachment(uid: string, id: string, itemId: string, identity?: DeviceIdentity, write = false) {
     const parent = await this.db.doc(`users/${uid}/contexts/${id}`).get();
     if (!parent.exists || parent.data()?.deleting !== false) throw new BackendNotFoundError();
-    if (identity) await assertDeviceContext(this.db, identity, parent.data());
+    if (identity) await (write ? assertDeviceWriteContext : assertDeviceContext)(this.db, identity, parent.data());
     const item = await parent.ref.collection("items").doc(itemId).get();
     const data = item.data();
     if (!data || data.deleting !== false || data.content?.kind !== "attachment") throw new BackendNotFoundError();
@@ -27,7 +27,7 @@ export class AttachmentStore {
     return { stream: this.bucket.file(data.voiceNote === true ? voiceObjectPath(uid, id, itemId) : attachmentPath(uid, id, itemId)).createReadStream(), name: data.content.name, size: data.content.size, contentType: data.content.contentType };
   }
   async upload(uid: string, id: string, itemId: string, stream: Readable, identity?: DeviceIdentity): Promise<void> {
-    const data = await this.attachment(uid, id, itemId, identity);
+    const data = await this.attachment(uid, id, itemId, identity, true);
     if (data.ready) throw new BackendConflictError();
     const file = this.bucket.file(attachmentPath(uid, id, itemId));
     let size = 0;

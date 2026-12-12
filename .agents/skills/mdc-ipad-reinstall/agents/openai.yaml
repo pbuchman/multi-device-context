@@ -1,0 +1,4 @@
+interface:
+  display_name: "MDC na iPadzie"
+  short_description: "Odnowienie i aktualizacja MDC przez USB"
+  default_prompt: "Użyj $mdc-ipad-reinstall, żeby przeinstalować MDC na podłączonym iPadzie i potwierdzić uruchomienie."

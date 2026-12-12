@@ -14,7 +14,7 @@ export function registerVoiceRoutes(app: FastifyInstance, store: VoicePort, auth
       reply.header("cache-control", "no-store");
       const principal = await authenticate(request);
       if (!principal) return reply.code(401).send({ error: "Unauthorized" });
-      if (request.method !== "GET" && request.method !== "HEAD" && !allowsDeviceMutation(principal.device))
+      if (request.method !== "GET" && request.method !== "HEAD" && !allowsDeviceMutation(principal))
         return reply.code(403).send({ error: "Forbidden" });
       (request as Request).voicePrincipal = principal;
     });

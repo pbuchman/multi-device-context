@@ -10,6 +10,8 @@ enum NativeStagedFileProtection {
         private let device: dev_t
         private let inode: ino_t
 
+        var recoveryBinding: String { "\(device):\(inode)" }
+
         fileprivate init(_ info: stat) {
             device = info.st_dev
             inode = info.st_ino
@@ -73,29 +75,36 @@ enum NativeStagedFileProtection {
     /// Reject links/replacements rather than touching another file's mode or
     /// protection. The caller first validates its private directory identities.
     @discardableResult
-    static func protect(_ url: URL, expected: Identity? = nil) throws -> Identity {
+    static func protect(_ url: URL, expected: Identity? = nil, whileOpen: Bool = false) throws -> Identity {
         let initial = try regularIdentity(url, checkMode: false)
         if let expected, initial != expected { throw Failure.unavailable }
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         #if os(iOS)
-        try (url as NSURL).setResourceValue(URLFileProtection.complete.rawValue, forKey: .fileProtectionKey)
+        let protection: URLFileProtection = whileOpen ? .completeUnlessOpen : .complete
+        try (url as NSURL).setResourceValue(protection.rawValue, forKey: .fileProtectionKey)
         #endif
         try excludeFromBackup(url)
-        try requireProtected(url, identity: initial)
+        try requireProtected(url, identity: initial, whileOpen: whileOpen)
         return initial
     }
 
-    static func requireProtected(_ url: URL, identity: Identity? = nil, byteCount: Int? = nil) throws {
+    static func requireProtected(_ url: URL, identity: Identity? = nil, byteCount: Int? = nil, whileOpen: Bool = false) throws {
         let current = try regularIdentity(url, checkMode: true, byteCount: byteCount)
         if let identity, current != identity { throw Failure.unavailable }
         #if os(iOS)
         // Do not re-use URL's cached properties when comparing an effective class.
         let fresh = URL(fileURLWithPath: url.path)
         let values = try fresh.resourceValues(forKeys: [.fileProtectionKey, .isExcludedFromBackupKey])
-        guard values.fileProtection == .complete, values.isExcludedFromBackup == true else {
+        guard values.fileProtection == (whileOpen ? .completeUnlessOpen : .complete), values.isExcludedFromBackup == true else {
             throw Failure.unavailable
         }
         #endif
+    }
+
+    static func protectedIdentity(_ url: URL, whileOpen: Bool = false) throws -> Identity {
+        let identity = try regularIdentity(url, checkMode: true)
+        try requireProtected(url, identity: identity, whileOpen: whileOpen)
+        return identity
     }
 
     static func removeFile(_ url: URL, identity: Identity) throws {

@@ -10,9 +10,16 @@ export type IosNativeSessionPort = {
 type Phase = IosNativeSessionPhase | "waiting" | "error";
 const SESSION_RECHECK_MS = 1_000;
 const MAX_SESSION_RECHECKS = 8;
-export function IosNativeGate({ port, readyContent }: { port: IosNativeSessionPort; readyContent?(capabilities: { attachmentSharing: boolean; liveSync: boolean }): ReactNode }) {
+export function IosNativeGate({ port, readyContent, readyWorkspace, onWorkspaceReady }: {
+  port: IosNativeSessionPort;
+  readyContent?(capabilities: { attachmentSharing: boolean; liveSync: boolean }): ReactNode;
+  readyWorkspace?(actions: { signOut(): void; switchAccount(): void; refreshSession(): void }): ReactNode;
+  onWorkspaceReady?(): void;
+}) {
   const [phase, setPhase] = useState<Phase>("working");
   const [capabilities, setCapabilities] = useState({ attachmentSharing: false, liveSync: false });
+  const [workspace, setWorkspace] = useState(false);
+  const workspaceReady = useRef(false);
   const pending = useRef<symbol | undefined>(undefined);
   const run = useCallback((operation: () => Promise<IosNativeSessionView>, recheck = false) => {
     if (pending.current) return;
@@ -22,6 +29,8 @@ export function IosNativeGate({ port, readyContent }: { port: IosNativeSessionPo
     if (!recheck) setPhase("working");
     void Promise.resolve().then(operation).then(next => {
       if (pending.current !== generation) return;
+      workspaceReady.current = next.phase === "ready" && next.workspace === true;
+      setWorkspace(next.workspace === true);
       setCapabilities({ attachmentSharing: next.phase === "ready" && next.attachmentSharing === true,
         liveSync: next.phase === "ready" && next.liveSync === true });
       setPhase(next.phase === "working" ? "waiting" :
@@ -32,7 +41,7 @@ export function IosNativeGate({ port, readyContent }: { port: IosNativeSessionPo
       if (pending.current === generation) pending.current = undefined;
     });
   }, []);
-  const refresh = useCallback(() => run(() => port.read()), [port, run]);
+  const refresh = useCallback(() => run(() => port.read(), workspaceReady.current), [port, run]);
   useEffect(() => {
     refresh();
     const onVisible = () => { if (!document.hidden) refresh(); };
@@ -44,6 +53,8 @@ export function IosNativeGate({ port, readyContent }: { port: IosNativeSessionPo
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [refresh]);
+
+  useEffect(() => { if (workspace) onWorkspaceReady?.(); }, [workspace, onWorkspaceReady]);
 
   useEffect(() => {
     if (phase !== "waiting") return;
@@ -61,6 +72,9 @@ export function IosNativeGate({ port, readyContent }: { port: IosNativeSessionPo
   }, [phase, port, run]);
 
   const busy = phase === "working" || phase === "waiting";
+  const switchAccount = () => run(() => port.signIn({ selectAccount: true }));
+  const signOut = () => run(() => port.signOut());
+  if (phase === "ready" && workspace && readyWorkspace) return readyWorkspace({ signOut, switchAccount, refreshSession: refresh });
   return <main className="gate">
     <div className="gate-card" aria-busy={busy}>
       <div className="brand gate-brand"><span className="brand-mark" aria-hidden="true">▦</span>Contexts</div>
@@ -69,8 +83,8 @@ export function IosNativeGate({ port, readyContent }: { port: IosNativeSessionPo
       {phase === "error" && <><h1>Contexts is unavailable</h1><p role="alert">The iPad session could not be verified. Try again.</p><button type="button" className="login-button" onClick={refresh}>Retry</button></>}
       {phase === "signedOut" && <><h1>Sign in on this iPad</h1><p>Your Google sign-in opens in the system browser.</p><button type="button" className="login-button" onClick={() => run(() => port.signIn({}))}>Continue with Google</button></>}
       {phase === "ready" && <><h1>Signed in on this iPad</h1>{readyContent?.(capabilities) ?? <p>Context sync is not available in this build.</p>}
-        <button type="button" onClick={() => run(() => port.signIn({ selectAccount: true }))}>Switch account</button>
-        <button type="button" onClick={() => run(() => port.signOut())}>Sign out</button></>}
+        <button type="button" onClick={switchAccount}>Switch account</button>
+        <button type="button" onClick={signOut}>Sign out</button></>}
     </div>
   </main>;
 }

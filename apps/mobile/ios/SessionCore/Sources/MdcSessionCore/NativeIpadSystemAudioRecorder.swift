@@ -10,6 +10,7 @@ final class NativeIpadSystemAudioRecorder: NSObject, NativeIpadAudioRecorderBack
     private static var owner: UUID?
     private let lease = UUID()
     private let url: URL
+    private let allowBackground: Bool
     private let emit: @MainActor @Sendable (NativeIpadAudioRecorderEvent) -> Void
     private let session = AVAudioSession.sharedInstance()
     private var recorder: AVAudioRecorder?
@@ -17,8 +18,9 @@ final class NativeIpadSystemAudioRecorder: NSObject, NativeIpadAudioRecorderBack
     private var didReport = false
     private var lifecycle: [any NSObjectProtocol] = []
 
-    init(url: URL, emit: @escaping @MainActor @Sendable (NativeIpadAudioRecorderEvent) -> Void) throws {
+    init(url: URL, allowBackground: Bool = false, emit: @escaping @MainActor @Sendable (NativeIpadAudioRecorderEvent) -> Void) throws {
         self.url = url
+        self.allowBackground = allowBackground
         self.emit = emit
         super.init()
     }
@@ -70,12 +72,6 @@ final class NativeIpadSystemAudioRecorder: NSObject, NativeIpadAudioRecorderBack
     private func observeLifecycle() {
         let center = NotificationCenter.default
         lifecycle = [
-            center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: nil) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.report(.failed) }
-            },
-            center.addObserver(forName: UIScene.willDeactivateNotification, object: nil, queue: nil) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.report(.failed) }
-            },
             center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: nil) { [weak self] note in
                 guard (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? NSNumber)?.uintValue
                     == AVAudioSession.InterruptionType.began.rawValue else { return }
@@ -90,6 +86,13 @@ final class NativeIpadSystemAudioRecorder: NSObject, NativeIpadAudioRecorderBack
                 Task { @MainActor [weak self] in self?.report(.failed) }
             },
         ]
+        if !allowBackground {
+            for name in [UIApplication.willResignActiveNotification, UIScene.willDeactivateNotification] {
+                lifecycle.append(center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                    Task { @MainActor [weak self] in self?.report(.failed) }
+                })
+            }
+        }
     }
 
     private func releaseSession() {

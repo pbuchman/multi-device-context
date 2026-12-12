@@ -61,7 +61,10 @@ final class MdcIosBootstrap: NSObject, WKScriptMessageHandlerWithReply {
     private static let writesEnabled = NativeIpadWriteAdmission.bundleOptIn(
         Bundle.main.object(forInfoDictionaryKey: "MdcNativeIpadWritesEnabled")
     )
-    private let coordinator = MdcIosBootstrap.makeCoordinator(writeEnabled: MdcIosBootstrap.writesEnabled)
+    private static let workspaceEnabled = UIDevice.current.userInterfaceIdiom == .pad &&
+        NativeIpadWriteAdmission.bundleOptIn(Bundle.main.object(forInfoDictionaryKey: "MdcNativeIpadWorkspace"))
+    private let coordinator: NativeIpadSessionCoordinator?
+    private let workspace: NativeIpadWorkspace?
     private var browser: NativeSystemBrowser?
     private var attachmentPresenter: NativeIpadSharePresenter?
     private var documentEpoch = UUID()
@@ -69,20 +72,30 @@ final class MdcIosBootstrap: NSObject, WKScriptMessageHandlerWithReply {
     private var requestedNativeView: NativeIpadLiveView?
 
     override init() {
+        let composition = Self.makeCoordinator(writeEnabled: Self.writesEnabled && !Self.workspaceEnabled,
+                                               workspaceEnabled: Self.workspaceEnabled)
+        coordinator = composition?.coordinator
+        workspace = Self.workspaceEnabled ? composition.map { NativeIpadWorkspace(coordinator: $0.coordinator, sdk: $0.sdk) } : nil
         super.init()
         try? NativeAttachmentDownload.removeAbandonedExports()
         NotificationCenter.default.addObserver(self, selector: #selector(suspendWrites),
             name: UIApplication.willResignActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(suspendWrites),
             name: UIScene.willDeactivateNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(backgroundWorkspace),
+            name: UIApplication.didEnterBackgroundNotification, object: nil)
     }
 
     @objc private func suspendWrites() {
         coordinator?.suspendWrites()
+        workspace?.suspend()
         resetLiveDocument()
     }
 
+    @objc private func backgroundWorkspace() { workspace?.enteredBackground() }
+
     func documentDidChange() {
+        workspace?.documentDidChange()
         documentEpoch = UUID()
         resetLiveDocument()
     }
@@ -101,7 +114,8 @@ final class MdcIosBootstrap: NSObject, WKScriptMessageHandlerWithReply {
         return try coordinator.reserveViewProjection(view)
     }
 
-    private static func makeCoordinator(writeEnabled: Bool) -> NativeIpadSessionCoordinator? {
+    private static func makeCoordinator(writeEnabled: Bool, workspaceEnabled: Bool)
+        -> (coordinator: NativeIpadSessionCoordinator, sdk: NativeFirebaseSDKAdapter)? {
         let bundle = Bundle.main
         guard let settings = bundle.object(forInfoDictionaryKey: "MdcNativeIpadAuth") as? [String: String],
               Set(settings.keys) == Set(["origin", "issuer", "clientID", "audience", "redirect"]),
@@ -110,19 +124,22 @@ final class MdcIosBootstrap: NSObject, WKScriptMessageHandlerWithReply {
               let clientID = settings["clientID"], let audience = settings["audience"],
               let redirect = settings["redirect"].flatMap(URL.init(string:)),
               let installation = UIDevice.current.identifierForVendor?.uuidString.lowercased(),
-              let sdk = NativeFirebaseSDKAdapter.makeFromBundledConfiguration() else { return nil }
+              let sdk = NativeFirebaseSDKAdapter.makeFromBundledConfiguration(workspaceEnabled: workspaceEnabled) else { return nil }
         let firebase = NativeFirebaseSession(driver: sdk)
         let data = NativeFirebaseDataSession(session: firebase, driver: sdk)
-        return try? .init(origin: origin, issuer: issuer, clientID: clientID, audience: audience,
-                          redirect: redirect, installationID: installation, firebase: firebase, data: data,
-                          writeDriver: writeEnabled ? sdk : nil,
-                          attachmentDownloader: try? NativeAttachmentDownload(origin: origin), liveDriver: sdk)
+        guard let coordinator = try? NativeIpadSessionCoordinator(origin: origin, issuer: issuer, clientID: clientID,
+                          audience: audience, redirect: redirect, installationID: installation,
+                          firebase: firebase, data: data, writeDriver: writeEnabled ? sdk : nil,
+                          attachmentDownloader: try? NativeAttachmentDownload(origin: origin), liveDriver: sdk,
+                          workspaceEnabled: workspaceEnabled) else { return nil }
+        return (coordinator, sdk)
     }
 
     private func phasePayload() -> [String: Any] {
         var payload: [String: Any] = ["protocolVersion": 1, "phase": coordinator?.phase.rawValue ?? "unavailable"]
         if coordinator?.hasAttachmentSharing == true { payload["attachmentSharing"] = true }
         if coordinator?.hasLiveSync == true { payload["liveSync"] = true }
+        if Self.workspaceEnabled { payload["workspace"] = true }
         return payload
     }
 
@@ -142,13 +159,39 @@ final class MdcIosBootstrap: NSObject, WKScriptMessageHandlerWithReply {
             return
         }
         switch operation {
+        case "workspace":
+            if Self.workspaceEnabled, workspace == nil, request.count == 2, request["action"] as? String == "uiReady" {
+                NativeIpadWorkspace.reportUnavailableReady()
+                replyHandler(["protocolVersion": 1], nil)
+                return
+            }
+            guard let workspace, let webView = message.webView, let action = request["action"] as? String else {
+                replyHandler(nil, "The iPad workspace is unavailable.")
+                return
+            }
+            Task { @MainActor in
+                do { replyHandler(try await workspace.handle(action, request: request, webView: webView), nil) }
+                catch is CancellationError { replyHandler(nil, "The iPad operation was cancelled.") }
+                catch NativeIpadVoiceCapture.Failure.permissionDenied { replyHandler(nil, "Allow microphone access in Settings to record a voice note.") }
+                catch { replyHandler(nil, "The iPad workspace could not complete this operation.") }
+            }
+        case "enableWrites":
+            guard Self.workspaceEnabled, request.count == 1, coordinator != nil, let workspace else {
+                replyHandler(nil, "The iPad workspace is unavailable.")
+                return
+            }
+            Task { @MainActor in
+                await workspace.resumeSession(force: true)
+                replyHandler(phasePayload(), nil)
+            }
         case "bootstrap" where request.count == 1:
             replyHandler(["protocolVersion": 1, "authentication": "unavailable"], nil)
         case "status":
             guard request.count == 1 else { replyHandler(nil, "The iPad app bridge is unavailable."); return }
             guard let coordinator else { replyHandler(phasePayload(), nil); return }
             Task { @MainActor in
-                await coordinator.resumeIfNeeded()
+                if let workspace { await workspace.resumeSession() }
+                else { await coordinator.resumeIfNeeded() }
                 replyHandler(phasePayload(), nil)
             }
         case "signOut":
@@ -156,6 +199,7 @@ final class MdcIosBootstrap: NSObject, WKScriptMessageHandlerWithReply {
             browser?.cancel()
             do {
                 try coordinator?.signOut()
+                workspace?.sessionDidChange()
                 replyHandler(phasePayload(), nil)
             } catch { replyHandler(nil, "The iPad app could not finish signing out.") }
         case "signIn":
@@ -173,7 +217,7 @@ final class MdcIosBootstrap: NSObject, WKScriptMessageHandlerWithReply {
             let selectAccount = value.boolValue
             Task { @MainActor [weak self] in
                 guard let self else { replyHandler(nil, "The iPad app bridge is unavailable."); return }
-                defer { self.browser = nil }
+                defer { self.browser = nil; self.workspace?.sessionDidChange() }
                 do {
                     try await coordinator.signIn(selectAccount: selectAccount) {
                         try await presenter.open($0, selectAccount: selectAccount)
@@ -292,7 +336,7 @@ final class MdcIosBootstrap: NSObject, WKScriptMessageHandlerWithReply {
                 } catch { replyHandler(nil, "The iPad app could not confirm sharing this attachment.") }
             }
         case "write":
-            guard request.count == 2, let coordinator, let webView = message.webView, let scene = webView.window?.windowScene,
+            guard !Self.workspaceEnabled, request.count == 2, let coordinator, let webView = message.webView, let scene = webView.window?.windowScene,
                   NativeIpadWriteAdmission.permits(bundleOptIn: Self.writesEnabled,
                       foregroundActive: webView.window?.windowScene?.activationState == .foregroundActive),
                   let fields = request["command"] as? [String: Any], let command = Self.writeCommand(fields) else {
@@ -367,7 +411,7 @@ final class MdcIosBootstrap: NSObject, WKScriptMessageHandlerWithReply {
 
 }
 
-private enum MdcBundledDocument {
+enum MdcBundledDocument {
     static func allows(_ url: URL?) -> Bool {
         guard let url, !CapacitorBridge.isInternalProxyPath(url.path) else { return false }
         return url.scheme == "capacitor" && url.host == "localhost" &&

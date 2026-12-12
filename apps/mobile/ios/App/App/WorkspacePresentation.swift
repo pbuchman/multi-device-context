@@ -1,0 +1,286 @@
+import PhotosUI
+import QuickLook
+import UIKit
+import UniformTypeIdentifiers
+
+struct WorkspaceImportSource: Sendable {
+    let url: URL
+    let name: String
+    let type: UTType
+    private let temporaryDirectory: URL?
+
+    init(url: URL, name: String, type: UTType, temporaryDirectory: URL? = nil) {
+        self.url = url
+        self.name = name
+        self.type = type
+        self.temporaryDirectory = temporaryDirectory
+    }
+
+    func removeTemporaryCopy() {
+        guard let temporaryDirectory else { return }
+        try? FileManager.default.removeItem(at: temporaryDirectory)
+    }
+}
+
+@MainActor
+final class WorkspacePresentation: NSObject, UIDocumentPickerDelegate, PHPickerViewControllerDelegate, QLPreviewControllerDataSource,
+                                   QLPreviewControllerDelegate, UIAdaptivePresentationControllerDelegate {
+    private weak var root: UIViewController?
+    private weak var presented: UIViewController?
+    private var resume: CheckedContinuation<URL?, any Error>?
+    private var previewURL: URL?
+    private var provider: NSItemProvider?
+    private var loading: Progress?
+    private nonisolated static let temporaryPrefix = "mdc-import-"
+    private static var checkedTemporaryDirectory = false
+
+    init(_ root: UIViewController) {
+        self.root = root
+        super.init()
+        Self.removeAbandonedTemporaryCopies()
+    }
+
+    private static func removeAbandonedTemporaryCopies() {
+        guard !checkedTemporaryDirectory else { return }
+        checkedTemporaryDirectory = true
+        let manager = FileManager.default
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey]
+        let entries = try? manager.contentsOfDirectory(at: manager.temporaryDirectory, includingPropertiesForKeys: keys)
+        for entry in entries ?? [] where entry.lastPathComponent.hasPrefix(temporaryPrefix) {
+            let suffix = String(entry.lastPathComponent.dropFirst(temporaryPrefix.count))
+            guard UUID(uuidString: suffix) != nil, let metadata = try? entry.resourceValues(forKeys: Set(keys)),
+                  metadata.isDirectory == true, metadata.isSymbolicLink == false else { continue }
+            try? manager.removeItem(at: entry)
+        }
+    }
+
+    func pick() async throws -> URL? {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: false)
+        picker.delegate = self
+        return try await show(picker)
+    }
+
+    func pickPhoto() async throws -> WorkspaceImportSource? {
+        var configuration = PHPickerConfiguration()
+        configuration.filter = .images
+        configuration.selectionLimit = 1
+        configuration.preferredAssetRepresentationMode = .current
+        let picker = PHPickerViewController(configuration: configuration)
+        picker.delegate = self
+        _ = try await show(picker)
+        return try await loadSelection(imageOnly: true)
+    }
+
+    func acceptDrop() async throws -> WorkspaceImportSource? {
+        let controller = WorkspaceDropTarget { [weak self] controller, provider in
+            self?.finishSelection(from: controller, provider: provider)
+        }
+        controller.modalPresentationStyle = .formSheet
+        controller.preferredContentSize = CGSize(width: 520, height: 360)
+        _ = try await show(controller)
+        return try await loadSelection(imageOnly: false)
+    }
+
+    func pasteImage() async throws -> WorkspaceImportSource? {
+        // Reading the pasteboard is tied to the renderer's explicit Paste action.
+        provider = UIPasteboard.general.itemProviders.first { Self.representation($0, imageOnly: true) != nil }
+        return try await loadSelection(imageOnly: true)
+    }
+
+    private static func representation(_ provider: NSItemProvider, imageOnly: Bool) -> UTType? {
+        provider.registeredTypeIdentifiers.lazy.compactMap(UTType.init).first { type in
+            imageOnly ? type.conforms(to: .image) : type.conforms(to: .data)
+        }
+    }
+
+    private func loadSelection(imageOnly: Bool) async throws -> WorkspaceImportSource? {
+        guard let provider, let type = Self.representation(provider, imageOnly: imageOnly) else { return nil }
+        self.provider = nil
+        let suggestedName = provider.suggestedName
+        defer { loading = nil }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (reply: CheckedContinuation<WorkspaceImportSource, any Error>) in
+                guard !Task.isCancelled else { reply.resume(throwing: CancellationError()); return }
+                loading = provider.loadFileRepresentation(for: type, openInPlace: true) { url, _, error in
+                    guard let url else { reply.resume(throwing: error ?? CocoaError(.fileReadUnknown)); return }
+                    // The provider can remove this URL as soon as its callback returns.
+                    reply.resume(with: Result { try Self.copyProviderFile(url, suggestedName: suggestedName, type: type) })
+                }
+            }
+        } onCancel: { [weak self] in
+            Task { @MainActor [weak self] in self?.loading?.cancel() }
+        }
+    }
+
+    private nonisolated static func copyProviderFile(_ source: URL, suggestedName: String?, type: UTType) throws -> WorkspaceImportSource {
+        let accessed = source.startAccessingSecurityScopedResource()
+        defer { if accessed { source.stopAccessingSecurityScopedResource() } }
+        let maximumBytes = 104_857_600
+        let metadata = try source.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard source.isFileURL, metadata.isRegularFile == true, let size = metadata.fileSize,
+              (1...maximumBytes).contains(size) else { throw CocoaError(.fileReadTooLarge) }
+        let manager = FileManager.default
+        var directory = manager.temporaryDirectory.appendingPathComponent("\(temporaryPrefix)\(UUID().uuidString)", isDirectory: true)
+        try manager.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        do {
+            var backup = URLResourceValues()
+            backup.isExcludedFromBackup = true
+            try directory.setResourceValues(backup)
+            let destination = directory.appendingPathComponent("upload")
+            guard manager.createFile(atPath: destination.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            try (destination as NSURL).setResourceValue(URLFileProtection.complete.rawValue, forKey: .fileProtectionKey)
+            guard try destination.resourceValues(forKeys: [.fileProtectionKey]).fileProtection == .complete else {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            let input = try FileHandle(forReadingFrom: source)
+            defer { try? input.close() }
+            let output = try FileHandle(forWritingTo: destination)
+            defer { try? output.close() }
+            var bytes = 0
+            while let chunk = try input.read(upToCount: 1_048_576), !chunk.isEmpty {
+                bytes += chunk.count
+                guard bytes <= maximumBytes else { throw CocoaError(.fileReadTooLarge) }
+                try output.write(contentsOf: chunk)
+            }
+            guard bytes == size else { throw CocoaError(.fileReadCorruptFile) }
+            try output.synchronize()
+            var name = suggestedName ?? source.lastPathComponent
+            if (name as NSString).pathExtension.isEmpty, let suffix = type.preferredFilenameExtension { name += "." + suffix }
+            return WorkspaceImportSource(url: destination, name: name, type: type, temporaryDirectory: directory)
+        } catch {
+            try? manager.removeItem(at: directory)
+            throw error
+        }
+    }
+
+    func export(_ url: URL) async throws {
+        let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
+        picker.delegate = self
+        guard try await show(picker) != nil else { throw CancellationError() }
+    }
+
+    func preview(_ url: URL) async throws {
+        previewURL = url
+        defer { previewURL = nil }
+        let controller = QLPreviewController()
+        controller.dataSource = self
+        controller.delegate = self
+        _ = try await show(controller)
+    }
+
+    private func show(_ controller: UIViewController) async throws -> URL? {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (reply: CheckedContinuation<URL?, any Error>) in
+                guard !Task.isCancelled, let root, root.presentedViewController == nil, !root.isBeingDismissed,
+                      resume == nil else {
+                    reply.resume(throwing: CancellationError())
+                    return
+                }
+                resume = reply
+                presented = controller
+                controller.presentationController?.delegate = self
+                root.present(controller, animated: true)
+            }
+        } onCancel: { [weak self] in
+            Task { @MainActor [weak self] in self?.cancel() }
+        }
+    }
+
+    func cancel() {
+        loading?.cancel()
+        provider = nil
+        presented?.dismiss(animated: false)
+        finish(.failure(CancellationError()))
+    }
+
+    private func finish(_ result: Result<URL?, any Error>) {
+        guard let resume else { return }
+        self.resume = nil
+        presented = nil
+        resume.resume(with: result)
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        finish(.success(urls.first))
+    }
+
+    private func finishSelection(from controller: UIViewController, provider: NSItemProvider?) {
+        guard presented === controller else { return }
+        self.provider = provider
+        controller.dismiss(animated: true) { [weak self] in self?.finish(.success(nil)) }
+    }
+
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        finishSelection(from: picker, provider: results.first?.itemProvider)
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finish(.success(nil)) }
+    nonisolated func previewControllerDidDismiss(_ controller: QLPreviewController) {
+        Task { @MainActor [weak self] in self?.finish(.success(nil)) }
+    }
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { finish(.success(nil)) }
+    func numberOfPreviewItems(in controller: QLPreviewController) -> Int { previewURL == nil ? 0 : 1 }
+    func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> any QLPreviewItem {
+        (previewURL ?? URL(fileURLWithPath: "/dev/null")) as NSURL
+    }
+}
+
+@MainActor
+private final class WorkspaceDropTarget: UIViewController, UIDropInteractionDelegate {
+    private let onSelection: (UIViewController, NSItemProvider?) -> Void
+
+    init(onSelection: @escaping (UIViewController, NSItemProvider?) -> Void) {
+        self.onSelection = onSelection
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+        view.addInteraction(UIDropInteraction(delegate: self))
+        let title = UILabel()
+        title.text = "Drop a file or photo"
+        title.font = .preferredFont(forTextStyle: .title2)
+        title.adjustsFontForContentSizeCategory = true
+        title.accessibilityTraits.insert(.header)
+        let instruction = UILabel()
+        instruction.text = "Drag one file here from another app. You’ll review where to send it next."
+        instruction.font = .preferredFont(forTextStyle: .body)
+        instruction.adjustsFontForContentSizeCategory = true
+        instruction.textColor = .secondaryLabel
+        let cancel = UIButton(type: .system, primaryAction: UIAction(title: "Cancel") { [weak self] _ in
+            guard let self else { return }
+            self.onSelection(self, nil)
+        })
+        for label in [title, instruction] { label.numberOfLines = 0; label.textAlignment = .center }
+        let stack = UIStackView(arrangedSubviews: [title, instruction, cancel])
+        stack.axis = .vertical
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 24),
+            stack.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -24),
+            stack.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
+            cancel.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
+        ])
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, canHandle session: any UIDropSession) -> Bool {
+        session.items.count == 1 && session.hasItemsConforming(toTypeIdentifiers: [UTType.data.identifier])
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: any UIDropSession) -> UIDropProposal {
+        UIDropProposal(operation: dropInteraction(interaction, canHandle: session) ? .copy : .forbidden)
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, performDrop session: any UIDropSession) {
+        guard dropInteraction(interaction, canHandle: session), let item = session.items.first else { return }
+        onSelection(self, item.itemProvider)
+    }
+}

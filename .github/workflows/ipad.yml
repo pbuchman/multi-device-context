@@ -1,0 +1,66 @@
+name: iPad checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - apps/mobile/**
+      - apps/web/**
+      - apps/server/**
+      - packages/contracts/**
+      - infra/firestore.rules
+      - .agents/skills/mdc-ipad-reinstall/**
+      - .github/workflows/ipad.yml
+      - pnpm-lock.yaml
+      - package.json
+      - .node-version
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ipad-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ipad:
+    runs-on: xcode-27
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: python3 -B -m unittest discover -s .agents/skills/mdc-ipad-reinstall/scripts
+      - run: swift test --package-path apps/mobile/ios/SessionCore
+      - run: pnpm --filter @mdc/mobile ios:sync --release
+      - name: Compile physical device and simulator without signing
+        run: |
+          set -euo pipefail
+          for target in 'iOS' 'iOS Simulator'; do
+            xcodebuild -quiet -project apps/mobile/ios/App/App.xcodeproj -scheme App \
+              -configuration Release -destination "generic/platform=$target" \
+              -onlyUsePackageVersionsFromResolvedFile CODE_SIGNING_ALLOWED=NO build
+          done
+      - name: Launch isolated iPad simulator
+        run: |
+          set -euo pipefail
+          runtime=$(xcrun simctl list runtimes --json | python3 -c 'import json,sys; print(max((r for r in json.load(sys.stdin)["runtimes"] if ".iOS-" in r["identifier"] and r["isAvailable"]), key=lambda r: tuple(map(int,r["version"].split("."))))["identifier"])')
+          udid=$(xcrun simctl create MDC-CI com.apple.CoreSimulator.SimDeviceType.iPad-A16 "$runtime")
+          trap 'xcrun simctl delete "$udid" || true' EXIT
+          app=$(find ~/Library/Developer/Xcode/DerivedData -path '*/Build/Products/Release-iphonesimulator/App.app' -print -quit)
+          test -d "$app"
+          install_app() {
+            xcrun simctl bootstatus "$udid" -b && xcrun simctl install "$udid" "$app"
+          }
+          if ! install_app; then
+            xcrun simctl list devices | grep -F "($udid) (Shutdown)"
+            echo "CoreSimulator shut down before installation. Booting the same device once more."
+            install_app
+          fi
+          xcrun simctl launch "$udid" com.multidevicecontext.ipad
+          sleep 5
+          xcrun simctl spawn "$udid" launchctl list | grep -E '^[0-9]+[[:space:]].*com\.multidevicecontext\.ipad'

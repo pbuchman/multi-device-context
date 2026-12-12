@@ -1,5 +1,8 @@
 import AVFoundation
 import Foundation
+#if os(iOS)
+import UIKit
+#endif
 
 enum NativeIpadAudioRecorderEvent: Sendable { case completed(success: Bool), failed }
 
@@ -11,8 +14,8 @@ protocol NativeIpadAudioRecorderBackend: AnyObject {
     func stop()
 }
 
-/// Optional native adapter. No caller, permission prompt, background entitlement,
-/// outbox or renderer surface is installed by this file.
+/// AVFoundation capture with separate foreground-only and workspace policies.
+/// The app owns renderer admission and durable queue adoption.
 @MainActor
 public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
     public enum Failure: Error, Equatable { case unavailable, invalidMedia, limitExceeded }
@@ -61,10 +64,16 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
         }
     }
 
+    public typealias RecoveryTargetProvider = @MainActor () -> (NativeIpadWorkspaceScope, NativeIpadVoiceRecovery.Target)?
+    private let recovery: NativeIpadVoiceRecovery?
+    private let recoveryTarget: RecoveryTargetProvider
     private let root: NativeIpadVoiceStage.DirectoryIdentity
     private let currentScope: @MainActor () -> NativeIpadVoiceScope?
     private let foreground: @MainActor () -> Bool
     private let permissionGranted: @MainActor () -> Bool
+    private let permitRecording: @MainActor () async -> Bool
+    private let allowBackground: Bool
+    private let protectedDataAvailable: @MainActor () -> Bool
     private let factory: Factory
     private let budgetBytesPerSecond: Double
     private let validate: Validator
@@ -79,30 +88,48 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
         return try NativeIpadVoiceStage.prepareRoot(root, create: true, sweep: true)
     }
 
-    /// Requires already granted permission at runtime. A future caller must
-    /// independently establish permission and scene/installation authority.
+    /// The workspace may request microphone permission from its active scene
+    /// and keep a recording open when the iPad is locked.
     @available(iOS 17.0, *)
     public convenience init(currentScope: @escaping @MainActor () -> NativeIpadVoiceScope?,
-                            foreground: @escaping @MainActor () -> Bool) throws {
+                            foreground: @escaping @MainActor () -> Bool, allowBackground: Bool = false,
+                            recovery: NativeIpadVoiceRecovery? = nil,
+                            recoveryTarget: @escaping RecoveryTargetProvider = { nil }) throws {
         try self.init(root: Self.systemRoot.get(), currentScope: currentScope,
-            foreground: foreground, permissionGranted: { AVAudioApplication.shared.recordPermission == .granted }, factory: { try NativeIpadSystemAudioRecorder(url: $0, emit: $1) })
+            foreground: foreground, permissionGranted: { AVAudioApplication.shared.recordPermission == .granted },
+            permitRecording: {
+                if allowBackground { return await AVAudioApplication.requestRecordPermission() }
+                return AVAudioApplication.shared.recordPermission == .granted
+            },
+            allowBackground: allowBackground, protectedDataAvailable: { UIApplication.shared.isProtectedDataAvailable },
+            recovery: recovery, recoveryTarget: recoveryTarget,
+            budgetBytesPerSecond: allowBackground ? 8_192 : 32_768,
+            factory: { try NativeIpadSystemAudioRecorder(url: $0, allowBackground: allowBackground, emit: $1) })
     }
     #endif
 
     convenience init(scratchRoot: URL, sweep: Bool = true, currentScope: @escaping @MainActor () -> NativeIpadVoiceScope?,
          foreground: @escaping @MainActor () -> Bool, permissionGranted: @escaping @MainActor () -> Bool,
+         allowBackground: Bool = false, recovery: NativeIpadVoiceRecovery? = nil,
+         recoveryTarget: @escaping RecoveryTargetProvider = { nil },
          budgetBytesPerSecond: Double = 32_768,
          finalizationNow: @escaping @MainActor () -> ContinuousClock.Instant = { .now },
          validate: @escaping Validator = { try $0.confirmPlayable(maximumDuration: $1, byteLimit: $2) },
          factory: @escaping Factory) throws {
         try self.init(root: NativeIpadVoiceStage.prepareRoot(scratchRoot, create: false, sweep: sweep),
                       currentScope: currentScope, foreground: foreground, permissionGranted: permissionGranted,
+                      allowBackground: allowBackground, recovery: recovery, recoveryTarget: recoveryTarget,
                       budgetBytesPerSecond: budgetBytesPerSecond, finalizationNow: finalizationNow, validate: validate, factory: factory)
     }
 
     private init(root: NativeIpadVoiceStage.DirectoryIdentity,
                  currentScope: @escaping @MainActor () -> NativeIpadVoiceScope?,
                  foreground: @escaping @MainActor () -> Bool, permissionGranted: @escaping @MainActor () -> Bool,
+                 permitRecording: (@MainActor () async -> Bool)? = nil,
+                 allowBackground: Bool = false,
+                 protectedDataAvailable: @escaping @MainActor () -> Bool = { true },
+                 recovery: NativeIpadVoiceRecovery? = nil,
+                 recoveryTarget: @escaping RecoveryTargetProvider = { nil },
                  budgetBytesPerSecond: Double = 32_768,
                  finalizationNow: @escaping @MainActor () -> ContinuousClock.Instant = { .now },
                  validate: @escaping Validator = { try $0.confirmPlayable(maximumDuration: $1, byteLimit: $2) },
@@ -112,6 +139,11 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
         self.currentScope = currentScope
         self.foreground = foreground
         self.permissionGranted = permissionGranted
+        self.permitRecording = permitRecording ?? { permissionGranted() }
+        self.allowBackground = allowBackground
+        self.protectedDataAvailable = protectedDataAvailable
+        self.recovery = recovery
+        self.recoveryTarget = recoveryTarget
         self.factory = factory
         self.budgetBytesPerSecond = budgetBytesPerSecond
         self.validate = validate
@@ -127,14 +159,17 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
                 take.validationReply?.resume(throwing: CancellationError())
                 take.validationReply = nil
                 take.backend.stop()
-                try? take.stage.cleanup()
+                if !take.stage.isRecoverable { try? take.stage.cleanup() }
                 take.waiter?.resume(throwing: CancellationError())
                 take.waiter = nil
             }
         }
     }
 
-    public func requestPermission() async -> Bool { foreground() && permissionGranted() }
+    public func requestPermission() async -> Bool {
+        guard foreground() else { return false }
+        return await permitRecording()
+    }
 
     public func begin(id: UUID, scope: NativeIpadVoiceScope, durationLimit: Duration, byteLimit: Int,
                       onEnded: @escaping @MainActor @Sendable (UUID, NativeIpadVoiceRecorderEnd) -> Void = { _, _ in }) throws {
@@ -144,31 +179,43 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
               (32_769...NativeIpadVoiceCapture.maximumByteCount).contains(byteLimit) else { throw Failure.unavailable }
         let parts = durationLimit.components
         let maximum = Double(parts.seconds) + Double(parts.attoseconds) / 1e18
-        // At fixed 32 kb/s choose a deliberately much larger 256 kb/s
-        // budget envelope plus a container allowance. This is not a claim
-        // about instantaneous filesystem writes under a faulty recorder.
+        // Add an encoding and container allowance beyond the fixed AAC bitrate.
+        // The size watchdog independently enforces the hard limit.
         let stopAfter = min(maximum - 0.1, Double(byteLimit - 32_768) / budgetBytesPerSecond)
         guard stopAfter.isFinite, stopAfter > 0 else { throw Failure.limitExceeded }
         let instance = UUID()
-        let stage = try NativeIpadVoiceStage(root: root, id: instance)
-        let backend = try factory(stage.url) { [weak self] in self?.receive($0, id: id, instance: instance) }
+        let stage: NativeIpadVoiceStage
+        if let recovery {
+            guard let (installation, target) = recoveryTarget(), installation.partition == scope.owner,
+                  UUID(uuidString: installation.device.id) == scope.installation,
+                  UUID(uuidString: target.contextID) == scope.context else { throw Failure.unavailable }
+            stage = try recovery.begin(scope: installation, target: target, id: instance)
+        } else {
+            stage = try NativeIpadVoiceStage(root: root, id: instance)
+        }
+        let backend: any NativeIpadAudioRecorderBackend
+        do {
+            backend = try factory(stage.url) { [weak self] in self?.receive($0, id: id, instance: instance) }
+        } catch { try? stage.cleanup(); throw error }
         let take = Take(id: id, instance: instance, scope: scope, stage: stage, backend: backend, durationLimit: maximum,
                         byteLimit: byteLimit, stop: .seconds(stopAfter), onEnded: onEnded)
         active = take
         do {
+            try stage.restrictFile(whileOpen: allowBackground)
             try backend.prepare()
-            try stage.restrictFile()
+            try stage.restrictFile(whileOpen: allowBackground)
             try require(take)
             guard !take.completed, backend.start(forDuration: stopAfter), active === take else { throw Failure.unavailable }
             try require(take)
-            try stage.requireProtected()
+            try stage.requireProtected(whileOpen: allowBackground)
             take.monitor = Task { @MainActor [weak self, weak take] in
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
-                    guard let self, let take, self.active === take else { return }
+                    guard !Task.isCancelled, let self, let take, self.active === take else { return }
                     do {
                         try self.require(take)
-                        let bytes = try take.stage.size()
+                        guard self.protectedDataAvailable() else { continue }
+                        let bytes = try take.stage.size(whileOpen: self.allowBackground)
                         guard bytes <= take.byteLimit else { throw Failure.limitExceeded }
                         if !take.reachedStop, !take.completed,
                            ContinuousClock.now >= take.deadline || bytes >= take.byteLimit - 32_768 {
@@ -189,7 +236,7 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
         guard let take = active, take.id == id, !take.saved else { throw Failure.unavailable }
         do {
             try require(take)
-            let bytes = try take.stage.size()
+            let bytes = try take.stage.size(whileOpen: allowBackground)
             guard bytes <= take.byteLimit else { throw Failure.limitExceeded }
             let level = take.completed ? 0 : take.backend.level()
             return .init(byteCount: bytes, level: level.isFinite ? min(1, max(0, level)) : 0)
@@ -204,7 +251,7 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
         take.finishing = true
         do {
             try require(take)
-            try take.stage.requireProtected()
+            try take.stage.requireProtected(whileOpen: allowBackground)
             if !take.completed {
                 let instance = take.instance
                 try await withTaskCancellationHandler {
@@ -225,6 +272,8 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
                 }
             }
             try require(take)
+            take.monitor?.cancel()
+            take.monitor = nil
             try take.stage.restrictFile()
             let validation = try await validateMedia(take)
             try require(take)
@@ -235,9 +284,19 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
             take.monitor = nil
             return .init(byteCount: validation.bytes, contentType: "audio/mp4", durationMs: validation.durationMs)
         } catch {
-            abandon(take, error: error)
+            let canRecover = take.completed && !(error is CancellationError) && error as? Failure != .invalidMedia
+            abandon(take, error: error, recover: canRecover)
             throw error
         }
+    }
+
+    /// Only the native queue can adopt this protected artifact. The app
+    /// releases the original only after committing its corresponding job.
+    public func savedFileURL(id: UUID) throws -> URL {
+        guard let take = active, take.id == id, take.saved else { throw Failure.unavailable }
+        try require(take)
+        try take.stage.requireProtected()
+        return take.stage.url
     }
 
     public func discard(id: UUID) {
@@ -247,7 +306,7 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
 
     private func require(_ take: Take) throws {
         try Task.checkCancellation()
-        guard active === take, foreground(), currentScope() == take.scope else { throw CancellationError() }
+        guard active === take, (allowBackground || foreground()), currentScope() == take.scope else { throw CancellationError() }
     }
 
     private func stop(_ take: Take) {
@@ -273,7 +332,7 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
             take.waiter = nil
             waiter?.resume()
             if !take.finishing && (take.limitStop || spontaneousLimit) { take.onEnded(id, .limitReached) }
-        } catch { fail(take, error: error) }
+        } catch { fail(take, error: error, recover: true) }
     }
 
     private func validateMedia(_ take: Take) async throws -> ValidatedMedia {
@@ -330,18 +389,18 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
         take.expiresAt = expiresAt
         take.timeout = Task { @MainActor [weak self, weak take] in
             do { try await Task.sleep(until: expiresAt, clock: .continuous) } catch { return }
-            if let self, let take { self.fail(take, error: Failure.unavailable) }
+            if let self, let take { self.fail(take, error: Failure.unavailable, recover: take.completed) }
         }
     }
 
-    private func fail(_ take: Take, error: any Error) {
+    private func fail(_ take: Take, error: any Error, recover: Bool = false) {
         guard active === take else { return }
         let notifyCore = !take.finishing && !take.saved
-        abandon(take, error: error)
+        abandon(take, error: error, recover: recover)
         if notifyCore { take.onEnded(take.id, .failed) }
     }
 
-    private func abandon(_ take: Take, error: any Error) {
+    private func abandon(_ take: Take, error: any Error, recover: Bool = false) {
         guard active === take else { return }
         active = nil
         take.monitor?.cancel()
@@ -351,7 +410,11 @@ public final class NativeIpadAVFoundationVoice: NativeIpadVoiceCaptureDriver {
         let validationReply = take.validationReply
         take.validationReply = nil
         stop(take)
-        try? take.stage.cleanup()
+        if recover, take.stage.isRecoverable, currentScope() == take.scope {
+            if protectedDataAvailable() { try? take.stage.restrictFile() }
+        } else {
+            try? take.stage.cleanup()
+        }
         let waiter = take.waiter
         take.waiter = nil
         waiter?.resume(throwing: error)

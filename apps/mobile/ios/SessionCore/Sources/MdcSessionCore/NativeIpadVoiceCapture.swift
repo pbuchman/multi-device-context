@@ -69,9 +69,8 @@ public final class NativeIpadMonotonicVoiceClock: NativeIpadVoiceClock {
     }
 }
 
-/// A Foundation-only, foreground capture state machine. There is deliberately
-/// no upload, persistent outbox, playback, renderer binding, or microphone
-/// implementation here. The owner must call invalidation on loss of authority.
+/// A Foundation-only capture state machine. The app supplies scope, permissions,
+/// microphone access and durable storage for completed recordings.
 @MainActor
 public final class NativeIpadVoiceCapture {
     public enum Failure: Error, Equatable { case permissionDenied, notAuthorized, busy, invalidRecording, unavailable, cancelled, timedOut }
@@ -119,16 +118,24 @@ public final class NativeIpadVoiceCapture {
     private let driver: any NativeIpadVoiceCaptureDriver
     private let clock: any NativeIpadVoiceClock
     private let currentScope: @MainActor () -> NativeIpadVoiceScope?
+    private let allowBackground: Bool
+    private var pendingLimit: UUID?
     private var foregroundActive = false
     private var permissionInFlight = false
-    private var take: Take?
+    private let onPhaseChange: @MainActor () -> Void
+    private var take: Take? {
+        didSet { if oldValue?.phase != take?.phase { onPhaseChange() } }
+    }
     private var deadline: Task<Void, Never>?
     private var finalization: Finalization?
 
     public init(driver: any NativeIpadVoiceCaptureDriver, clock: any NativeIpadVoiceClock,
-                currentScope: @escaping @MainActor () -> NativeIpadVoiceScope?) {
+                currentScope: @escaping @MainActor () -> NativeIpadVoiceScope?, allowBackground: Bool = false,
+                onPhaseChange: @escaping @MainActor () -> Void = {}) {
         self.driver = driver
         self.clock = clock
+        self.allowBackground = allowBackground
+        self.onPhaseChange = onPhaseChange
         self.currentScope = currentScope
     }
 
@@ -183,13 +190,14 @@ public final class NativeIpadVoiceCapture {
                   self.take?.phase == .recording else { return }
             self.deadline = nil
             // Do not cancel the task that is now performing the finalization.
-            _ = try? await self.stopAndSave(id: id)
+            if self.allowBackground && !self.foregroundActive { self.pendingLimit = id }
+            else { _ = try? await self.stopAndSave(id: id) }
         }
     }
 
     private func recorderEnded(id: UUID, outcome: NativeIpadVoiceRecorderEnd) {
         guard let active = take, active.id == id, active.phase != .saved else { return }
-        guard authorized(id), foregroundActive else {
+        guard authorized(id), foregroundActive || allowBackground else {
             abandon(id)
             return
         }
@@ -198,6 +206,7 @@ public final class NativeIpadVoiceCapture {
             abandon(id, cause: .unavailable)
         case .limitReached:
             guard active.phase == .recording || active.phase == .requestingPermission else { return }
+            if allowBackground && !foregroundActive { pendingLimit = id; return }
             // Even a driver closing synchronously during begin is serialized
             // after begin returns. Stop itself rechecks scope and phase.
             Task { @MainActor [weak self] in
@@ -209,7 +218,7 @@ public final class NativeIpadVoiceCapture {
 
     public func snapshot() -> Snapshot {
         checkScope()
-        guard foregroundActive, let take else {
+        guard (foregroundActive || allowBackground), let take else {
             return Snapshot(phase: .idle, id: nil, elapsedMs: 0, byteCount: 0, level: 0, recording: nil)
         }
         return Snapshot(phase: take.phase, id: take.id, elapsedMs: take.elapsedMs,
@@ -357,12 +366,16 @@ public final class NativeIpadVoiceCapture {
     public func interrupted() { discardUnfinished() }
     public func enteredBackground() {
         foregroundActive = false
-        discardUnfinished()
+        if !allowBackground || take?.phase == .requestingPermission { discardUnfinished() }
     }
     /// Re-admit explicit capture only; never restart the microphone.
     public func enteredForeground() {
         checkScope()
         foregroundActive = true
+        if let id = pendingLimit {
+            pendingLimit = nil
+            Task { @MainActor [weak self] in _ = try? await self?.stopAndSave(id: id) }
+        }
     }
     /// Sign-out, account or installation switch, revoked scope and owner teardown.
     public func invalidate() {
@@ -385,6 +398,7 @@ public final class NativeIpadVoiceCapture {
     }
 
     private func abandon(_ id: UUID, cause: Failure = .notAuthorized) {
+        if pendingLimit == id { pendingLimit = nil }
         let ending = finalization?.id == id ? finalization : nil
         if let ending {
             finalization = nil

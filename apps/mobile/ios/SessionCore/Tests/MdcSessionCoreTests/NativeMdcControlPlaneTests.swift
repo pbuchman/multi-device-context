@@ -24,6 +24,25 @@ final class NativeMdcControlPlaneTests: XCTestCase {
         XCTAssertEqual(proof.deviceId, deviceId)
     }
 
+    func testNativeWorkspaceSessionNegotiationPreservesLegacyRequestAndVerifiesApproval() async throws {
+        let proof = try InstallationProof.enrolled(from: enrollment(), expectedPlatform: "ios")
+        let device = try XCTUnwrap((try JSONSerialization.jsonObject(with: enrollment()) as? [String: Any])?["device"])
+        for workspace in [false, true] {
+            var fields: [String: Any] = ["device": device, "uid": "fixture-owner", "customToken": "fixture-custom"]
+            if workspace { fields["workspace"] = true }
+            let response = try JSONSerialization.data(withJSONObject: fields)
+            let api = try NativeMdcControlPlane(origin: origin) { request in
+                XCTAssertEqual(request.url?.path, "/api/session")
+                XCTAssertEqual(request.value(forHTTPHeaderField: "x-mdc-ios-workspace"), workspace ? "1" : nil)
+                let body = try JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: String]
+                XCTAssertEqual(body, ["deviceId": proof.deviceId, "credential": proof.credential])
+                return .init(status: 200, body: response)
+            }
+            let result = try await api.exchange(owner: "fixture-owner", proof: proof, bearer: "fixture-bearer", workspace: workspace)
+            XCTAssertEqual(result.workspace, workspace ? true : nil)
+        }
+    }
+
     func testForbiddenExistingProofDoesNotEnrollAndRejectsCredentialBearingOrigin() async throws {
         let proof = try InstallationProof.enrolled(from: enrollment(), expectedPlatform: "ios")
         let api = try NativeMdcControlPlane(origin: origin) { request in

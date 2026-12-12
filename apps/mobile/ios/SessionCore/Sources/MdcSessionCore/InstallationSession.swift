@@ -74,6 +74,7 @@ public struct InstallationSessionResult: Decodable, Equatable, Sendable {
     public let uid: String
     public let customToken: String
     public let device: InstallationDevice
+    public let workspace: Bool?
 
     public static func validate(_ data: Data, owner: String, proof: InstallationProof) throws -> Self {
         guard !owner.isEmpty,

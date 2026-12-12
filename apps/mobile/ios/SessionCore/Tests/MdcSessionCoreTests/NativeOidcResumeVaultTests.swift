@@ -24,6 +24,27 @@ final class NativeOidcResumeVaultTests: XCTestCase {
         XCTAssertNil(try fixture.beginRotation())
     }
 
+    func testWorkspaceDoesNotResumeOrReplaceLegacyCredential() throws {
+        let store = OidcResumeFixtureStore()
+        let legacy = try settings(store)
+        let device = "11111111-1111-4111-8111-111111111111"
+        try legacy.saveVerified(fixtureTokens("legacy-refresh"), deviceID: device)
+        let id = NativeIpadSessionCoordinator.installationNamespace("fixture-installation", workspace: true)
+        let workspace = try NativeOidcResumeVault(origin: "https://mdc.example.test", issuer: "https://id.example.test/",
+                                                  clientID: "ios-fixture", installation: id, store: store)
+        XCTAssertFalse(try workspace.hasSelection())
+        try workspace.saveVerified(fixtureTokens("workspace-refresh"), deviceID: device)
+        XCTAssertEqual(try workspace.beginRotation()?.tokens.refreshToken, "workspace-refresh")
+        XCTAssertEqual(try legacy.beginRotation()?.tokens.refreshToken, "legacy-refresh")
+        let fixture = ["https://mdc.example.test", "https://id.example.test/", "ios-fixture", "owner"]
+        let pilotProof = try NativeInstallationVault.Scope(origin: fixture[0], issuer: fixture[1],
+            clientID: fixture[2], owner: fixture[3], installation: "fixture-installation")
+        let workspaceProof = try NativeInstallationVault.Scope(origin: fixture[0], issuer: fixture[1],
+            clientID: fixture[2], owner: fixture[3], installation: id)
+        try store.write(Data("pilot-proof".utf8), to: pilotProof)
+        XCTAssertNil(try store.read(workspaceProof))
+    }
+
     private func settings(_ store: OidcResumeFixtureStore) throws -> NativeOidcResumeVault {
         try .init(origin: "https://mdc.example.test", issuer: "https://id.example.test/",
                   clientID: "ios-fixture", installation: "fixture-installation", store: store)
