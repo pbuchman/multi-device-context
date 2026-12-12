@@ -18,7 +18,7 @@ final class NativeAuthorizationTests: XCTestCase {
         XCTAssertEqual(parameters["connection"], "google-oauth2")
         XCTAssertEqual(parameters["redirect_uri"], callback.absoluteString)
         XCTAssertEqual(parameters["code_challenge_method"], "S256")
-        XCTAssertEqual(parameters["scope"], "openid offline_access")
+        XCTAssertEqual(parameters["scope"], "openid profile email offline_access")
         XCTAssertNil(parameters["code_verifier"])
         XCTAssertNil(parameters["client_secret"])
         let grant = try await flow.receive(redirect(state: try XCTUnwrap(parameters["state"])))

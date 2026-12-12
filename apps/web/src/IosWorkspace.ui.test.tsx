@@ -3,7 +3,8 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { IosWorkspace } from "./IosWorkspace.js";
-import { IpadWorkspaceSessionChanged } from "./ios-workspace.js";
+import { IosNativeGate, type IosNativeSessionPort } from "./IosNativeGate.js";
+import { IpadWorkspaceAccountUnavailable, IpadWorkspaceSessionChanged } from "./ios-workspace.js";
 import type { IpadDraft, IpadItem, IpadSnapshot, IpadWorkspacePort } from "./ios-workspace.js";
 
 const chat = "30252a0e-bbfb-4b9e-9887-0b6479c9b056";
@@ -14,12 +15,13 @@ const handle = "30252a0e-bbfb-4b9e-9887-0b6479c9b060";
 const firstCursor = "30252a0e-bbfb-4b9e-9887-0b6479c9b061";
 const secondCursor = "30252a0e-bbfb-4b9e-9887-0b6479c9b062";
 const device = { id: ios, name: "Test iPad", access: "own" } as const;
+const account = { name: "Sam Example", email: "sam@example.com" };
 
 afterEach(cleanup);
 
 function setup({ writes = true, items = [] }: { writes?: boolean; items?: IpadItem[] } = {}) {
   const snapshot: IpadSnapshot = {
-    online: true, device, writesEnabled: writes, pendingCount: 0,
+    online: true, account, device, writesEnabled: writes, pendingCount: 0,
     contexts: [{ id: chat, title: "Work notes", createdAt: 1, updatedAt: 2, syncState: "synced" },
       { id: otherChat, title: "Ideas", createdAt: 3, updatedAt: 4, syncState: "synced" }],
   };
@@ -51,6 +53,109 @@ function setup({ writes = true, items = [] }: { writes?: boolean; items?: IpadIt
   const user = userEvent.setup();
   return { port, controls, user, snapshot, draftStore };
 }
+
+it("shows the Google account in the sidebar and settings and labels the iPad separately", async () => {
+  const { port, controls, user, snapshot } = setup();
+  render(<IosWorkspace port={port} controls={controls} />);
+  const footer = await screen.findByRole("button", { name: "Open settings" });
+  expect(within(footer).getByText(account.name)).toBeTruthy();
+  expect(within(footer).getByText(account.email)).toBeTruthy();
+  expect(within(footer).queryByText(device.name)).toBeNull();
+  await user.click(footer);
+  const settings = screen.getByRole("dialog", { name: "Settings" });
+  expect(within(settings).getByText(account.name)).toBeTruthy();
+  expect(within(settings).getByText(account.email)).toBeTruthy();
+  expect(within(settings).getByText("Device name").textContent).toBe(`Device name${device.name}`);
+  port.snapshot.mockResolvedValue({ ...snapshot, device: { ...device, name: "Renamed iPad" } });
+  await user.click(within(settings).getByRole("button", { name: "Rename device" }));
+  const input = within(settings).getByRole("textbox", { name: "Device name" });
+  await user.clear(input);
+  await user.type(input, "Renamed iPad");
+  await user.click(within(settings).getByRole("button", { name: "Save device name" }));
+  expect(await within(settings).findByText("Renamed iPad")).toBeTruthy();
+  expect(within(settings).getByText(account.name)).toBeTruthy();
+  expect(within(footer).getByText(account.email)).toBeTruthy();
+});
+
+it("removes the previous account and chats when a refreshed profile cannot be verified", async () => {
+  const { port, controls, user } = setup();
+  let finishSave!: () => void;
+  port.saveDraft.mockImplementationOnce(() => new Promise(resolve => { finishSave = resolve; }));
+  render(<IosWorkspace port={port} controls={controls} />);
+  expect(await screen.findByText(account.name)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Work notes" })).toBeTruthy();
+  const editor = await screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Message to yourself" });
+  await waitFor(() => expect(editor.disabled).toBe(false));
+  await user.type(editor, "Previous account draft");
+  expect(port.saveDraft).toHaveBeenCalledOnce();
+  port.snapshot.mockRejectedValue(new IpadWorkspaceAccountUnavailable());
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  const login = await screen.findByRole("button", { name: "Continue with Google" });
+  expect(screen.queryByText(account.name)).toBeNull();
+  expect(screen.queryByText(account.email)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Work notes" })).toBeNull();
+  expect(screen.queryByDisplayValue("Previous account draft")).toBeNull();
+  await act(async () => { finishSave(); });
+  expect(port.saveDraft).toHaveBeenCalledOnce();
+  await user.click(login);
+  expect(controls.switchAccount).toHaveBeenCalledOnce();
+});
+
+it("returns to the latest chats and drops the open timeline and draft when the account on the same device changes", async () => {
+  const item: IpadItem = { id: itemId, contextId: chat, createdAt: 5, device, ready: true, shareable: false, syncState: "synced",
+    content: { kind: "text", text: "Previous account message" } };
+  const { port, controls, user, snapshot, draftStore } = setup({ items: [item] });
+  draftStore.set(chat, { text: "Previous account draft", code: false });
+  port.snapshot.mockResolvedValue({ ...snapshot, limited: true, next: firstCursor });
+  render(<IosWorkspace port={port} controls={controls} />);
+  await user.click(await screen.findByRole("button", { name: "Work notes" }));
+  expect(await screen.findByText("Previous account message")).toBeTruthy();
+  expect(await screen.findByDisplayValue("Previous account draft")).toBeTruthy();
+  const nextAccount = { ...snapshot, account: { name: "Alex Example" }, contexts: [] };
+  port.snapshot.mockImplementation(async before => before ? { ...nextAccount, contexts: snapshot.contexts } : nextAccount);
+  await user.click(screen.getByRole("button", { name: "Older chats" }));
+  expect(await screen.findByText("Alex Example")).toBeTruthy();
+  expect(port.snapshot).toHaveBeenLastCalledWith();
+  expect(screen.queryByText(account.name)).toBeNull();
+  expect(screen.queryByText("Previous account message")).toBeNull();
+  expect(screen.queryByDisplayValue("Previous account draft")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Work notes" })).toBeNull();
+});
+
+it.each(["Switch account", "Sign out"] as const)("clears the workspace immediately on %s and keeps it cleared through a pending session read", async action => {
+  const { port, user, snapshot } = setup();
+  const ready = { phase: "ready", workspace: true } as const;
+  const signedOut = { phase: "signedOut", workspace: true } as const;
+  const session: IosNativeSessionPort = {
+    read: vi.fn(async () => ready),
+    signIn: vi.fn(async () => {
+      port.snapshot.mockResolvedValue({ ...snapshot, account: { name: "Alex Example" }, contexts: [] });
+      return ready;
+    }),
+    signOut: vi.fn(async () => signedOut),
+  };
+  render(<IosNativeGate port={session} readyWorkspace={controls => <IosWorkspace port={port} controls={controls} />} />);
+  await user.click(await screen.findByRole("button", { name: "Open settings" }));
+  await user.click(screen.getByRole("button", { name: `${action}…` }));
+  const confirmation = await screen.findByRole("dialog", { name: `${action}?` });
+  let resolve!: (value: typeof ready) => void;
+  vi.mocked(session.read).mockImplementationOnce(() => new Promise(value => { resolve = value; }));
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(session.read).toHaveBeenCalledTimes(2);
+  await user.click(within(confirmation).getByRole("button", { name: action }));
+  expect(screen.queryByText(account.name)).toBeNull();
+  expect(screen.queryByText(account.email)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Work notes" })).toBeNull();
+  await act(async () => { resolve(ready); });
+  if (action === "Switch account") {
+    expect(session.signIn).toHaveBeenCalledWith({ selectAccount: true });
+    expect(await screen.findByText("Alex Example")).toBeTruthy();
+  } else {
+    expect(session.signOut).toHaveBeenCalledOnce();
+    expect(await screen.findByRole("button", { name: "Continue with Google" })).toBeTruthy();
+  }
+  expect(screen.queryByText(account.name)).toBeNull();
+});
 
 it("keeps a native-restored code draft bound to its chat and reuses a send identity after an uncertain acknowledgment", async () => {
   const { port, controls, user, draftStore } = setup();

@@ -137,6 +137,11 @@ final class MdcIosBootstrap: NSObject, WKScriptMessageHandlerWithReply {
 
     private func phasePayload() -> [String: Any] {
         var payload: [String: Any] = ["protocolVersion": 1, "phase": coordinator?.phase.rawValue ?? "unavailable"]
+        if let workspace {
+            payload["phase"] = workspace.phaseText
+            payload["workspace"] = true
+            return payload
+        }
         if coordinator?.hasAttachmentSharing == true { payload["attachmentSharing"] = true }
         if coordinator?.hasLiveSync == true { payload["liveSync"] = true }
         if Self.workspaceEnabled { payload["workspace"] = true }
@@ -156,6 +161,10 @@ final class MdcIosBootstrap: NSObject, WKScriptMessageHandlerWithReply {
               MdcBundledDocument.allows(frame.request.url), MdcBundledDocument.allows(message.webView?.url),
               let request = message.body as? [String: Any], let operation = request["operation"] as? String else {
             replyHandler(nil, "The iPad app bridge is unavailable.")
+            return
+        }
+        if Self.workspaceEnabled && !["workspace", "enableWrites", "bootstrap", "status", "signOut", "signIn"].contains(operation) {
+            replyHandler(nil, "Use the authenticated workspace.")
             return
         }
         switch operation {

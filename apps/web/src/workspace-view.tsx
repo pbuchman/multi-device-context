@@ -79,7 +79,7 @@ function originStyle(origin: ContextOrigin | undefined): CSSProperties | undefin
 
 export function ChatSidebar({ elementRef, compact, open, contexts, origins = EMPTY_ORIGINS, selectedId, search, onSearch, onSelect, onNew, onClose, onOptions, onContextMenu, onSettings, onRefresh, refreshing, blocked, navigationBlocked, name, email, avatarUrl, listNotice, listControls }: {
   elementRef: RefObject<HTMLElement | null>; compact: boolean; open: boolean; contexts: ContextRecord[]; origins?: ReadonlyMap<string, ContextOrigin>; selectedId: string; search: string; onSearch(value: string): void;
-  onSelect(id: string): void; onNew(): void; onClose(): void; onOptions(context: ContextRecord, opener: HTMLElement): void; onContextMenu(context: ContextRecord, anchor: { x: number; y: number }, opener: HTMLElement): void; onSettings(): void; onRefresh(): void; refreshing: boolean; blocked: boolean; navigationBlocked?: boolean; name: string; email?: string | undefined; avatarUrl?: string | undefined;
+  onSelect(id: string): void; onNew(): void; onClose(): void; onOptions(context: ContextRecord, opener: HTMLElement): void; onContextMenu(context: ContextRecord, anchor: { x: number; y: number }, opener: HTMLElement): void; onSettings(): void; onRefresh(): void; refreshing: boolean; blocked: boolean; navigationBlocked?: boolean; name: string; email?: string | null | undefined; avatarUrl?: string | undefined;
   listNotice?: string;
   listControls?: ReactNode;
 }) {
@@ -97,7 +97,7 @@ export function ChatSidebar({ elementRef, compact, open, contexts, origins = EMP
         <ContextOptionsButton context={context} sourceLabel={contextSourceLabel(context, origins)} blocked={blocked} onOptions={onOptions} />
       </div>) : <p className="no-results">No chats match this title. Clear your search to see all chats.</p>}</nav>
     </div>
-    <div className="sidebar-footer"><button type="button" className="account" aria-label="Open settings" onClick={onSettings} disabled={blocked}><AccountAvatar name={name} avatarUrl={avatarUrl} /><span className="account-details"><span title={name}>{name}</span><small title={email}>{email ?? "Account details unavailable"}</small></span><WorkspaceIcon name="settings" /></button></div>
+    <div className="sidebar-footer"><button type="button" className="account" aria-label="Open settings" onClick={onSettings} disabled={blocked}><AccountAvatar name={name} avatarUrl={avatarUrl} /><span className="account-details"><span title={name}>{name}</span>{email === null ? null : <small title={email}>{email ?? "Account details unavailable"}</small>}</span><WorkspaceIcon name="settings" /></button></div>
   </aside>;
 }
 

@@ -5,6 +5,119 @@ import XCTest
 
 @MainActor
 final class NativeIpadSessionCoordinatorTests: XCTestCase {
+    func testInteractiveWorkspaceAccountPersistsAcrossRefreshAndClearsWhenSwitchStarts() async throws {
+        let account = try XCTUnwrap(NativeIpadWorkspaceAccount(name: "Fixture Person", verifiedEmail: "fixture@example.test"))
+        let fixture = try await fixture(failFirstConfig: false, workspaceEnabled: true, interactiveAccount: account)
+        let coordinator = fixture.coordinator
+        XCTAssertNil(coordinator.workspaceAccount)
+        XCTAssertNil(coordinator.workspaceOwnerFingerprint)
+
+        try await coordinator.signIn { url in
+            XCTAssertEqual(coordinator.phase, .working)
+            XCTAssertNil(coordinator.workspaceAccount)
+            XCTAssertNil(coordinator.workspaceOwnerFingerprint)
+            return try await fixture.network.authorize(url)
+        }
+        XCTAssertEqual(coordinator.phase, .ready)
+        XCTAssertEqual(coordinator.workspaceAccount, account)
+        let fingerprint = "84e31c195a3ca1eb7b4b427b2aa89b8516229b7d4b682f5d7c5f9d863d69860c"
+        XCTAssertEqual(coordinator.workspaceOwnerFingerprint, fingerprint)
+        XCTAssertNil(coordinator.workspaceScope, "Account display is available before workspace access is approved")
+
+        await coordinator.resumeIfNeeded(force: true)
+        XCTAssertEqual(coordinator.workspaceAccount, account)
+        XCTAssertEqual(coordinator.workspaceOwnerFingerprint, fingerprint)
+        let userInfoRequests = await fixture.network.userInfoRequests
+        XCTAssertEqual(userInfoRequests, 0)
+
+        do {
+            try await coordinator.signIn(selectAccount: true) { _ in
+                XCTAssertEqual(coordinator.phase, .working)
+                XCTAssertNil(coordinator.workspaceAccount)
+                XCTAssertNil(coordinator.workspaceOwnerFingerprint)
+                throw CancellationError()
+            }
+            XCTFail("Cancelled account switch succeeded")
+        } catch { XCTAssertTrue(error is CancellationError) }
+        XCTAssertEqual(coordinator.phase, .signedOut)
+        XCTAssertNil(coordinator.workspaceAccount)
+        XCTAssertNil(coordinator.workspaceOwnerFingerprint)
+    }
+
+    func testInteractiveWorkspaceSignInRequiresUsableProfileBeforeInstallation() async throws {
+        let fixture = try await fixture(failFirstConfig: false, workspaceEnabled: true)
+        do {
+            try await fixture.coordinator.signIn { try await fixture.network.authorize($0) }
+            XCTFail("Workspace sign-in accepted an ID token without a usable profile")
+        } catch { XCTAssertEqual(error as? NativeIDTokenError, .invalidClaims) }
+        XCTAssertEqual(fixture.coordinator.phase, .signedOut)
+        XCTAssertEqual(fixture.coordinator.lastSignInFailure, "oidc.verification-failed")
+        XCTAssertNil(fixture.coordinator.workspaceAccount)
+        XCTAssertNil(fixture.coordinator.workspaceOwnerFingerprint)
+        XCTAssertFalse(try fixture.vault.hasSelection())
+    }
+
+    func testLegacyAccountMigrationFetchesMatchingUserInfoAndPersistsDisplay() async throws {
+        let fixture = try await fixture(failFirstConfig: false, workspaceEnabled: true)
+        let coordinator = fixture.coordinator
+        let fingerprint = "84e31c195a3ca1eb7b4b427b2aa89b8516229b7d4b682f5d7c5f9d863d69860c"
+        let name = "Fixture Person"
+        let email = "fixture@example.test"
+        XCTAssertNil(coordinator.workspaceAccount)
+
+        await coordinator.resumeIfNeeded()
+        XCTAssertEqual(coordinator.phase, .ready)
+        XCTAssertEqual(coordinator.workspaceOwnerFingerprint, fingerprint)
+        XCTAssertEqual(coordinator.workspaceAccount?.name, name)
+        XCTAssertEqual(coordinator.workspaceAccount?.email, email)
+        await coordinator.resumeIfNeeded(force: true)
+        XCTAssertEqual(coordinator.workspaceAccount?.name, name)
+        XCTAssertEqual(coordinator.workspaceAccount?.email, email)
+        let userInfoRequests = await fixture.network.userInfoRequests
+        XCTAssertEqual(userInfoRequests, 1)
+        let pending = try XCTUnwrap(fixture.vault.beginRotation())
+        XCTAssertEqual(pending.tokens.identity.workspaceAccount, coordinator.workspaceAccount)
+        XCTAssertEqual(pending.tokens.refreshToken, "fixture-new-refresh-2")
+
+        try coordinator.signOut()
+        XCTAssertNil(coordinator.workspaceAccount)
+        XCTAssertNil(coordinator.workspaceOwnerFingerprint)
+    }
+
+    func testLegacyAccountWithoutUsableMatchingUserInfoRequiresInteractiveSignIn() async throws {
+        let cases = [
+            (200, #"{"sub":"google-oauth2|different","name":"Fixture"}"#, "profile.verification-failed"),
+            (200, #"{"sub":"google-oauth2|different","sub":"google-oauth2|synthetic","name":"Fixture"}"#, "profile.verification-failed"),
+            (200, #"{"sub":"google-oauth2|synthetic","email":"fixture@example.test","email_verified":false}"#, "profile.verification-failed"),
+            (302, #"{"sub":"google-oauth2|synthetic","name":"Fixture"}"#, "profile.reauthenticate"),
+        ]
+        for (status, json, reason) in cases {
+            let response = NativeMdcControlPlane.Response(status: status, body: Data(json.utf8), mimeType: "application/json")
+            let fixture = try await fixture(failFirstConfig: false, workspaceEnabled: true, userInfo: response)
+            let coordinator = fixture.coordinator
+            await coordinator.resumeIfNeeded()
+            XCTAssertEqual(coordinator.phase, .signedOut)
+            XCTAssertEqual(coordinator.lastSignInFailure, reason)
+            XCTAssertNil(coordinator.workspaceAccount)
+            XCTAssertNil(coordinator.workspaceOwnerFingerprint)
+            XCTAssertFalse(try fixture.vault.hasSelection())
+        }
+    }
+
+    func testWorkspaceProfileRequiresMatchingFirebaseGrant() async throws {
+        let account = try XCTUnwrap(NativeIpadWorkspaceAccount(name: "Fixture", verifiedEmail: nil))
+        let fixture = try await fixture(failFirstConfig: false, workspaceEnabled: true, interactiveAccount: account)
+        fixture.sdk.grant = .init(uid: "different-owner", mdcDeviceId: fixture.sdk.grant.mdcDeviceId)
+        do {
+            try await fixture.coordinator.signIn { try await fixture.network.authorize($0) }
+            XCTFail("Workspace sign-in accepted a different Firebase owner")
+        } catch { XCTAssertEqual(error as? InstallationSessionError, .invalidSession) }
+        XCTAssertEqual(fixture.coordinator.phase, .signedOut)
+        XCTAssertNil(fixture.coordinator.workspaceAccount)
+        XCTAssertNil(fixture.coordinator.workspaceOwnerFingerprint)
+        XCTAssertFalse(try fixture.vault.hasSelection())
+    }
+
     func testInteractiveFailureRetainsOnlyStaticCodeAndPreservesOriginalError() async throws {
         let fixture = try await fixture(failFirstConfig: false)
         let original = NSError(domain: "fixture-account-and-callback-data", code: 123_456,
@@ -418,7 +531,10 @@ final class NativeIpadSessionCoordinatorTests: XCTestCase {
         return scratch
     }
 
-    private func fixture(failFirstConfig: Bool, writesEnabled: Bool = false, attachmentDownloader: NativeAttachmentDownload? = nil, liveEnabled: Bool = false) async throws -> Fixture {
+    private func fixture(failFirstConfig: Bool, writesEnabled: Bool = false, attachmentDownloader: NativeAttachmentDownload? = nil,
+                         liveEnabled: Bool = false, workspaceEnabled: Bool = false,
+                         interactiveAccount: NativeIpadWorkspaceAccount? = nil,
+                         userInfo: NativeMdcControlPlane.Response? = nil) async throws -> Fixture {
         let issuer = URL(string: "https://id.example.test/")!
         let origin = URL(string: "https://mdc.example.test")!
         let redirect = URL(string: "com.multidevicecontext.ipad://id.example.test/ios/com.multidevicecontext.ipad/callback")!
@@ -429,11 +545,11 @@ final class NativeIpadSessionCoordinatorTests: XCTestCase {
             .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "+", with: "-")
         let tokens = NativeVerifiedOidcTokens(identity: .init(issuer: issuer, subject: subject, mdcUID: uid),
             accessToken: "fixture-bearer", refreshToken: "fixture-refresh", expiresAt: .distantFuture, clientID: "ios-fixture")
-        let network = IpadFixtureNetwork(failFirstConfig: failFirstConfig, uid: uid, deviceID: id)
+        let network = IpadFixtureNetwork(failFirstConfig: failFirstConfig, uid: uid, deviceID: id,
+                                         interactiveAccount: interactiveAccount, userInfo: userInfo)
         let control = try NativeMdcControlPlane(origin: origin) { try await network.respond($0) }
-        let exchange = NativeOidcTokenExchange(transport: { try await network.respond($0) }) { _, _ in
-            XCTFail("Restore does not decode or activate a new unsigned identity")
-            throw URLError(.badServerResponse)
+        let exchange = NativeOidcTokenExchange(transport: { try await network.respond($0) }) { token, expectedIssuer in
+            try await network.verifiedClaims(token, issuer: expectedIssuer)
         }
         let store = IpadFixtureStore()
         let scope = try NativeInstallationVault.Scope(origin: origin.absoluteString, issuer: issuer.absoluteString,
@@ -458,7 +574,8 @@ final class NativeIpadSessionCoordinatorTests: XCTestCase {
             resumeVault: vault, expectedDomain: "id.example.test", expectedClientID: "ios-fixture",
             expectedAudience: origin.absoluteString + "/api", expectedRedirect: redirect, installationID: "fixture-installation",
             firebase: firebase, data: data, writeDriver: nil, attachmentDownloader: attachmentDownloader, liveDriver: liveEnabled ? sdk : nil,
-            fixtureWriter: writer, liveInvalidation: .init(heartbeat: .milliseconds(50), freshness: .seconds(2), debounce: .milliseconds(5)), now: { clock.now })
+            fixtureWriter: writer, liveInvalidation: .init(heartbeat: .milliseconds(50), freshness: .seconds(2), debounce: .milliseconds(5)),
+            workspaceEnabled: workspaceEnabled, now: { clock.now })
         return .init(coordinator: coordinator, sdk: sdk, vault: vault, network: network, clock: clock)
     }
 
@@ -478,19 +595,58 @@ private actor IpadFixtureNetwork {
     nonisolated let enrollment: Data
     let exchanged: Data
     let device: Data
+    let interactiveAccount: NativeIpadWorkspaceAccount?
+    let userInfo: NativeMdcControlPlane.Response
+    var nonce: String?
     var configCount = 0
     var refreshCount = 0
     var enrollCount = 0
     var denied = false
     var versionChanged = false
+    var deviceVerified = false
+    var userInfoRequests = 0
 
-    init(failFirstConfig: Bool, uid: String, deviceID: String) {
+    init(failFirstConfig: Bool, uid: String, deviceID: String, interactiveAccount: NativeIpadWorkspaceAccount?,
+         userInfo: NativeMdcControlPlane.Response?) {
         self.failFirstConfig = failFirstConfig
+        self.interactiveAccount = interactiveAccount
+        let json = #"{"sub":"google-oauth2|synthetic","name":"Fixture Person","email":"fixture@example.test","email_verified":true}"#
+        self.userInfo = userInfo ?? .init(status: 200, body: Data(json.utf8), mimeType: "application/json")
         let record: [String: Any] = ["id": deviceID, "name": "iPad", "platform": "ios", "mode": "own",
                                      "version": 1, "createdAt": 1, "updatedAt": 1]
         enrollment = try! JSONSerialization.data(withJSONObject: ["device": record, "credential": String(repeating: "A", count: 43)])
         exchanged = try! JSONSerialization.data(withJSONObject: ["uid": uid, "device": record, "customToken": "fixture-custom"])
         device = try! JSONSerialization.data(withJSONObject: record)
+    }
+
+    func authorize(_ url: URL) throws -> URL {
+        let items = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+        nonce = try XCTUnwrap(items.first { $0.name == "nonce" }?.value)
+        let redirect = try XCTUnwrap(items.first { $0.name == "redirect_uri" }?.value)
+        let state = try XCTUnwrap(items.first { $0.name == "state" }?.value)
+        var callback = try XCTUnwrap(URLComponents(string: redirect))
+        callback.queryItems = [.init(name: "state", value: state), .init(name: "code", value: "fixture-code")]
+        return try XCTUnwrap(callback.url)
+    }
+
+    func verifiedClaims(_ token: String, issuer: URL) throws -> SignatureVerifiedNativeIDToken {
+        guard token == "fixture.signed.token", let nonce else {
+            XCTFail("Restore must not decode or activate a new ID-token identity")
+            throw URLError(.badServerResponse)
+        }
+        let now = Date().timeIntervalSince1970
+        var claims: [String: Any] = [
+            "iss": issuer.absoluteString, "aud": "ios-fixture", "nonce": nonce, "sub": "google-oauth2|synthetic",
+            "iat": now - 20, "exp": now + 300,
+        ]
+        if let interactiveAccount {
+            claims["name"] = interactiveAccount.name
+            if let email = interactiveAccount.email {
+                claims["email"] = email
+                claims["email_verified"] = true
+            }
+        }
+        return .init(issuer: issuer, algorithm: "RS256", keyID: "test", payload: try JSONSerialization.data(withJSONObject: claims))
     }
 
     func respond(_ request: URLRequest) throws -> NativeMdcControlPlane.Response {
@@ -500,14 +656,32 @@ private actor IpadFixtureNetwork {
             if failFirstConfig && configCount == 1 { return .init(status: 503, body: Data()) }
             return .init(status: 200, body: Data(#"{"auth0":{"domain":"id.example.test","audience":"https://mdc.example.test/api","clientId":"ios-fixture","connection":"google-oauth2"},"redirectUri":"com.multidevicecontext.ipad://id.example.test/ios/com.multidevicecontext.ipad/callback"}"#.utf8))
         case "/oauth/token":
+            let form = String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self)
+            if form.contains("grant_type=authorization_code") {
+                let response = #"{"token_type":"Bearer","access_token":"fixture-bearer","refresh_token":"fixture-refresh","id_token":"fixture.signed.token","expires_in":300}"#
+                return .init(status: 200, body: Data(response.utf8))
+            }
+            let expectedRefresh = refreshCount == 0 ? "fixture-refresh" : "fixture-new-refresh-\(refreshCount)"
+            XCTAssertTrue(form.split(separator: "&").contains { $0 == "refresh_token=" + expectedRefresh })
             refreshCount += 1
             return .init(status: 200, body: try JSONSerialization.data(withJSONObject: [
                 "token_type": "Bearer", "access_token": "fixture-new-bearer",
                 "refresh_token": "fixture-new-refresh-\(refreshCount)", "expires_in": 300,
+                "id_token": "unverified.refresh.token",
             ]))
+        case "/userinfo":
+            userInfoRequests += 1
+            XCTAssertTrue(deviceVerified)
+            XCTAssertEqual(request.url?.absoluteString, "https://id.example.test/userinfo")
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture-new-bearer")
+            XCTAssertFalse(request.httpShouldHandleCookies)
+            XCTAssertNil(request.httpBody)
+            return userInfo
         case "/api/session": return .init(status: 200, body: exchanged)
         case "/api/device":
             if denied { return .init(status: 403, body: Data()) }
+            deviceVerified = true
             if versionChanged, var payload = try JSONSerialization.jsonObject(with: device) as? [String: Any] {
                 payload["version"] = 2
                 return .init(status: 200, body: try JSONSerialization.data(withJSONObject: payload))
@@ -540,7 +714,7 @@ private actor IpadFixtureNetwork {
 }
 
 @MainActor private final class IpadFixtureSDK: NativeFirebaseAuthDriver, NativeFirebaseDataDriver, NativeFirebaseWriteDriver, NativeIpadLiveDriver {
-    let grant: FirebaseVerifiedGrant
+    var grant: FirebaseVerifiedGrant
     var readWillReturn: (() -> Void)?
     var writeObservations = 0
     var liveParentAllowed = true

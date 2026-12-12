@@ -1,10 +1,11 @@
 import { comparePinnedContexts, ContentSchema } from "@mdc/contracts";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { AccountAvatar } from "./account-avatar.js";
 import { ChatContextMenu, type ChatMenuAnchor } from "./chat-context-menu.js";
 import { DeviceNameEditor } from "./device-name-editor.js";
 import { enableIosNativeWorkspaceWrites } from "./ios.js";
 import { useIpadDrafts } from "./ios-workspace-drafts.js";
-import { IpadWorkspaceSessionChanged, iosWorkspacePort, type IpadCapture, type IpadDevice, type IpadDiagnostics, type IpadImport, type IpadImportSource, type IpadItem, type IpadPageInfo, type IpadSnapshot, type IpadTarget, type IpadTimeline, type IpadWorkspacePort } from "./ios-workspace.js";
+import { IpadWorkspaceAccountUnavailable, IpadWorkspaceSessionChanged, iosWorkspacePort, type IpadCapture, type IpadDiagnostics, type IpadImport, type IpadImportSource, type IpadItem, type IpadPageInfo, type IpadSnapshot, type IpadTarget, type IpadTimeline, type IpadWorkspacePort } from "./ios-workspace.js";
 import { dayLabel } from "./media.js";
 import type { ContextRecord } from "./model.js";
 import { SidebarResize } from "./sidebar-resize.js";
@@ -33,7 +34,8 @@ type Theme = "system" | "light" | "dark";
 type DraftIntent = { key: string; text: string; code: boolean; target: IpadTarget };
 
 const titleForText = (text: string) => Array.from(text.trim().split(/\s+/).slice(0, 7).join(" ")).slice(0, 80).join("") || "New chat";
-const deviceScope = (device: IpadDevice) => `${device.id}:${device.access}:${device.version ?? ""}`;
+const workspaceScope = ({ account, device }: IpadSnapshot) =>
+  JSON.stringify([device.id, device.access, device.version, account.name, account.email]);
 const targetFor = (context: ContextRecord | undefined, title: string): IpadTarget => ({
   contextId: context?.id ?? crypto.randomUUID(), itemId: crypto.randomUUID(), title: context?.title ?? title, createsContext: !context,
 });
@@ -89,6 +91,7 @@ export function IosWorkspace({ port = iosWorkspacePort, controls, enableWrites =
   const [chatPageError, setChatPageError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [stale, setStale] = useState(false);
+  const [accountUnavailable, setAccountUnavailable] = useState(false);
   const page = useRef(latestPage);
   const scope = useRef<string | undefined>(undefined);
   const request = useRef<Promise<void> | undefined>(undefined);
@@ -110,7 +113,7 @@ export function IosWorkspace({ port = iosWorkspacePort, controls, enableWrites =
     const next = (before ? port.snapshot(before) : port.snapshot()).then(async value => {
       if (life.current !== generation) return;
       let acceptedPage = target;
-      const currentScope = deviceScope(value.device);
+      const currentScope = workspaceScope(value);
       if (before && scope.current !== currentScope) {
         // A cursor belongs to the access scope that issued it.
         setSnapshot(undefined);
@@ -120,15 +123,17 @@ export function IosWorkspace({ port = iosWorkspacePort, controls, enableWrites =
         value = await port.snapshot();
         if (life.current !== generation) return;
       }
-      scope.current = deviceScope(value.device);
+      scope.current = workspaceScope(value);
       page.current = acceptedPage;
       freshUntil.current = performance.now() + 2 * REFRESH_INTERVAL;
-      setChatPath(acceptedPage); setSnapshot({ ...value }); setStale(false);
+      setChatPath(acceptedPage); setSnapshot({ ...value }); setStale(false); setAccountUnavailable(false);
     }).catch((error: unknown) => {
       if (life.current !== generation) return;
       if (error instanceof IpadWorkspaceSessionChanged) {
         page.current = latestPage;
         scope.current = undefined;
+        freshUntil.current = 0;
+        if (error instanceof IpadWorkspaceAccountUnavailable) setAccountUnavailable(true);
         setChatPath(latestPage);
         setStale(true);
         setSnapshot(undefined);
@@ -187,12 +192,13 @@ export function IosWorkspace({ port = iosWorkspacePort, controls, enableWrites =
   if (!snapshot) return <main className="gate">
     <div className="gate-card" aria-busy={refreshing}>
       <div className="brand gate-brand"><span className="brand-mark"><WorkspaceIcon name="stack" /></span>Multi Device Context</div>
-      <h1>{stale ? "Could not load chats" : "Loading chats"}</h1>
-      {stale ? <><p role="alert">Check your connection and try again.</p><button type="button" className="login-button" disabled={refreshing} onClick={() => void refresh()}>Retry</button></> : <div className="spinner" />}
+      <h1>{accountUnavailable ? "Sign in on this iPad" : stale ? "Could not load chats" : "Loading chats"}</h1>
+      {accountUnavailable ? <><p role="alert">Your Google account details could not be verified. Sign in again to open your chats.</p><button type="button" className="login-button" onClick={controls.switchAccount}>Continue with Google</button></>
+        : stale ? <><p role="alert">Check your connection and try again.</p><button type="button" className="login-button" disabled={refreshing} onClick={() => void refresh()}>Retry</button></> : <div className="spinner" />}
     </div>
   </main>;
 
-  return <Workspace key={deviceScope(snapshot.device)} port={port} controls={controls} enableWrites={enableWrites}
+  return <Workspace key={workspaceScope(snapshot)} port={port} controls={controls} enableWrites={enableWrites}
     snapshot={snapshot} refreshing={refreshing} stale={stale} refresh={refresh} invalidate={invalidate}
     chatPath={chatPath} navigateChats={navigateChats} chatPageError={chatPageError} />;
 }
@@ -202,7 +208,7 @@ function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, 
   snapshot: IpadSnapshot; refreshing: boolean; stale: boolean; refresh(): Promise<void>; invalidate(): void;
   chatPath: readonly string[]; navigateChats(path: readonly string[]): Promise<void>; chatPageError: boolean;
 }) {
-  const { contexts, device, online, writesEnabled, pendingCount } = snapshot;
+  const { account, contexts, device, online, writesEnabled, pendingCount } = snapshot;
   const [selectedId, setSelectedId] = useState<string>();
   const [search, setSearch] = useState("");
   const [drawer, setDrawer] = useState(false);
@@ -679,6 +685,7 @@ function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, 
         </>, "Saved drafts and pending changes stay on this iPad under this account.");
       }
       case "settings": return modal("Settings", <>
+        <div className="profile-row"><AccountAvatar name={account.name} large /><span><strong>{account.name}</strong>{account.email ? <small>{account.email}</small> : null}</span></div>
         <DeviceNameEditor name={device.name} disabled={busy || stale || !online} onSave={async name => { await port.renameDevice(name); await refresh(); return name; }} />
         <label className="setting-row"><span>Appearance</span><select value={theme} onChange={event => setTheme(event.target.value as Theme)}>
           <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
@@ -711,7 +718,7 @@ function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, 
         onSearch={setSearch} onSelect={select} onNew={() => select()} onClose={() => closeDrawer(true)} onOptions={(row, opener) => {
           const rect = opener.getBoundingClientRect(); openContextMenu(row, { x: rect.right, y: rect.bottom }, opener);
         }} onContextMenu={openContextMenu} onSettings={() => show({ kind: "settings" })} onRefresh={() => void refresh()}
-        refreshing={refreshing} blocked={false} name={device.name} email={subtitle}
+        refreshing={refreshing} blocked={false} name={account.name} email={account.email ?? null}
         {...(chatPath.length ? { listNotice: "Showing earlier chats." } : snapshot.limited ? { listNotice: "Showing pinned and recent chats." } : {})}
         listControls={<>
           <HistoryControls subject="chats" page={snapshot} path={chatPath} disabled={refreshing || busy} historicalUnavailable={stale || !online}

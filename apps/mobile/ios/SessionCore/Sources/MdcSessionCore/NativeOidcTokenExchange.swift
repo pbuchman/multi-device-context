@@ -83,6 +83,24 @@ actor NativeOidcTokenExchange {
         return try tokens(response, identity: current.identity, clientID: current.clientID, now: now ?? .now)
     }
 
+    /// Recover display details after the backend and Firebase have accepted the rotated legacy session.
+    func restoreWorkspaceAccount(_ current: NativeVerifiedOidcTokens) async throws -> NativeIpadWorkspaceAccount {
+        try Task.checkCancellation()
+        guard WireToken.safe(current.accessToken, maximum: 32_768) else { throw Failure.invalidResponse }
+        let endpoint = try Self.issuerEndpoint(current.identity.issuer, path: "userinfo")
+        var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.httpMethod = "GET"
+        request.httpShouldHandleCookies = false
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer " + current.accessToken, forHTTPHeaderField: "Authorization")
+        let response = try await transport(request)
+        try Task.checkCancellation()
+        guard response.status == 200, response.mimeType?.lowercased() == "application/json" else {
+            throw Failure.reauthenticate
+        }
+        return try NativeIDTokenBoundary.verifyUserInfo(response.body, subject: current.identity.subject)
+    }
+
     private func tokens(_ wire: WireToken, identity: NativeIDTokenIdentity, clientID: String, now: Date) throws -> NativeVerifiedOidcTokens {
         guard now.timeIntervalSince1970.isFinite else { throw Failure.invalidResponse }
         return NativeVerifiedOidcTokens(identity: identity, accessToken: wire.access_token,
@@ -91,8 +109,7 @@ actor NativeOidcTokenExchange {
     }
 
     private func request(issuer: URL, parameters: [URLQueryItem]) async throws -> WireToken {
-        guard let host = issuer.host, issuer.absoluteString == "https://\(host)/",
-              let endpoint = URL(string: issuer.absoluteString + "oauth/token") else { throw Failure.invalidResponse }
+        let endpoint = try Self.issuerEndpoint(issuer, path: "oauth/token")
         var encoded = URLComponents()
         encoded.queryItems = parameters
         guard let query = encoded.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B") else {
@@ -112,5 +129,11 @@ actor NativeOidcTokenExchange {
               let wire = try? JSONDecoder().decode(WireToken.self, from: result.body),
               wire.valid else { throw Failure.invalidResponse }
         return wire
+    }
+
+    private static func issuerEndpoint(_ issuer: URL, path: String) throws -> URL {
+        guard let host = issuer.host, issuer.absoluteString == "https://\(host)/",
+              let endpoint = URL(string: issuer.absoluteString + path) else { throw Failure.invalidResponse }
+        return endpoint
     }
 }
