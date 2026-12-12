@@ -37,6 +37,9 @@ public final class NativeIpadSessionCoordinator {
     private var writeInFlight = false
     private var installation: InstallationSessionResult?
     private var readInFlight = false
+    private let workspaceEnabled: Bool
+    private var workspaceEpoch = UUID()
+    private var workspaceDevice: InstallationDevice?
     private let expectedDomain: String
     private let expectedClientID: String
     private let expectedAudience: String
@@ -59,7 +62,7 @@ public final class NativeIpadSessionCoordinator {
     public convenience init(origin: URL, issuer: URL, clientID: String, audience: String, redirect: URL,
                 installationID: String, firebase: NativeFirebaseSession, data: NativeFirebaseDataSession,
                 writeDriver: (any NativeFirebaseWriteDriver)? = nil, attachmentDownloader: NativeAttachmentDownload? = nil,
-                liveDriver: (any NativeIpadLiveDriver)? = nil) throws {
+                liveDriver: (any NativeIpadLiveDriver)? = nil, workspaceEnabled: Bool = false) throws {
         guard let domain = issuer.host, issuer.absoluteString == "https://\(domain)/",
               let authorizationOrigin = URL(string: "https://\(domain)") else { throw NativeAuthorizationError.invalidConfiguration }
         _ = try NativeAuthorizationConfiguration(authorizationOrigin: authorizationOrigin, clientID: clientID,
@@ -67,14 +70,20 @@ public final class NativeIpadSessionCoordinator {
         let control = try NativeMdcControlPlane(origin: origin)
         let keys = try NativeOidcIssuerKeys(issuer: issuer)
         let vault = NativeInstallationVault()
+        let scopedInstallation = Self.installationNamespace(installationID, workspace: workspaceEnabled)
         let resumeVault = try NativeOidcResumeVault(origin: origin.absoluteString, issuer: issuer.absoluteString,
-            clientID: clientID, installation: installationID, store: vault)
+            clientID: clientID, installation: scopedInstallation, store: vault)
         let activation = NativeInstallationActivation(control: control, recovery: .init(store: vault), firebase: firebase)
         self.init(control: control,
                   exchanger: NativeOidcTokenExchange { try await keys.verifySignature($0, issuer: $1) },
                   activation: activation, resumeVault: resumeVault, expectedDomain: domain, expectedClientID: clientID,
-                  expectedAudience: audience, expectedRedirect: redirect, installationID: installationID,
-                  firebase: firebase, data: data, writeDriver: writeDriver, attachmentDownloader: attachmentDownloader, liveDriver: liveDriver)
+                  expectedAudience: audience, expectedRedirect: redirect, installationID: scopedInstallation,
+                  firebase: firebase, data: data, writeDriver: writeDriver, attachmentDownloader: attachmentDownloader, liveDriver: liveDriver,
+                  workspaceEnabled: workspaceEnabled)
+    }
+
+    static func installationNamespace(_ id: String, workspace: Bool) -> String {
+        workspace ? "workspace-v1." + id : id
     }
 
     /// Fixture injection stays inside SessionCore; App always uses the
@@ -84,7 +93,7 @@ public final class NativeIpadSessionCoordinator {
          expectedRedirect: URL, installationID: String, firebase: NativeFirebaseSession, data: NativeFirebaseDataSession,
          writeDriver: (any NativeFirebaseWriteDriver)?, attachmentDownloader: NativeAttachmentDownload? = nil,
          liveDriver: (any NativeIpadLiveDriver)? = nil, fixtureWriter: NativeFirebaseWriteSession? = nil,
-         liveInvalidation: NativeIpadLiveInvalidation? = nil, now: @escaping @MainActor () -> Date = { Date() }) {
+         liveInvalidation: NativeIpadLiveInvalidation? = nil, workspaceEnabled: Bool = false, now: @escaping @MainActor () -> Date = { Date() }) {
         self.control = control
         self.exchanger = exchanger
         self.activation = activation
@@ -95,6 +104,7 @@ public final class NativeIpadSessionCoordinator {
         self.liveDriver = liveDriver
         self.live = liveInvalidation ?? NativeIpadLiveInvalidation()
         self.writer = fixtureWriter ?? writeDriver.map { .init(session: firebase, control: control, driver: $0) }
+        self.workspaceEnabled = workspaceEnabled
         self.expectedDomain = expectedDomain
         self.expectedClientID = expectedClientID
         self.expectedAudience = expectedAudience
@@ -133,11 +143,11 @@ public final class NativeIpadSessionCoordinator {
 
     /// Coalesces startup/foreground checks; config-less builds never create
     /// this coordinator. A cleared/absent selection causes no network call.
-    public func resumeIfNeeded() async {
+    public func resumeIfNeeded(force: Bool = false) async {
         if let resumeTask { await resumeTask.value; return }
-        guard !running, !readInFlight, !writeInFlight, attachmentTask == nil else { return }
+        guard !running, !readInFlight, !writeInFlight, attachmentTask == nil, !workspaceInFlight else { return }
         let due = nextRefresh.map { $0 <= now() } ?? false
-        guard !checkedStartup || (phase == .ready && due) else { return }
+        guard !checkedStartup || (phase == .ready && (due || force)) else { return }
         checkedStartup = true
         do {
             guard try resumeVault.hasSelection() else { return }
@@ -190,9 +200,12 @@ public final class NativeIpadSessionCoordinator {
         let scope = try NativeInstallationVault.Scope(origin: control.origin.absoluteString,
             issuer: tokens.identity.issuer.absoluteString, clientID: tokens.clientID,
             owner: tokens.identity.mdcUID, installation: installationID)
-        try await activation.activate(tokens: tokens, scope: scope, deviceName: "iPad", expectedDeviceID: expectedDeviceID) { [self] installation, device in
+        try await activation.activate(tokens: tokens, scope: scope, deviceName: "iPad", expectedDeviceID: expectedDeviceID,
+                                      workspace: workspaceEnabled) { [self] installation, device in
             discardStaleDeliveredAttachments(for: device)
             try data.activate(installation: installation, verifiedDevice: device)
+            updateWorkspaceDevice(device)
+            if installation.workspace != true { workspaceEpoch = UUID() }
             self.installation = installation
         }
         try require(attempt)
@@ -208,6 +221,8 @@ public final class NativeIpadSessionCoordinator {
     public func signOut() throws {
         generation = UUID()
         principalEpoch = UUID()
+        workspaceEpoch = UUID()
+        workspaceDevice = nil
         checkedStartup = true
         nextRefresh = nil
         phase = .signedOut
@@ -224,6 +239,82 @@ public final class NativeIpadSessionCoordinator {
             throw error
         }
         try activation.invalidate()
+    }
+
+    private var workspaceInFlight = false
+
+    private func updateWorkspaceDevice(_ device: InstallationDevice) {
+        guard workspaceEnabled else { return }
+        if let prior = workspaceDevice, prior.id != device.id || prior.mode != device.mode {
+            workspaceEpoch = UUID()
+        }
+        workspaceDevice = device
+    }
+
+    public var workspaceScope: NativeIpadWorkspaceScope? {
+        guard workspaceEnabled, phase == .ready, let installation, installation.workspace == true,
+              let workspaceDevice, let grant = firebase.currentGrant, grant.uid == installation.uid,
+              grant.mdcDeviceId == workspaceDevice.id else { return nil }
+        // Do not expose pending replies or drafts from a wider grant after a downgrade.
+        // The old partition remains intact until its original mode is restored.
+        return .init(partition: nativeFirebaseWriteDigest([control.origin.absoluteString, grant.uid, grant.mdcDeviceId,
+                                                           workspaceDevice.mode.rawValue].joined(separator: "\0")),
+                     device: workspaceDevice, epoch: workspaceEpoch)
+    }
+
+    public func permitsContinuingWorkspaceVoice(_ scope: NativeIpadWorkspaceScope) -> Bool {
+        workspaceEnabled && phase != .signedOut && workspaceEpoch == scope.epoch
+    }
+
+    public var workspaceInstallation: InstallationDevice? {
+        workspaceEnabled && phase == .ready ? workspaceDevice : nil
+    }
+
+    public var workspaceAccessURL: URL {
+        let path = control.origin.appendingPathComponent("access")
+        guard let id = workspaceInstallation?.id, var url = URLComponents(url: path, resolvingAgainstBaseURL: false) else { return path }
+        url.queryItems = [.init(name: "device", value: id)]
+        return url.url ?? path
+    }
+
+    public func deliverWorkspaceContexts(_ deliver: @MainActor ([NativeFirebaseContext]) throws -> Void) async throws {
+        try await authorizedRead({ try await self.data.refreshContexts() }) { records, _ in try deliver(records) }
+    }
+
+    /// The bearer never crosses the native API call closure or a renderer boundary.
+    public func withWorkspaceAuthority<T: Sendable>(
+        scope: NativeIpadWorkspaceScope,
+        foregroundActive: @escaping @MainActor @Sendable () -> Bool,
+        _ work: @MainActor (NativeIpadWorkspaceAuthority) async throws -> T
+    ) async throws -> T {
+        let principal = principalEpoch
+        try await requireFreshProtectedSession(principal)
+        let attempt = generation
+        guard !workspaceInFlight, phase == .ready, let installation, let current = workspaceScope,
+              current.epoch == scope.epoch, current.partition == scope.partition,
+              let grant = firebase.currentGrant, foregroundActive() else { throw NativeSessionLifecycle.Failure.stale }
+        workspaceInFlight = true
+        defer { workspaceInFlight = false }
+        let requireCurrent: @MainActor @Sendable () throws -> Void = { [weak self] in
+            guard let self, self.workspaceScope?.epoch == scope.epoch, self.principalEpoch == principal,
+                  self.generation == attempt, foregroundActive(), !Task.isCancelled else { throw CancellationError() }
+        }
+        do {
+            let bearer = try await firebase.deviceAuthorizationBearer()
+            try requireCurrent()
+            let device = try await control.revalidate(installation: installation, firebaseBearer: bearer)
+            try requireCurrent()
+            updateWorkspaceDevice(device)
+            guard device.mode == current.device.mode else { throw NativeSessionLifecycle.Failure.stale }
+            let authority = NativeIpadWorkspaceAuthority(uid: grant.uid, device: device, origin: control.origin,
+                                                         bearer: bearer, requireCurrent: requireCurrent)
+            let result = try await work(authority)
+            try requireCurrent()
+            return result
+        } catch {
+            if attempt == generation, error as? NativeMdcControlPlane.Failure == .denied { try? signOut() }
+            throw error
+        }
     }
 
     public var hasLiveSync: Bool {
@@ -535,6 +626,7 @@ public final class NativeIpadSessionCoordinator {
             let device = try await control.revalidate(installation: installation, firebaseBearer: bearer)
             try require(attempt)
             discardStaleDeliveredAttachments(for: device)
+            updateWorkspaceDevice(device)
             try data.activate(installation: installation, verifiedDevice: device)
             let result = try await operation()
             try require(attempt)
@@ -542,6 +634,7 @@ public final class NativeIpadSessionCoordinator {
             let current = try await control.revalidate(installation: installation, firebaseBearer: bearer)
             try require(attempt)
             discardStaleDeliveredAttachments(for: current)
+            updateWorkspaceDevice(current)
             guard current.mode == device.mode, current.version == device.version else {
                 throw NativeSessionLifecycle.Failure.stale
             }

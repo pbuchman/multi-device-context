@@ -68,18 +68,18 @@ final class NativeIpadVoiceStage: Sendable {
 
     /// The recorder must open and finalize the sealed inode in place.
     /// Any system recorder that rewrites via atomic replacement is unsupported.
-    func restrictFile() throws {
+    func restrictFile(whileOpen: Bool = false) throws {
         try requireDirectories()
-        try NativeStagedFileProtection.protect(url, expected: fileIdentity)
+        try NativeStagedFileProtection.protect(url, expected: fileIdentity, whileOpen: whileOpen)
     }
 
-    func requireProtected() throws {
+    func requireProtected(whileOpen: Bool = false) throws {
         try requireDirectories()
-        try NativeStagedFileProtection.requireProtected(url, identity: fileIdentity)
+        try NativeStagedFileProtection.requireProtected(url, identity: fileIdentity, whileOpen: whileOpen)
     }
 
-    func size() throws -> Int {
-        try requireProtected()
+    func size(whileOpen: Bool = false) throws -> Int {
+        try requireProtected(whileOpen: whileOpen)
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
         guard let size = (attributes[.size] as? NSNumber)?.intValue, size >= 0 else {
             throw NativeIpadAVFoundationVoice.Failure.invalidMedia

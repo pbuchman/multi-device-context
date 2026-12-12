@@ -12,13 +12,15 @@ type IosRequest =
   | { operation: "startLiveView"; view: "contexts" }
   | { operation: "startLiveView"; view: "items"; contextId: string }
   | { operation: "nextLiveChange" | "stopLiveView"; handle: string }
-  | { operation: "write"; command: IosNativeWriteCommand };
+  | { operation: "write"; command: IosNativeWriteCommand }
+  | { operation: "enableWrites" }
+  | ({ operation: "workspace"; action: string } & Record<string, unknown>);
 
 type IpadWebKit = {
   webkit?: { messageHandlers?: { mdcIosBootstrap?: { postMessage(request: IosRequest): Promise<unknown> } } };
 };
 
-async function postIosRequest(request: IosRequest): Promise<unknown> {
+export async function postIosRequest(request: IosRequest): Promise<unknown> {
   const channel = (globalThis as IpadWebKit).webkit?.messageHandlers?.mdcIosBootstrap;
   if (!channel) throw new Error("Missing iPad bridge");
   return await channel.postMessage(request);
@@ -30,38 +32,31 @@ const nativeBootstrap: IosBootstrapPlugin = {
 
 export type IosNativeSessionPhase = "unavailable" | "signedOut" | "working" | "ready";
 
-export type IosNativeSessionView = { phase: IosNativeSessionPhase; attachmentSharing?: true; liveSync?: true };
+export type IosNativeSessionView = { phase: IosNativeSessionPhase; attachmentSharing?: true; liveSync?: true; workspace?: true };
 
 async function requestView(request: IosRequest): Promise<IosNativeSessionView> {
   let response: unknown;
   try { response = await postIosRequest(request); }
   catch { throw new Error("The iPad app bridge is unavailable."); }
-  if (response && typeof response === "object" && !Array.isArray(response)) {
-    const capabilities = [
-      ...("attachmentSharing" in response ? ["attachmentSharing"] : []),
-      ...("liveSync" in response ? ["liveSync"] : []),
-    ];
-    if (capabilities.length > 0) {
-      if (!exact(response, ["protocolVersion", "phase", ...capabilities]) ||
-        response.protocolVersion !== 1 || response.phase !== "ready" ||
-        capabilities.some(key => response[key] !== true)) throw incompatible();
-      return {
-        phase: "ready",
-        ...(response.attachmentSharing === true ? { attachmentSharing: true } : {}),
-        ...(response.liveSync === true ? { liveSync: true } : {}),
-      };
-    }
-  }
-  if (!exact(response, ["protocolVersion", "phase"]) || response.protocolVersion !== 1
+  if (!response || typeof response !== "object" || Array.isArray(response)) throw incompatible();
+  const capabilities = ["attachmentSharing", "liveSync", "workspace"].filter(key => key in response);
+  if (!exact(response, ["protocolVersion", "phase", ...capabilities]) || response.protocolVersion !== 1
     || (response.phase !== "unavailable" && response.phase !== "signedOut"
-      && response.phase !== "working" && response.phase !== "ready")) throw incompatible();
-  return { phase: response.phase };
+      && response.phase !== "working" && response.phase !== "ready")
+    || capabilities.some(key => response[key] !== true || (key !== "workspace" && response.phase !== "ready"))) throw incompatible();
+  return {
+    phase: response.phase,
+    ...(response.attachmentSharing === true ? { attachmentSharing: true } : {}),
+    ...(response.liveSync === true ? { liveSync: true } : {}),
+    ...(response.workspace === true ? { workspace: true } : {}),
+  };
 }
 
 export const readIosNativeSession = () => requestView({ operation: "status" });
 export const signInIosNative = ({ selectAccount = false }: { selectAccount?: boolean } = {}) =>
   requestView({ operation: "signIn", selectAccount });
 export const signOutIosNative = () => requestView({ operation: "signOut" });
+export const enableIosNativeWorkspaceWrites = () => requestView({ operation: "enableWrites" });
 
 export type IosNativeContext = { id: string; title: string; createdAt: number; updatedAt: number };
 export type IosNativeItem = {

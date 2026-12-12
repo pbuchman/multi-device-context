@@ -7,6 +7,8 @@ import { Capacitor } from "@capacitor/core";
 import { mobileBuild } from "./api.js";
 import { IosNativeGate, type IosNativeSessionPort } from "./IosNativeGate.js";
 import { IosNativeContextReader, type IosNativeReadPort } from "./IosNativeContextReader.js";
+import { IosWorkspace } from "./IosWorkspace.js";
+import { notifyIosWorkspaceUiReady } from "./ios-workspace.js";
 import { readIosNativeContexts, readIosNativeItems, readIosNativeSession, startIosNativeLiveView, nextIosNativeLiveChange, stopIosNativeLiveView, shareIosNativeAttachment, signInIosNative, signOutIosNative } from "./ios.js";
 import { isAccessPageRequest } from "./browser-identity.js";
 import { applyLocalAccess, confirmOwnContexts, readLocalAccess } from "./local-access.js";
@@ -2072,11 +2074,13 @@ function WorkspaceApp() {
 const iosSessionPort: IosNativeSessionPort = { read: readIosNativeSession, signIn: signInIosNative, signOut: signOutIosNative };
 const iosLivePort = { start: startIosNativeLiveView, next: nextIosNativeLiveChange, stop: stopIosNativeLiveView };
 const iosReadPort: IosNativeReadPort = { contexts: readIosNativeContexts, items: readIosNativeItems };
+const markIosWorkspaceReady = () => { void notifyIosWorkspaceUiReady().catch(() => {}); };
 
 export default function App() {
   // A bundled iPad app may not enter the hosted/browser credential path.
   if (mobileBuild && Capacitor.isNativePlatform() && Capacitor.getPlatform() === "ios") {
-    return <IosNativeGate port={iosSessionPort} readyContent={({ attachmentSharing, liveSync }) =>
+    return <IosNativeGate port={iosSessionPort} onWorkspaceReady={markIosWorkspaceReady}
+      readyWorkspace={controls => <IosWorkspace controls={controls} />} readyContent={({ attachmentSharing, liveSync }) =>
       <IosNativeContextReader port={iosReadPort} {...(attachmentSharing ? { share: shareIosNativeAttachment } : {})}
         {...(liveSync ? { live: iosLivePort } : {})} />} />;
   }

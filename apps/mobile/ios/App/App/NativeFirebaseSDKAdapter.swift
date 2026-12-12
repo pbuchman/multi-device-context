@@ -13,10 +13,14 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
     private let auth: Auth
     private let firestore: Firestore
     private let projectID: String
+    private let workspaceEnabled: Bool
+    private(set) var workspaceContextsLimited = false
+    private(set) var workspaceItemsLimited = false
     private var revision = UUID()
     private var activeWrite: NativeFirebasePreparedWrite?
+    private var workspaceWrite: NativeIpadCloudWriteLease?
 
-    private init(app: FirebaseApp, projectID: String) {
+    private init(app: FirebaseApp, projectID: String, workspaceEnabled: Bool) {
         auth = Auth.auth(app: app)
         let store = Firestore.firestore(app: app)
         let settings = store.settings
@@ -24,11 +28,12 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
         store.settings = settings
         firestore = store
         self.projectID = projectID
+        self.workspaceEnabled = workspaceEnabled
     }
 
     /// Missing or mismatched native configuration leaves the release unavailable.
     /// The caller retains one adapter for the lifetime of the app.
-    static func makeFromBundledConfiguration() -> NativeFirebaseSDKAdapter? {
+    static func makeFromBundledConfiguration(workspaceEnabled: Bool = false) -> NativeFirebaseSDKAdapter? {
         let bundle = Bundle.main
         guard let projectID = bundle.object(forInfoDictionaryKey: "MdcNativeFirebaseProjectID") as? String,
               !projectID.isEmpty,
@@ -42,7 +47,7 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
               FirebaseApp.app(name: appName) == nil else { return nil }
         FirebaseApp.configure(name: appName, options: options)
         guard let app = FirebaseApp.app(name: appName) else { return nil }
-        return NativeFirebaseSDKAdapter(app: app, projectID: projectID)
+        return NativeFirebaseSDKAdapter(app: app, projectID: projectID, workspaceEnabled: workspaceEnabled)
     }
 
     func signIn(customToken: String) async throws -> String {
@@ -62,6 +67,7 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
     func signOut() throws {
         revision = UUID()
         activeWrite?.revokeTransaction()
+        suspendWorkspaceWrites()
         try auth.signOut()
     }
 
@@ -72,8 +78,28 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
         if scope.mode == .own {
             query = query.whereField("originDeviceId", isEqualTo: scope.deviceID)
         }
-        let snapshot = try await query.limit(to: NativeFirebaseDataSession.maximumRecords + 1).getDocuments(source: .server)
-        return try confirmed(snapshot) { try context($0) }
+        let limit = NativeFirebaseDataSession.maximumRecords
+        guard workspaceEnabled else {
+            let snapshot = try await query.limit(to: limit + 1).getDocuments(source: .server)
+            return try confirmed(snapshot) { try context($0) }
+        }
+        let pinned = query.whereField("pinnedAt", isGreaterThan: Timestamp(seconds: 0, nanoseconds: 0))
+            .order(by: "pinnedAt", descending: true).limit(to: limit + 1)
+        let recent = query.order(by: "createdAt", descending: true).limit(to: limit + 1)
+        async let pins = pinned.getDocuments(source: .server)
+        async let latest = recent.getDocuments(source: .server)
+        let snapshots = try await (pins, latest)
+        try scope.requireCurrent()
+        try requireServer(snapshots.0.metadata)
+        try requireServer(snapshots.1.metadata)
+        var ids: Set<String> = []
+        let matches = (snapshots.0.documents + snapshots.1.documents).filter { ids.insert($0.documentID).inserted }
+        let records = try matches.prefix(limit).map { document in
+            try requireServer(document.metadata)
+            return try context(document)
+        }
+        workspaceContextsLimited = matches.count > limit
+        return .init(records: records)
     }
 
     func readContext(scope: NativeFirebaseScope, contextID: String) async throws -> NativeFirebaseRead<NativeFirebaseContext> {
@@ -87,11 +113,30 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
     func readItems(scope: NativeFirebaseScope, contextID: String) async throws -> NativeFirebaseRead<NativeFirebaseItem> {
         try await authenticate(scope)
         try scope.requireCurrent()
-        let snapshot = try await contexts(scope).document(contextID).collection("items")
-            .whereField("deleting", isEqualTo: false)
-            .limit(to: NativeFirebaseDataSession.maximumRecords + 1)
-            .getDocuments(source: .server)
-        return try confirmed(snapshot) { try item($0, contextID: contextID) }
+        let items = contexts(scope).document(contextID).collection("items").whereField("deleting", isEqualTo: false)
+        let count = NativeFirebaseDataSession.maximumRecords
+        guard workspaceEnabled else {
+            let snapshot = try await items.limit(to: count + 1).getDocuments(source: .server)
+            return try confirmed(snapshot) { try item($0, contextID: contextID) }
+        }
+        let snapshot = try await items.order(by: "createdAt", descending: true).limit(to: count + 1).getDocuments(source: .server)
+        try scope.requireCurrent()
+        try requireServer(snapshot.metadata)
+        var bytes = 0
+        var records: [NativeFirebaseItem] = []
+        for document in snapshot.documents.prefix(count) {
+            try requireServer(document.metadata)
+            let record = try item(document, contextID: contextID)
+            switch record.content {
+            case let .text(value), let .code(value): bytes += value.utf8.count
+            case let .attachment(name, type, _): bytes += name.utf8.count + type.utf8.count
+            }
+            if case let .completed(text) = record.transcription { bytes += text.utf8.count }
+            guard bytes <= NativeFirebaseDataSession.maximumProjectedItemBytes else { break }
+            records.append(record)
+        }
+        workspaceItemsLimited = records.count != snapshot.documents.count
+        return .init(records: records)
     }
 
     private func verifiedCredential(forcingRefresh: Bool) async throws -> (grant: FirebaseVerifiedGrant, token: String) {
@@ -188,8 +233,24 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
         default:
             throw NativeFirebaseDataSession.Failure.invalidRecord
         }
+        let voiceNote: Bool
+        if case let .attachment(_, type, _) = content { voiceNote = bool(fields["voiceNote"]) == true && type.hasPrefix("audio/") }
+        else { voiceNote = false }
+        let duration = voiceNote ? (fields["durationMs"] as? NSNumber)?.intValue : nil
+        let transcription: NativeFirebaseVoiceTranscription?
+        switch (voiceNote ? fields["transcription"] as? [String: Any] : nil)?["state"] as? String {
+        case "queued": transcription = .queued
+        case "processing": transcription = .processing
+        case "completed":
+            if let body = (fields["transcription"] as? [String: Any])?["text"] as? String,
+               !body.isEmpty, body.utf8.count <= 262_144 { transcription = .completed(body) }
+            else { transcription = nil }
+        case "failed": transcription = .failed(retryable: bool((fields["transcription"] as? [String: Any])?["retryable"]) == true)
+        default: transcription = nil
+        }
         return .init(id: document.documentID, contextID: contextID, deviceID: deviceID, deviceName: deviceName,
-                     createdAt: createdAt, ready: ready, content: content)
+                     createdAt: createdAt, ready: ready, content: content, voiceNote: voiceNote,
+                     durationMS: duration.flatMap { (1...7_200_000).contains($0) ? $0 : nil }, transcription: transcription)
     }
 
     private func millis(_ value: Any?) -> Int64? {
@@ -416,5 +477,195 @@ extension NativeFirebaseSDKAdapter: NativeFirebaseWriteDriver {
     private nonisolated static func writeBool(_ value: Any?) -> Bool? {
         guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
         return number.boolValue
+    }
+}
+
+private final class NativeIpadCloudWriteLease: @unchecked Sendable {
+    private let lock = NSLock()
+    private var revoked = false
+
+    func close() {
+        lock.lock()
+        revoked = true
+        lock.unlock()
+    }
+
+    func check() throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !revoked else { throw CancellationError() }
+    }
+}
+
+extension NativeFirebaseSDKAdapter {
+    func suspendWorkspaceWrites() { workspaceWrite?.close() }
+
+    /// The local SQLite row is the only outbox. SDK mutations use online
+    /// transactions and exact document IDs so a lost completion is observable.
+    func publishWorkspace(
+        _ job: NativeIpadWorkspaceJob,
+        authority: NativeIpadWorkspaceAuthority,
+        fileURL: URL?
+    ) async throws {
+        let c = job.contextID
+        switch job.command {
+        case let .send(i, title, text, code, new):
+            _ = try await workspaceItem(c, i, title: title, content: code ? .code(text) : .text(text),
+                                        createsContext: new, authority: authority)
+        case let .importFile(i, title, file, new):
+            guard let fileURL else { throw NativeIpadWorkspaceAuthority.Failure.invalid }
+            let ready = try await workspaceItem(c, i, title: title,
+                content: .attachment(name: file.name, contentType: file.contentType, size: file.size),
+                createsContext: new, authority: authority)
+            if ready { return }
+            do { _ = try await authority.call(.complete(c, i)); return }
+            catch NativeIpadWorkspaceAuthority.Failure.missing {}
+            do { _ = try await authority.call(.upload(c, i, fileURL)) }
+            catch {
+                do { _ = try await authority.call(.complete(c, i)); return }
+                catch { throw error }
+            }
+            _ = try await authority.call(.complete(c, i))
+        case let .voice(i, title, _, duration, new):
+            guard let fileURL else { throw NativeIpadWorkspaceAuthority.Failure.invalid }
+            let response = try await authority.call(.voice(c, i, fileURL, newContext: new, durationMS: duration))
+            struct Receipt: Decodable { let contextId: String; let itemId: String }
+            let receipt = try JSONDecoder().decode(Receipt.self, from: response)
+            guard receipt.contextId == c, receipt.itemId == i else { throw NativeIpadWorkspaceAuthority.Failure.invalid }
+            if new, title != "New context", title != "Voice note" {
+                try await workspaceContextMutation(c, authority: authority) { data in
+                    guard data["firstItemId"] as? String == i, data["titleState"] as? String != "manual" else { return nil }
+                    return ["title": title, "titleState": "manual", "updatedAt": FieldValue.serverTimestamp()]
+                }
+            }
+        case let .rename(expected, title):
+            try await workspaceContextMutation(c, authority: authority) { data in
+                guard let current = data["title"] as? String else { throw NativeIpadWorkspaceAuthority.Failure.invalid }
+                if current == title, data["titleState"] as? String == "manual" { return nil }
+                guard current == expected else { throw NativeFirebaseWriteSession.Failure.conflict }
+                return ["title": title, "titleState": "manual", "updatedAt": FieldValue.serverTimestamp()]
+            }
+        case let .pin(pinned):
+            try await workspaceContextMutation(c, authority: authority) { data in
+                guard (data["pinnedAt"] is Timestamp) != pinned else { return nil }
+                return ["pinnedAt": pinned ? FieldValue.serverTimestamp() as Any : NSNull()]
+            }
+        case .deleteChat: _ = try await authority.call(.deleteContext(c))
+        case let .deleteItem(i): _ = try await authority.call(.deleteItem(c, i))
+        }
+    }
+
+    private func workspaceItem(
+        _ contextID: String, _ id: String, title: String, content: NativeFirebaseItemContent,
+        createsContext: Bool, authority: NativeIpadWorkspaceAuthority
+    ) async throws -> Bool {
+        let parent = writeContexts(uid: authority.uid).document(contextID)
+        var query = writeContexts(uid: authority.uid).whereField("deleting", isEqualTo: false)
+            .whereField(FieldPath.documentID(), isEqualTo: contextID)
+        if authority.device.mode == .own {
+            query = query.whereField("originDeviceId", isEqualTo: authority.device.id)
+        }
+        try authority.requireCurrent()
+        let parents = try await query.limit(to: 1).getDocuments(source: .server)
+        try authority.requireCurrent()
+        try requireServer(parents.metadata)
+        let item = parent.collection("items").document(id)
+        if let observed = parents.documents.first {
+            let origin = observed.data()["originDeviceId"] as? String
+            if createsContext, origin != authority.device.id { throw NativeFirebaseWriteSession.Failure.conflict }
+            let matches = try await parent.collection("items").whereField("deleting", isEqualTo: false)
+                .whereField(FieldPath.documentID(), isEqualTo: id).limit(to: 1).getDocuments(source: .server)
+            try authority.requireCurrent()
+            try requireServer(matches.metadata)
+            if let existing = matches.documents.first {
+                let record = try self.item(existing, contextID: contextID)
+                guard record.deviceID == authority.device.id, record.content == content else {
+                    throw NativeFirebaseWriteSession.Failure.conflict
+                }
+                return record.ready
+            }
+        } else if !createsContext {
+            throw NativeIpadWorkspaceAuthority.Failure.missing
+        }
+
+        let create = parents.documents.isEmpty
+        let ready: Bool
+        let payload: [String: Any]
+        switch content {
+        case let .text(text): payload = ["kind": "text", "text": text]; ready = true
+        case let .code(text): payload = ["kind": "code", "text": text]; ready = true
+        case let .attachment(name, type, size):
+            payload = ["kind": "attachment", "name": name, "contentType": type, "size": size]; ready = false
+        }
+        let device = authority.device
+        try await workspaceTransaction(authority) { transaction, lease in
+            if !create {
+                let context = try Self.writeParent(transaction.getDocument(parent))
+                try Self.requireWorkspaceParent(context, device)
+            }
+            try lease.check()
+            let now = FieldValue.serverTimestamp()
+            if create {
+                transaction.setData([
+                    "title": title, "createdAt": now, "updatedAt": now, "deleting": false, "originDeviceId": device.id,
+                    "firstItemId": id, "ready": ready, "titleState": "pending",
+                ], forDocument: parent)
+            } else {
+                transaction.updateData(["updatedAt": now], forDocument: parent)
+            }
+            transaction.setData(["content": payload, "device": ["id": device.id, "name": device.name],
+                                 "createdAt": now, "ready": ready, "deleting": false], forDocument: item)
+        }
+        return ready
+    }
+
+    private func workspaceContextMutation(
+        _ id: String, authority: NativeIpadWorkspaceAuthority,
+        fields: @escaping @Sendable ([String: Any]) throws -> [String: Any]?
+    ) async throws {
+        let reference = writeContexts(uid: authority.uid).document(id)
+        let device = authority.device
+        try await workspaceTransaction(authority) { transaction, lease in
+            let snapshot = try transaction.getDocument(reference)
+            try Self.requireWorkspaceParent(Self.writeParent(snapshot), device)
+            guard let data = snapshot.data(), let updates = try fields(data) else { return }
+            try lease.check()
+            transaction.updateData(updates, forDocument: reference)
+        }
+    }
+
+    private nonisolated static func requireWorkspaceParent(_ parent: NativeFirebaseWriteParent, _ device: InstallationDevice) throws {
+        guard !parent.deleting, device.mode == .all || parent.originDeviceID == device.id else {
+            throw NativeIpadWorkspaceAuthority.Failure.unauthorized
+        }
+    }
+
+    private func workspaceTransaction(
+        _ authority: NativeIpadWorkspaceAuthority,
+        write: @escaping @Sendable (Transaction, NativeIpadCloudWriteLease) throws -> Void
+    ) async throws {
+        let grant = try await signedGrant(forcingRefresh: false)
+        try authority.requireCurrent()
+        guard grant.uid == authority.uid, grant.mdcDeviceId == authority.device.id, workspaceWrite == nil else {
+            throw NativeIpadWorkspaceAuthority.Failure.unauthorized
+        }
+        let lease = NativeIpadCloudWriteLease()
+        workspaceWrite = lease
+        defer { lease.close(); workspaceWrite = nil }
+        let options = TransactionOptions()
+        options.maxAttempts = 1
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (reply: CheckedContinuation<Void, any Error>) in
+                firestore.runTransaction(with: options, block: { transaction, pointer in
+                    do { try lease.check(); try write(transaction, lease) }
+                    catch { pointer?.pointee = error as NSError }
+                    return nil
+                }, completion: { _, error in
+                    if let error { reply.resume(throwing: error) }
+                    else { reply.resume() }
+                })
+            }
+        } onCancel: { lease.close() }
+        try authority.requireCurrent()
     }
 }

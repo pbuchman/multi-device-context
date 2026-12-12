@@ -301,6 +301,43 @@ final class NativeIpadAVFoundationVoiceTests: XCTestCase {
     }
     #endif
 
+    func testBackgroundTakeFinalizesAfterUnlockAndKeepsProtectedFileDuringSlowValidation() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = VoiceAdapterFixture()
+        let barrier = HeldVoiceValidation()
+        let driver = try NativeIpadAVFoundationVoice(
+            scratchRoot: root, currentScope: { self.owner }, foreground: { fixture.foreground }, permissionGranted: { true },
+            allowBackground: true, validate: { stage, duration, byteLimit in
+                await barrier.wait()
+                return try stage.confirmPlayable(maximumDuration: duration, byteLimit: byteLimit)
+            }
+        ) { url, emit in
+            let recorder = FixtureAudioRecorder(url: url, seconds: 0.25, holdCompletion: false, emit: emit)
+            fixture.recorder = recorder
+            return recorder
+        }
+        let capture = NativeIpadVoiceCapture(driver: driver, clock: NativeIpadMonotonicVoiceClock(),
+            currentScope: { self.owner }, allowBackground: true)
+        capture.enteredForeground()
+        try await capture.start()
+        let recordingID = try XCTUnwrap(capture.snapshot().id)
+        fixture.foreground = false
+        capture.enteredBackground()
+        XCTAssertEqual(capture.snapshot().phase, .recording)
+        fixture.foreground = true
+        capture.enteredForeground()
+        let finish = Task { @MainActor in try await capture.stopAndSave(id: recordingID) }
+        await barrier.awaitReady()
+        try await Task.sleep(for: .milliseconds(260))
+        await barrier.release()
+        let saved = try await finish.value
+        let actual = try driver.savedFileURL(id: saved.id)
+        try NativeStagedFileProtection.requireProtected(actual, byteCount: saved.byteCount)
+        capture.cancel(id: saved.id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: actual.path))
+    }
+
     func testFinalizeRejectsPlayableReplacementLeafAndPreservesBothPaths() async throws {
         let root = try scratch()
         defer { try? FileManager.default.removeItem(at: root) }

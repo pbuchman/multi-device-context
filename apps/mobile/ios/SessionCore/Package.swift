@@ -7,7 +7,7 @@ let package = Package(
     products: [.library(name: "MdcSessionCore", targets: ["MdcSessionCore"]),
                .executable(name: "mdc-session-core-smoke", targets: ["MdcSessionCoreSmoke"])],
     targets: [
-        .target(name: "MdcSessionCore"),
+        .target(name: "MdcSessionCore", linkerSettings: [.linkedLibrary("sqlite3")]),
         .executableTarget(name: "MdcSessionCoreSmoke", dependencies: ["MdcSessionCore"]),
         .testTarget(name: "MdcSessionCoreTests", dependencies: ["MdcSessionCore"])
     ]

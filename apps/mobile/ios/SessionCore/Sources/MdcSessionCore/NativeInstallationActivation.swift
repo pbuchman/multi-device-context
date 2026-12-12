@@ -21,6 +21,7 @@ final class NativeInstallationActivation {
 
     func activate(
         tokens: NativeVerifiedOidcTokens, scope: NativeInstallationVault.Scope, deviceName: String, expectedDeviceID: String? = nil,
+        workspace: Bool = false,
         publish: @MainActor (InstallationSessionResult, InstallationDevice) throws -> Void
     ) async throws {
         guard !running else { throw NativeSessionLifecycle.Failure.busy }
@@ -33,7 +34,7 @@ final class NativeInstallationActivation {
                 try await control.enroll(name: originalName, operationID: operationID, bearer: tokens.accessToken, recovery: replay)
             }
             try lifecycle.check(attempt)
-            let installation = try await control.exchange(owner: tokens.identity.mdcUID, proof: proof, bearer: tokens.accessToken)
+            let installation = try await control.exchange(owner: tokens.identity.mdcUID, proof: proof, bearer: tokens.accessToken, workspace: workspace)
             try lifecycle.check(attempt)
             let signed = try await firebase.signIn(customToken: installation.customToken)
             try lifecycle.check(attempt)

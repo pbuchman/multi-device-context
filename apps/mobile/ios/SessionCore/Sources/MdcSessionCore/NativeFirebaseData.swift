@@ -34,7 +34,7 @@ public struct NativeFirebaseRead<Record: Sendable>: Sendable {
 
 /// Typed cloud data. Infrastructure records, account identifiers and SDK
 /// credentials are not part of this projection.
-public struct NativeFirebaseContext: Equatable, Sendable {
+public struct NativeFirebaseContext: Codable, Equatable, Sendable {
     public let id: String
     public let title: String
     public let originDeviceID: String?
@@ -62,13 +62,13 @@ public struct NativeFirebaseContext: Equatable, Sendable {
     }
 }
 
-public enum NativeFirebaseItemContent: Equatable, Sendable {
+public enum NativeFirebaseItemContent: Codable, Equatable, Sendable {
     case text(String)
     case code(String)
     /// Metadata only: no URL, storage path or credential is carried.
     case attachment(name: String, contentType: String, size: Int)
 
-    fileprivate var valid: Bool {
+    var isValid: Bool {
         switch self {
         case .text(let value), .code(let value):
             return !value.isEmpty && value.utf8.count <= 262_144
@@ -89,7 +89,14 @@ public enum NativeFirebaseItemContent: Equatable, Sendable {
     }
 }
 
-public struct NativeFirebaseItem: Equatable, Sendable {
+public enum NativeFirebaseVoiceTranscription: Codable, Equatable, Sendable {
+    case queued
+    case processing
+    case completed(String)
+    case failed(retryable: Bool)
+}
+
+public struct NativeFirebaseItem: Codable, Equatable, Sendable {
     public let id: String
     public let contextID: String
     public let deviceID: String
@@ -97,9 +104,13 @@ public struct NativeFirebaseItem: Equatable, Sendable {
     public let createdAt: Int64
     public let ready: Bool
     public let content: NativeFirebaseItemContent
+    public let voiceNote: Bool
+    public let durationMS: Int?
+    public let transcription: NativeFirebaseVoiceTranscription?
 
     public init(id: String, contextID: String, deviceID: String, deviceName: String,
-                createdAt: Int64, ready: Bool, content: NativeFirebaseItemContent) {
+                createdAt: Int64, ready: Bool, content: NativeFirebaseItemContent,
+                voiceNote: Bool = false, durationMS: Int? = nil, transcription: NativeFirebaseVoiceTranscription? = nil) {
         self.id = id
         self.contextID = contextID
         self.deviceID = deviceID
@@ -107,12 +118,15 @@ public struct NativeFirebaseItem: Equatable, Sendable {
         self.createdAt = createdAt
         self.ready = ready
         self.content = content
+        self.voiceNote = voiceNote
+        self.durationMS = durationMS
+        self.transcription = transcription
     }
 
     fileprivate var valid: Bool {
         NativeFirebaseIdentifiers.uuid(id) && NativeFirebaseIdentifiers.uuid(contextID) &&
             NativeFirebaseIdentifiers.uuid(deviceID) &&
-            !deviceName.isEmpty && deviceName.utf16.count <= 80 && createdAt >= 0 && content.valid
+            !deviceName.isEmpty && deviceName.utf16.count <= 80 && createdAt >= 0 && content.isValid
     }
 }
 

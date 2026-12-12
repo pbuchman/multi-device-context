@@ -84,8 +84,8 @@ public struct NativeMdcControlPlane: Sendable {
         return try InstallationProof.enrolled(from: data, expectedPlatform: "ios")
     }
 
-    public func exchange(owner: String, proof: InstallationProof, bearer: String) async throws -> InstallationSessionResult {
-        let data = try await request(.session, bearer: bearer, fields: ["deviceId": proof.deviceId, "credential": proof.credential])
+    public func exchange(owner: String, proof: InstallationProof, bearer: String, workspace: Bool = false) async throws -> InstallationSessionResult {
+        let data = try await request(.session, bearer: bearer, fields: ["deviceId": proof.deviceId, "credential": proof.credential], workspace: workspace)
         return try InstallationSessionResult.validate(data, owner: owner, proof: proof)
     }
 
@@ -290,12 +290,13 @@ public struct NativeMdcControlPlane: Sendable {
         var success: Int { self == .enroll ? 201 : 200 }
     }
 
-    private func request(_ endpoint: Endpoint, bearer: String? = nil, fields: [String: String]? = nil) async throws -> Data {
+    private func request(_ endpoint: Endpoint, bearer: String? = nil, fields: [String: String]? = nil, workspace: Bool = false) async throws -> Data {
         guard let url = URL(string: origin.absoluteString + endpoint.path) else { throw Failure.invalidOrigin }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.httpMethod = endpoint.method
         request.httpShouldHandleCookies = false
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if workspace { request.setValue("1", forHTTPHeaderField: "X-Mdc-Ios-Workspace") }
         if let bearer {
             guard (1...32_768).contains(bearer.utf8.count), bearer.utf8.allSatisfy({ (33...126).contains($0) }) else {
                 throw Failure.invalidRequest

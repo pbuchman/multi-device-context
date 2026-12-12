@@ -23,6 +23,7 @@ const paths = {
   edit: "M13 5H5v14h14v-8M10 14l1-4 8-8 3 3-8 8-4 1Z", stack: "M4 4h12v12H4zM9 20h11V9",
   file: "M6 2h8l4 4v16H6zM14 2v5h4M9 12h6M9 16h5", save: "M12 3v12M7 10l5 5 5-5M4 17v4h16v-4",
   share: "M9 6h12v12M21 6 9 18M15 3H3v18h12", code: "m7 6-6 6 6 6M17 6l6 6-6 6M14 3l-4 18",
+  image: "M3 4h18v16H3zM3 17l5-5 4 4 3-3 6 5M16 8h.1",
   mic: "M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0V5ZM5 11v1a7 7 0 0 0 14 0v-1M12 19v3M9 22h6",
   stop: "M4 4h16v16H4z",
   trash: "M3 5h18M9 5V2h6v3M5 5l1 16h12l1-16M10 9v8M14 9v8", link: "m9 15 6-6M8 8l3-3a5 5 0 0 1 7 7l-2 2M16 16l-3 3a5 5 0 0 1-7-7l2-2",
@@ -76,15 +77,17 @@ function originStyle(origin: ContextOrigin | undefined): CSSProperties | undefin
   return { "--origin-light": palette[0], "--origin-light-active": palette[1], "--origin-dark": palette[2], "--origin-dark-active": palette[3] } as CSSProperties;
 }
 
-export function ChatSidebar({ elementRef, compact, open, contexts, origins = EMPTY_ORIGINS, selectedId, search, onSearch, onSelect, onNew, onClose, onOptions, onContextMenu, onSettings, onRefresh, refreshing, blocked, navigationBlocked, name, email, avatarUrl }: {
+export function ChatSidebar({ elementRef, compact, open, contexts, origins = EMPTY_ORIGINS, selectedId, search, onSearch, onSelect, onNew, onClose, onOptions, onContextMenu, onSettings, onRefresh, refreshing, blocked, navigationBlocked, name, email, avatarUrl, listNotice }: {
   elementRef: RefObject<HTMLElement | null>; compact: boolean; open: boolean; contexts: ContextRecord[]; origins?: ReadonlyMap<string, ContextOrigin>; selectedId: string; search: string; onSearch(value: string): void;
   onSelect(id: string): void; onNew(): void; onClose(): void; onOptions(context: ContextRecord, opener: HTMLElement): void; onContextMenu(context: ContextRecord, anchor: { x: number; y: number }, opener: HTMLElement): void; onSettings(): void; onRefresh(): void; refreshing: boolean; blocked: boolean; navigationBlocked?: boolean; name: string; email?: string | undefined; avatarUrl?: string | undefined;
+  listNotice?: string;
 }) {
   return <aside ref={elementRef} className="sidebar" aria-label="Chats sidebar" role={compact && open ? "dialog" : undefined} aria-modal={compact && open ? true : undefined}>
     <div className="brand"><span className="brand-mark"><WorkspaceIcon name="stack" /></span><span>Multi Device Context<small>Chat with yourself</small></span><button type="button" className="icon-button drawer-close" aria-label="Close chats menu" onClick={onClose}><WorkspaceIcon name="close" /></button></div>
     <button type="button" className="new-context" aria-label="New chat" onClick={onNew} aria-disabled={navigationBlocked || undefined} disabled={blocked}><WorkspaceIcon name="edit" />New chat</button>
     <div className="search"><WorkspaceIcon name="search" /><input type="text" role="searchbox" aria-label="Search chat titles" placeholder="Search chats" value={search} onChange={event => onSearch(event.target.value)} />{search ? <button type="button" className="icon-button" aria-label="Clear search" onClick={() => onSearch("")}><WorkspaceIcon name="close" /></button> : null}</div>
     <div className="context-list-wrap"><div className="sidebar-label"><span>{refreshing ? "Refreshing…" : "Your chats"}</span><button className="icon-button refresh" type="button" aria-label="Refresh chats and messages" disabled={refreshing || blocked} aria-busy={refreshing} onClick={onRefresh}><WorkspaceIcon name="refresh" /></button></div>
+      {listNotice ? <p className="ipad-workspace-note" role="status">{listNotice}</p> : null}
       <nav className="context-list" aria-label="Your chats">{contexts.length ? contexts.map(context => <div className={`context-row ${context.id === selectedId ? "selected" : ""}`} key={context.id} data-origin-color={contextOrigin(context, origins)?.colorIndex} style={originStyle(contextOrigin(context, origins))}
         onContextMenu={event => { if (blocked) return; event.preventDefault(); event.stopPropagation(); const opener = (event.target as HTMLElement).closest("button") ?? event.currentTarget.querySelector("button")!; onContextMenu(context, { x: event.clientX, y: event.clientY }, opener); }}
         onKeyDown={event => { if (blocked || !(event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) return; event.preventDefault(); event.stopPropagation(); const opener = (event.target as HTMLElement).closest("button") ?? event.currentTarget.querySelector("button")!; const rect = opener.getBoundingClientRect(); onContextMenu(context, { x: rect.left, y: rect.bottom }, opener); }}>
@@ -192,8 +195,8 @@ export function DialogCopyAction({ label, onCopy, disabled, description }: {
   </>;
 }
 
-export function ChatMessage({ item, cloud, onCopy, onDelete, onMore, blocked, playbackBlocked, voice, sync, hour12, savedHighlight }: {
-  item: ItemRecord; cloud: WorkspaceCloud; onCopy(item: ItemRecord): Promise<boolean>; onDelete(item: ItemRecord): void; onMore(item: ItemRecord): void; blocked: boolean;
+export function ChatMessage({ item, cloud, onCopy, onDelete, onMore, blocked, playbackBlocked, voice, sync, hour12, savedHighlight, canDelete = true }: {
+  item: ItemRecord; cloud: Pick<WorkspaceCloud, "attachmentBytes">; onCopy(item: ItemRecord): Promise<boolean>; onDelete(item: ItemRecord): void; onMore(item: ItemRecord): void; blocked: boolean; canDelete?: boolean;
   playbackBlocked?: boolean; voice?: VoiceActions | undefined; sync?: MessageSync | undefined; hour12?: boolean | undefined; savedHighlight?: boolean;
 }) {
   const feedback = useCopyFeedback();
@@ -208,7 +211,7 @@ export function ChatMessage({ item, cloud, onCopy, onDelete, onMore, blocked, pl
   const actions = <>
     {voice ? <VoiceCopyButton voice={voice} blocked={blocked} audioReady={!!attachment && item.ready} feedback={feedback} />
       : <button type="button" className={`icon-button${feedback.copied ? " copy-confirmed" : ""}`} aria-label={attachment ? `Copy ${attachment.name}` : "Copy message"} title={feedback.copied ? "Copied" : "Copy to this device"} disabled={blocked || (!!attachment && !item.ready)} onClick={() => void feedback.copy(() => onCopy(item))}><WorkspaceIcon name={feedback.copied ? "check" : "copy"} /></button>}
-    <button type="button" className={`icon-button danger${voice ? " voice-item-delete" : ""}`} aria-label={attachment ? `Delete ${attachment.name}` : "Delete message"} title="Delete" disabled={blocked} onClick={() => onDelete(item)}><WorkspaceIcon name="trash" /></button>
+    {canDelete ? <button type="button" className={`icon-button danger${voice ? " voice-item-delete" : ""}`} aria-label={attachment ? `Delete ${attachment.name}` : "Delete message"} title="Delete" disabled={blocked} onClick={() => onDelete(item)}><WorkspaceIcon name="trash" /></button> : null}
     <button type="button" className="icon-button" aria-label={attachment ? `Options for ${attachment.name}` : "Message options"} aria-haspopup="dialog" disabled={blocked} onClick={() => onMore(item)}><WorkspaceIcon name="more" /></button>
   </>;
   return <article className={voice ? "item-card voice-item" : "item-card"} data-item-id={item.id} tabIndex={voice || sync?.retry ? -1 : undefined}
@@ -238,8 +241,8 @@ export function ChatMessage({ item, cloud, onCopy, onDelete, onMore, blocked, pl
   </article>;
 }
 
-export function ChatComposer({ text, code, android, nativeClipboard, blocked, sending, textareaRef, onText, onPaste, onKey, onAdd, onCodeOff, onFastPaste, onSend, voice }: {
-  text: string; code: boolean; android: boolean; nativeClipboard: boolean; blocked: boolean; sending: boolean; textareaRef: RefObject<HTMLTextAreaElement | null>;
+export function ChatComposer({ text, code, android, nativeClipboard, blocked, sending, textareaRef, onText, onPaste, onKey, onAdd, onCodeOff, onFastPaste, onSend, voice, enterMode }: {
+  text: string; code: boolean; android: boolean; nativeClipboard: boolean; blocked: boolean; sending: boolean; textareaRef: RefObject<HTMLTextAreaElement | null>; enterMode?: "modified";
   onText(value: string): void; onPaste(event: ClipboardEvent<HTMLTextAreaElement>): void; onKey(event: KeyboardEvent<HTMLTextAreaElement>): void;
   onAdd(): void; onCodeOff(): void; onFastPaste(): void; onSend(): void;
   voice?: { state: CaptureState; disabled: boolean; subscribeLevel?: SubscribeVoiceLevel | undefined; toggle(): void; retry(): void;
@@ -278,5 +281,5 @@ export function ChatComposer({ text, code, android, nativeClipboard, blocked, se
       <button type="button" className="send" aria-label="Send" title="Send message" disabled={blocked || sending || !text.length} onClick={onSend}><WorkspaceIcon name="send" /></button>
     </div>
     {voice ? <span id="voice-recording-description" className="voice-sr-only">Voice notes can record up to two hours. After syncing, audio is sent for transcription with your account’s dictionary hints.</span> : null}
-  </div><div className="composer-note">{android ? "Chat with yourself · Your devices" : code ? "Enter for a new line · Ctrl/⌘+Enter to send" : "Enter to send · Shift+Enter for a new line"}</div></div>;
+  </div><div className="composer-note">{android ? "Chat with yourself · Your devices" : code || enterMode === "modified" ? "Enter for a new line · Ctrl/⌘+Enter to send" : "Enter to send · Shift+Enter for a new line"}</div></div>;
 }
