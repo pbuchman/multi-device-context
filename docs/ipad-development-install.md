@@ -79,3 +79,36 @@ signer, bundle ID and existing app data still needs physical verification.
 GitHub Preview remains the existing desktop/Android release channel. A local
 developer install neither creates nor authorizes a GitHub release or a change
 to its installer catalog.
+
+## Repeat an in-place installation from this Mac
+
+The [reinstall skill](../.agents/skills/mdc-ipad-reinstall/SKILL.md) runs only on
+request. Install a reviewed copy in the user's global skills directory. Run it
+with the repository-pinned Node and pnpm on a Mac with the same Personal Team
+and an existing trusted installation. It will refuse a different device, signer,
+bundle or unrecognized metadata. Never delete an installation to resolve a failure.
+
+The owner-private directory under Application Support contains an installation
+record, the approved native Firebase options and an Xcode package cache. Do not
+copy this state between accounts. Seed the record only from independently
+verified team, device, approved native auth and Firebase binding, source SHA,
+issued build counter and an observed matching signed install. The private
+record is intentionally absent from the source distribution.
+
+The first workspace build requires green Quality, Android and iPad workflows
+on main plus the workspace API. With no compatible candidate the previous
+accepted revision is rebuilt. A legacy candidate stays read-only. An upgrade
+requires a higher build number. The actual profile expiry may stay unchanged.
+A still-pending installation must pass verification before another revision
+is tried. If that profile expires, renew its exact source and preserve the
+original checks. Diagnostics report counts and readiness, never message bodies.
+
+Follow [workspace activation](operations/ipad-workspace.md) to enable the full
+client separately. A verified native session is required before offline data
+can be displayed. Chat history is bounded to recent projections. Drafts and
+the outbox are separated by account, device and access mode. Finish queued
+work before a planned mode change. Returning to the original mode restores
+its local partition. Uploads already started can finish during the system's
+limited background execution window. Interrupted transfers retry on resume.
+The native Files, Photos, drop and image paste actions require confirmation.
+There is no inbound Share extension in this build.
