@@ -18,6 +18,15 @@ public struct NativeIpadVoiceScope: Equatable, Sendable {
 public struct NativeIpadVoiceProgress: Equatable, Sendable {
     public let byteCount: Int
     public let level: Double
+
+    // Display only. Linear amplitude left everything below -21 dBFS at
+    // the waveform's minimum height. Keep headroom for loud speech.
+    static func meterLevel(decibels: Double) -> Double {
+        guard decibels.isFinite else { return 0 }
+        let floor = -60.0
+        let ceiling = -6.0
+        return min(1, max(0, (decibels - floor) / (ceiling - floor)))
+    }
     public init(byteCount: Int, level: Double) { self.byteCount = byteCount; self.level = level }
 }
 

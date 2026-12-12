@@ -1,5 +1,6 @@
 .ipad-workspace {
   height: var(--ipad-viewport-height, 100dvh);
+  --ipad-card-inset: clamp(14px, 2vw, 16px);
 }
 
 .ipad-workspace :is(.context-row, .context-select, .context-row .icon-button, .search .icon-button, .sidebar-label .icon-button) {
@@ -57,14 +58,42 @@
   color: var(--muted);
 }
 
+.ipad-workspace .voice-recorder-status {
+  container-type: inline-size;
+}
+
+.ipad-workspace .voice-level-wave {
+  height: 32px;
+  min-width: 112px;
+}
+
+@container (max-width: 480px) {
+  .ipad-workspace .voice-level-wave {
+    flex-basis: 100%;
+    order: 1;
+  }
+}
+
+.ipad-workspace .file-detail {
+  padding: var(--ipad-card-inset);
+  min-height: 0;
+}
+
+.ipad-workspace .file-card .transcription-card {
+  margin-inline: var(--ipad-card-inset);
+  padding-block: 12px var(--ipad-card-inset);
+  border-top: 1px solid var(--line);
+  line-height: 1.5;
+}
+
 .ipad-media-button {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: calc(100% - 24px);
+  width: calc(100% - 2 * var(--ipad-card-inset));
   min-height: 48px;
   padding: 8px 12px;
-  margin: 0 12px 12px;
+  margin: 0 var(--ipad-card-inset) var(--ipad-card-inset);
   gap: 8px;
   background: var(--surface);
   color: var(--ink);
