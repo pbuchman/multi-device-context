@@ -90,6 +90,36 @@ final class NativeIDTokenBoundaryTests: XCTestCase {
         })
     }
 
+    func testProjectsUsableProfileFieldsFromVerifiedGoogleClaims() throws {
+        let key = try signingKey()
+        let verifier = try fixtureVerifier(["current": key])
+        let grant = testGrant()
+        let email = "fixture@example.test"
+        let profiles: [([String: Any], String?, String?)] = [
+            (["name": "  Łucja Test  ", "email": email, "email_verified": true], "Łucja Test", email),
+            (["email": email, "email_verified": true], email, email),
+            (["name": "Fixture", "email": email, "email_verified": false], "Fixture", nil),
+            (["name": "Fixture", "email": email, "email_verified": "true"], "Fixture", nil),
+            (["name": "Fixture", "email": email], "Fixture", nil),
+            (["name": "Fixture", "email": "invalid address", "email_verified": true], "Fixture", nil),
+            (["name": "  ", "email": email, "email_verified": false], nil, nil),
+            (["name": "Unsafe\nlabel", "email": email, "email_verified": true], email, email),
+            (["name": String(repeating: "a", count: 257), "email": "a@@b", "email_verified": true], nil, nil),
+        ]
+        for (profile, name, address) in profiles {
+            let claims = defaultClaims(grant).merging(profile) { _, field in field }
+            let token = try sign(claims, kid: "current", key: key)
+            let account = try verify(token, grant, verifier).workspaceAccount
+            XCTAssertEqual(account?.name, name)
+            XCTAssertEqual(account?.email, address)
+        }
+
+        var claims = defaultClaims(grant)
+        claims["name"] = "Valid display"
+        claims["nonce"] = "another-attempt"
+        XCTAssertThrowsError(try verify(try sign(claims, kid: "current", key: key), grant, verifier))
+    }
+
     func testWrongStateCannotReachSyntheticExchangeAndValidStateIsOneUse() async throws {
         let configuration = try NativeAuthorizationConfiguration(
             authorizationOrigin: URL(string: "https://identity.example.test")!, clientID: client,

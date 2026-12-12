@@ -9,6 +9,7 @@ enum NativeSignInStage: String {
     case grantVerification = "grant-verification"
     case deviceBearer = "device-bearer"
     case dataActivation = "data-activation"
+    case profile
     case resumeVaultStorage = "resume-vault-storage"
 
     func failureCode(for error: Error) -> String {

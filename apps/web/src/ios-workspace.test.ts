@@ -1,9 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { iosWorkspacePort, notifyIosWorkspaceUiReady, IpadWorkspaceSessionChanged } from "./ios-workspace.js";
+import { iosWorkspacePort, notifyIosWorkspaceUiReady, IpadWorkspaceAccountUnavailable, IpadWorkspaceSessionChanged } from "./ios-workspace.js";
 
 const contextId = "c6d9126c-c044-4589-b725-fd5f76860422";
 const itemId = "c6d9126c-c044-4589-b725-fd5f76860423";
 const device = { id: "c6d9126c-c044-4589-b725-fd5f76860424", name: "Synthetic iPad", access: "own" } as const;
+const account = { name: "Sam Example", email: "sam@example.com" };
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -13,20 +14,32 @@ function bridge(payload: object) {
   return postMessage;
 }
 
-it("validates the native snapshot phase and only accepts the projected device fields", async () => {
+it("validates the native snapshot phase and keeps the account and device separate", async () => {
   const payload = {
-    phase: "ready", online: false, writesEnabled: true, pendingCount: 2, device: { ...device, version: 3 },
+    phase: "ready", online: false, writesEnabled: true, pendingCount: 2, account, device: { ...device, version: 3 },
     contexts: [{ id: contextId, title: "Test", createdAt: 1, updatedAt: 2, pinnedAt: 3 }],
   };
   const send = bridge(payload);
   expect(await iosWorkspacePort.snapshot()).toMatchObject({
-    contexts: [{ id: contextId, pinnedAt: 3 }], device: { ...device, version: 3 }, online: false, pendingCount: 2,
+    contexts: [{ id: contextId, pinnedAt: 3 }], account, device: { ...device, version: 3 }, online: false, pendingCount: 2,
   });
   expect(send).toHaveBeenCalledWith({ operation: "workspace", action: "snapshot" });
   send.mockResolvedValueOnce({ ...payload, protocolVersion: 1, device: { ...device, credential: "unexpected" } });
   await expect(iosWorkspacePort.snapshot()).rejects.toThrow("incompatible");
   send.mockResolvedValueOnce({ protocolVersion: 1, phase: "signedOut", online: false, writesEnabled: false, pendingCount: 0, contexts: [] });
   await expect(iosWorkspacePort.snapshot()).rejects.toBeInstanceOf(IpadWorkspaceSessionChanged);
+});
+
+it("requires a strictly shaped account with a non-blank name before accepting any ready snapshot", async () => {
+  const payload = { phase: "ready", online: true, writesEnabled: true, pendingCount: 0, device, contexts: [] };
+  const send = bridge(payload);
+  await expect(iosWorkspacePort.snapshot()).rejects.toBeInstanceOf(IpadWorkspaceAccountUnavailable);
+  for (const invalid of [null, { email: account.email }, { name: " " }, { ...account, email: 123 }, { ...account, email: " " }, { ...account, uid: "extra" }]) {
+    send.mockResolvedValueOnce({ ...payload, protocolVersion: 1, account: invalid });
+    await expect(iosWorkspacePort.snapshot()).rejects.toBeInstanceOf(IpadWorkspaceAccountUnavailable);
+  }
+  send.mockResolvedValueOnce({ ...payload, protocolVersion: 1, account: { name: account.name } });
+  await expect(iosWorkspacePort.snapshot()).resolves.toMatchObject({ account: { name: account.name } });
 });
 
 it("accepts the native policy version when confirming a device rename", async () => {

@@ -25,7 +25,21 @@ final class NativeOidcResumeVault {
         let version: Int
         let subject: String
         let deviceID: String
-        let refreshToken: String?
+        var refreshToken: String?
+        // Optional for records saved before account display was available.
+        var account: StoredAccount?
+    }
+
+    private struct StoredAccount: Codable {
+        let name: String
+        let email: String?
+
+        init(_ account: NativeIpadWorkspaceAccount) {
+            name = account.name
+            email = account.email
+        }
+
+        var presentation: NativeIpadWorkspaceAccount? { .init(name: name, verifiedEmail: email) }
     }
 
     private let origin: String
@@ -51,7 +65,9 @@ final class NativeOidcResumeVault {
         try validate(tokens)
         let owner = tokens.identity.mdcUID
         let scope = try tokenScope(owner)
-        try store.write(JSONEncoder().encode(Record(version: 1, subject: tokens.identity.subject, deviceID: deviceID, refreshToken: tokens.refreshToken)), to: scope)
+        let record = Record(version: 1, subject: tokens.identity.subject, deviceID: deviceID,
+                            refreshToken: tokens.refreshToken, account: tokens.identity.workspaceAccount.map(StoredAccount.init))
+        try store.write(JSONEncoder().encode(record), to: scope)
         do { try store.write(Data(owner.utf8), to: pointer) }
         catch {
             try? store.remove(scope)
@@ -65,24 +81,28 @@ final class NativeOidcResumeVault {
     func beginRotation() throws -> PendingRotation? {
         guard let owner = try selectedOwner() else { return nil }
         let scope = try tokenScope(owner)
-        guard let data = try store.read(scope), let record = try? JSONDecoder().decode(Record.self, from: data),
+        guard let data = try store.read(scope), var record = try? JSONDecoder().decode(Record.self, from: data),
               record.version == 1, Self.validDeviceID(record.deviceID), owner == derivedOwner(record.subject) else { throw Failure.invalid }
         guard let refresh = record.refreshToken else { throw Failure.uncertainRotation }
         guard validRefresh(refresh) else { throw Failure.invalid }
-        try store.write(JSONEncoder().encode(Record(version: 1, subject: record.subject, deviceID: record.deviceID, refreshToken: nil)), to: scope)
-        let tokens = NativeVerifiedOidcTokens(identity: .init(issuer: issuer, subject: record.subject, mdcUID: owner),
+        record.refreshToken = nil
+        try store.write(JSONEncoder().encode(record), to: scope)
+        let tokens = NativeVerifiedOidcTokens(identity: .init(issuer: issuer, subject: record.subject, mdcUID: owner,
+                                                             workspaceAccount: record.account?.presentation),
                                              accessToken: "", refreshToken: refresh, expiresAt: .distantPast, clientID: clientID)
         return .init(tokens: tokens, deviceID: record.deviceID)
     }
 
-    func finishRotation(_ tokens: NativeVerifiedOidcTokens, deviceID: String) throws {
+    func finishRotation(_ tokens: NativeVerifiedOidcTokens, deviceID: String,
+                        restoredAccount: NativeIpadWorkspaceAccount? = nil) throws {
         try validate(tokens)
         guard let owner = try selectedOwner(), owner == tokens.identity.mdcUID,
               let data = try store.read(tokenScope(owner)),
-              let pending = try? JSONDecoder().decode(Record.self, from: data), pending.version == 1,
+              var pending = try? JSONDecoder().decode(Record.self, from: data), pending.version == 1,
               pending.subject == tokens.identity.subject, pending.deviceID == deviceID, pending.refreshToken == nil else { throw Failure.invalid }
-        try store.write(JSONEncoder().encode(Record(version: 1, subject: pending.subject, deviceID: pending.deviceID, refreshToken: tokens.refreshToken)),
-                        to: tokenScope(owner))
+        pending.refreshToken = tokens.refreshToken
+        if pending.account == nil { pending.account = restoredAccount.map(StoredAccount.init) }
+        try store.write(JSONEncoder().encode(pending), to: tokenScope(owner))
     }
 
     func hasSelection() throws -> Bool { try selectedOwner() != nil }

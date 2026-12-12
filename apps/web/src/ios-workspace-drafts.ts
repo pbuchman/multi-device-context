@@ -46,7 +46,7 @@ export function useIpadDrafts(port: Pick<IpadWorkspacePort, "draft" | "saveDraft
     entry.writing = (async () => {
       // Keep at most one outstanding save per chat. Keystrokes during a save
       // coalesce into the latest draft, regardless of which chat is visible.
-      while (entry.value && entry.saved !== entry.value) {
+      while (mounted.current && entry.value && entry.saved !== entry.value) {
         const value = entry.value;
         await port.saveDraft(key, value);
         entry.saved = value;

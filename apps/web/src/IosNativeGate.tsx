@@ -27,10 +27,10 @@ export function IosNativeGate({ port, readyContent, readyWorkspace, onWorkspaceR
   const [issue, setIssue] = useState<IosNativeSessionView["signInIssue"]>();
   const [workspace, setWorkspace] = useState(false);
   const workspaceReady = useRef(false);
-  const pending = useRef<symbol | undefined>(undefined);
+  const pending = useRef<{ recheck: boolean } | undefined>(undefined);
   const run = useCallback((operation: () => Promise<IosNativeSessionView>, recheck = false) => {
-    if (pending.current) return;
-    const generation = Symbol();
+    if (pending.current && (recheck || !pending.current.recheck)) return;
+    const generation = { recheck };
     pending.current = generation;
     // Remove any previously rendered session data before revalidating or changing accounts.
     if (!recheck) setPhase("working");

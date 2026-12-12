@@ -40,6 +40,7 @@ public final class NativeIpadSessionCoordinator {
     private let workspaceEnabled: Bool
     private var workspaceEpoch = UUID()
     private var workspaceDevice: InstallationDevice?
+    private var workspaceAccountPresentation: NativeIpadWorkspaceAccount?
     private let expectedDomain: String
     private let expectedClientID: String
     private let expectedAudience: String
@@ -146,6 +147,9 @@ public final class NativeIpadSessionCoordinator {
             stage = .oidc
             let tokens = try await exchanger.exchange(grant)
             try require(attempt)
+            guard !workspaceEnabled || tokens.identity.workspaceAccount != nil else {
+                throw NativeIDTokenError.invalidClaims
+            }
             try await install(tokens, attempt: attempt, expectedDeviceID: nil) { stage = $0 }
             try require(attempt)
         } catch {
@@ -177,6 +181,7 @@ public final class NativeIpadSessionCoordinator {
         generation = attempt
         running = true
         phase = .working
+        workspaceAccountPresentation = nil
         live.stopAll()
         writer?.invalidate()
         data.invalidate()
@@ -237,12 +242,23 @@ public final class NativeIpadSessionCoordinator {
             self.installation = installation
         }
         try require(attempt)
+        var restoredAccount: NativeIpadWorkspaceAccount?
+        if workspaceEnabled, expectedDeviceID != nil, tokens.identity.workspaceAccount == nil {
+            onStage(.profile)
+            restoredAccount = try await exchanger.restoreWorkspaceAccount(tokens)
+            try require(attempt)
+            guard let installation, let grant = firebase.currentGrant else { throw InstallationSessionError.invalidSession }
+            try installation.requireSignedFirebaseGrant(uid: grant.uid, mdcDeviceId: grant.mdcDeviceId)
+        }
         onStage(.resumeVaultStorage)
         guard let deviceID = installation?.device.id else { throw InstallationSessionError.invalidSession }
         if let expectedDeviceID {
             guard deviceID == expectedDeviceID else { throw InstallationSessionError.invalidSession }
-            try resumeVault.finishRotation(tokens, deviceID: deviceID)
+            try resumeVault.finishRotation(tokens, deviceID: deviceID, restoredAccount: restoredAccount)
         } else { try resumeVault.saveVerified(tokens, deviceID: deviceID) }
+        if workspaceEnabled {
+            workspaceAccountPresentation = tokens.identity.workspaceAccount ?? restoredAccount
+        }
         nextRefresh = tokens.expiresAt.addingTimeInterval(-min(60, max(0, tokens.expiresAt.timeIntervalSince(now()) / 5)))
         lastSignInFailure = nil
         phase = .ready
@@ -263,6 +279,7 @@ public final class NativeIpadSessionCoordinator {
         principalEpoch = UUID()
         workspaceEpoch = UUID()
         workspaceDevice = nil
+        workspaceAccountPresentation = nil
         checkedStartup = true
         nextRefresh = nil
         phase = .signedOut
@@ -291,10 +308,26 @@ public final class NativeIpadSessionCoordinator {
         workspaceDevice = device
     }
 
+    private var verifiedWorkspaceGrant: FirebaseVerifiedGrant? {
+        guard workspaceEnabled, phase == .ready, let installation,
+              let grant = firebase.currentGrant, grant.uid == installation.uid,
+              grant.mdcDeviceId == installation.device.id else { return nil }
+        return grant
+    }
+
+    public var workspaceAccount: NativeIpadWorkspaceAccount? {
+        guard verifiedWorkspaceGrant != nil else { return nil }
+        return workspaceAccountPresentation
+    }
+
+    /// Matches the same authenticated owner across native asynchronous work. Keep within native code.
+    public var workspaceOwnerFingerprint: String? {
+        verifiedWorkspaceGrant.map { nativeFirebaseWriteDigest("mdc-ipad-account-v1\0" + $0.uid) }
+    }
+
     public var workspaceScope: NativeIpadWorkspaceScope? {
-        guard workspaceEnabled, phase == .ready, let installation, installation.workspace == true,
-              let workspaceDevice, let grant = firebase.currentGrant, grant.uid == installation.uid,
-              grant.mdcDeviceId == workspaceDevice.id else { return nil }
+        guard installation?.workspace == true, let grant = verifiedWorkspaceGrant,
+              let workspaceDevice, grant.mdcDeviceId == workspaceDevice.id else { return nil }
         // Do not expose pending replies or drafts from a wider grant after a downgrade.
         // The old partition remains intact until its original mode is restored.
         return .init(partition: nativeFirebaseWriteDigest([control.origin.absoluteString, grant.uid, grant.mdcDeviceId,

@@ -94,7 +94,8 @@ public actor NativeAuthorizationFlow {
             .init(name: "redirect_uri", value: configuration.redirect.absoluteString),
             .init(name: "audience", value: configuration.audience),
             .init(name: "connection", value: configuration.connection),
-            .init(name: "scope", value: "openid offline_access"),
+            .init(name: "scope", value: configuration.connection == "google-oauth2"
+                ? "openid profile email offline_access" : "openid offline_access"),
             .init(name: "state", value: state), .init(name: "nonce", value: nonce),
             .init(name: "code_challenge", value: challenge), .init(name: "code_challenge_method", value: "S256"),
         ]

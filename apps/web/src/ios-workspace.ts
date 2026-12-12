@@ -1,4 +1,4 @@
-import { ContentSchema, DeviceSchema, IdSchema, VoiceDictionarySchema, VoiceTranscriptionSchema, MAX_TEXT_BYTES, type VoiceDictionary } from "@mdc/contracts";
+import { AccountProfileSchema, ContentSchema, DeviceSchema, IdSchema, VoiceDictionarySchema, VoiceTranscriptionSchema, MAX_TEXT_BYTES, type VoiceDictionary } from "@mdc/contracts";
 import { postIosRequest } from "./ios.js";
 import type { ContextRecord, ItemRecord, SyncState } from "./model.js";
 import type { CaptureState } from "./voice-capture.js";
@@ -9,8 +9,9 @@ export type IpadTarget = { contextId: string; itemId: string; title: string; cre
 export type IpadImport = { handle: string; name: string; contentType: string; size: number };
 export type IpadImportSource = "files" | "photos" | "drop" | "clipboard";
 export type IpadDevice = { id: string; name: string; access: "own" | "all"; version?: number };
+export type IpadAccount = { name: string; email?: string };
 export type IpadPageInfo = { limited?: true; next?: string };
-export type IpadSnapshot = IpadPageInfo & { contexts: ContextRecord[]; device: IpadDevice; online: boolean; writesEnabled: boolean; pendingCount: number };
+export type IpadSnapshot = IpadPageInfo & { contexts: ContextRecord[]; account: IpadAccount; device: IpadDevice; online: boolean; writesEnabled: boolean; pendingCount: number };
 export type IpadCapture = CaptureState & { level?: number };
 export type IpadDiagnostics = {
   build: string; pendingCount: number; draftCount: number; inboxCount?: number;
@@ -35,6 +36,7 @@ type Settings = { aiTitlesEnabled: boolean };
 const incompatible = () => new Error("The iPad workspace bridge is incompatible.");
 const unavailable = () => new Error("The iPad workspace request could not be completed.");
 export class IpadWorkspaceSessionChanged extends Error {}
+export class IpadWorkspaceAccountUnavailable extends IpadWorkspaceSessionChanged {}
 function fields(value: unknown, required: readonly string[], optional: readonly string[] = []): ObjectFields {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw incompatible();
   const keys = Object.keys(value);
@@ -53,6 +55,12 @@ function count(value: unknown): number {
 function flag(value: unknown): boolean {
   if (typeof value !== "boolean") throw incompatible();
   return value;
+}
+function readAccount(value: unknown): IpadAccount {
+  const parsed = AccountProfileSchema.safeParse(value);
+  if (!parsed.success || !parsed.data.name) throw new IpadWorkspaceAccountUnavailable("The iPad account could not be verified.");
+  const { name, email } = parsed.data;
+  return { name, ...(email === undefined ? {} : { email }) };
 }
 function readDevice(value: unknown): IpadDevice {
   const device = fields(value, ["id", "name", "access"], ["version"]);
@@ -168,9 +176,10 @@ export async function notifyIosWorkspaceUiReady(): Promise<void> { await request
 export const iosWorkspacePort = {
   async snapshot(before?: string): Promise<IpadSnapshot> {
     const value = await request("snapshot", before === undefined ? {} : { before: id(before) },
-      ["phase", "contexts", "online", "writesEnabled", "pendingCount"], ["device", "limited", "next"]);
+      ["phase", "contexts", "online", "writesEnabled", "pendingCount"], ["account", "device", "limited", "next"]);
     if (value.phase !== "ready") throw new IpadWorkspaceSessionChanged("The iPad workspace session changed.");
     return {
+      account: readAccount(value.account),
       contexts: rows(value.contexts).map(readContext),
       device: readDevice(value.device),
       online: flag(value.online), writesEnabled: flag(value.writesEnabled), pendingCount: count(value.pendingCount),

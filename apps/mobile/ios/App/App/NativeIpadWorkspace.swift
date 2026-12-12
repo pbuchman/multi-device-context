@@ -39,7 +39,9 @@ final class NativeIpadWorkspace: NSObject {
     private var picker: WorkspacePresentation?
     private var sharing: NativeIpadSharePresenter?
     private weak var webView: WKWebView?
-    private var phaseText: String { coordinator.phase.rawValue }
+    var phaseText: String {
+        coordinator.phase == .ready && coordinator.workspaceAccount == nil ? "signedOut" : coordinator.phase.rawValue
+    }
     private var deliveredCount = 0
     private var queuedCount = 0
     private var draftCount = 0
@@ -169,12 +171,22 @@ final class NativeIpadWorkspace: NSObject {
         guard foreground else { throw NativeIpadWorkspaceAuthority.Failure.unauthorized }
         let epoch = lifecycleEpoch
         let document = documentEpoch
+        let owner = coordinator.workspaceOwnerFingerprint
+        if action != "uiReady" && action != "snapshot" && coordinator.workspaceAccount == nil {
+            if action == "items" { return ["protocolVersion": 1, "items": [], "sessionChanged": true] }
+            throw NativeIpadWorkspaceAuthority.Failure.unauthorized
+        }
         alignProjections()
         let result = try await perform(action, request)
         let systemPresentationMayDeactivate = action == "prepareImport" || action == "openAccess" ||
             (action == "voice" && (request["kind"] as? String) == "start")
         guard documentEpoch == document, (systemPresentationMayDeactivate || lifecycleEpoch == epoch),
               MdcBundledDocument.allows(webView.url) else {
+            throw CancellationError()
+        }
+        if action != "uiReady" && action != "snapshot" &&
+            (owner != coordinator.workspaceOwnerFingerprint || coordinator.workspaceAccount == nil) {
+            if action == "items" { return ["protocolVersion": 1, "items": [], "sessionChanged": true] }
             throw CancellationError()
         }
         updateStatus()
@@ -281,10 +293,17 @@ final class NativeIpadWorkspace: NSObject {
         }
     }
 
+    private var closedSnapshot: [String: Any] {
+        ["phase": "signedOut", "contexts": [], "online": connected, "writesEnabled": false, "pendingCount": 0]
+    }
+
     private func snapshot() async throws -> [String: Any] {
         rendererReady = true
         await resumeSession()
         alignProjections()
+        guard let owner = coordinator.workspaceOwnerFingerprint, coordinator.workspaceAccount != nil else {
+            return ["phase": phaseText, "contexts": [], "online": connected, "writesEnabled": false, "pendingCount": 0]
+        }
         let device = coordinator.workspaceInstallation
         let older = NativeFirebaseSDKAdapter.before != nil
         var next: String?
@@ -311,6 +330,7 @@ final class NativeIpadWorkspace: NSObject {
             } catch {
                 alignProjections()
                 if coordinator.workspaceInstallation == nil { sessionDidChange() }
+                guard owner == coordinator.workspaceOwnerFingerprint, coordinator.workspaceAccount != nil else { return closedSnapshot }
                 if older, coordinator.phase == .ready, previousBinding == contextsScope { throw error }
                 if coordinator.phase == .ready, previousBinding == contextsScope,
                    contexts.isEmpty, connected, !(error is CancellationError) { throw error }
@@ -318,10 +338,15 @@ final class NativeIpadWorkspace: NSObject {
         }
         refreshCounts()
         flushIfPossible()
+        guard owner == coordinator.workspaceOwnerFingerprint, let account = coordinator.workspaceAccount else {
+            return closedSnapshot
+        }
+        var profile = ["name": account.name]
+        if let email = account.email { profile["email"] = email }
         let visible = projectedContexts(includeNew: !older)
         let limit = NativeFirebaseDataSession.maximumRecords
         var payload: [String: Any] = [
-            "phase": phaseText, "contexts": visible.prefix(limit).map(Self.context), "online": connected,
+            "account": profile, "phase": phaseText, "contexts": visible.prefix(limit).map(Self.context), "online": connected,
             "writesEnabled": coordinator.workspaceScope != nil && store != nil, "pendingCount": queuedCount,
         ]
         if contextsLimited || visible.count > limit { payload["limited"] = true }
@@ -564,7 +589,7 @@ final class NativeIpadWorkspace: NSObject {
     }
 
     private func flushIfPossible() {
-        guard queueTask == nil, connected, foreground, voiceTarget == nil,
+        guard coordinator.workspaceAccount != nil, queueTask == nil, connected, foreground, voiceTarget == nil,
               let scope = coordinator.workspaceScope, let store else { return }
         retryTask?.cancel()
         retryTask = nil
@@ -954,7 +979,7 @@ final class NativeIpadWorkspace: NSObject {
     }
 
     private func offerVoiceRecovery() {
-        guard rendererReady, foreground, UIApplication.shared.isProtectedDataAvailable,
+        guard coordinator.workspaceAccount != nil, rendererReady, foreground, UIApplication.shared.isProtectedDataAvailable,
               voiceTarget == nil, voiceRecoveryTask == nil, voiceRecoveryAlert == nil,
               let scope = coordinator.workspaceScope, inspectedVoiceRecoveryEpoch != scope.epoch,
               let store, let recovery = try? recoveryStore() else { return }
@@ -1110,7 +1135,8 @@ final class NativeIpadWorkspace: NSObject {
             "build": Self.build, "ready": rendererReady, "recording": state == .recording,
             "saving": saving, "session": phaseText, "connected": connected,
             "queued": queuedCount, "delivered": deliveredCount, "drafts": draftCount, "updatedAt": Int64(Date().timeIntervalSince1970),
-            "synced": synced, "writesEnabled": coordinator.workspaceScope != nil && store != nil,
+            "accountReady": coordinator.workspaceAccount != nil,
+            "synced": synced && coordinator.workspaceAccount != nil, "writesEnabled": coordinator.workspaceAccount != nil && coordinator.workspaceScope != nil && store != nil,
         ]
         if let failure = coordinator.lastSignInFailure {
             status["signInFailure"] = failure
