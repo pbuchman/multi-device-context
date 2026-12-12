@@ -4,6 +4,18 @@ import XCTest
 
 @MainActor
 final class NativeIpadVoiceCaptureTests: XCTestCase {
+    func testSpeechMeterShowsQuietSpeechAboveTheMinimumBarHeight() {
+        for power in [Double.nan, .infinity, -.infinity, -160, -60] {
+            XCTAssertEqual(NativeIpadVoiceProgress.meterLevel(decibels: power), 0)
+        }
+        let quiet = NativeIpadVoiceProgress.meterLevel(decibels: -48)
+        XCTAssertGreaterThan(quiet, 0.09)
+        XCTAssertLessThan(quiet, NativeIpadVoiceProgress.meterLevel(decibels: -33))
+        XCTAssertEqual(NativeIpadVoiceProgress.meterLevel(decibels: -33), 0.5)
+        XCTAssertEqual(NativeIpadVoiceProgress.meterLevel(decibels: -6), 1)
+        XCTAssertEqual(NativeIpadVoiceProgress.meterLevel(decibels: 0), 1)
+    }
+
     func testPermissionDenyAndLatePermissionAfterSignOutNeverBegin() async {
         let f = VoiceFixture()
         f.driver.permission = false

@@ -61,7 +61,7 @@ final class NativeIpadSystemAudioRecorder: NSObject, NativeIpadAudioRecorderBack
     func level() -> Double {
         guard let recorder, recorder.isRecording else { return 0 }
         recorder.updateMeters()
-        return pow(10, Double(recorder.averagePower(forChannel: 0)) / 20)
+        return NativeIpadVoiceProgress.meterLevel(decibels: Double(recorder.averagePower(forChannel: 0)))
     }
 
     func stop() {
