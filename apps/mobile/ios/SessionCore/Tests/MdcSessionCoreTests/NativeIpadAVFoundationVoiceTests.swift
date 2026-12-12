@@ -389,6 +389,132 @@ final class NativeIpadAVFoundationVoiceTests: XCTestCase {
         XCTAssertTrue(try leftovers(root).isEmpty)
     }
 
+    func testInterruptedWorkspaceTakeRecoversOnlyForSameAuthorizedInstallationAndMode() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let journalRoot = root.appendingPathComponent("recovery", isDirectory: true)
+        let journal = try NativeIpadVoiceRecovery(directory: journalRoot)
+        let fixture = VoiceAdapterFixture()
+        let scope = workspaceScope()
+        let target = try recoveryTarget()
+        let captureScope = NativeIpadVoiceScope(owner: scope.partition, installation: owner.installation,
+                                               context: owner.context, generation: 1)
+        let driver = try NativeIpadAVFoundationVoice(scratchRoot: root, currentScope: { captureScope },
+            foreground: { true }, permissionGranted: { true }, allowBackground: true,
+            recovery: journal, recoveryTarget: { (scope, target) }) { url, emit in
+                let recorder = FixtureAudioRecorder(url: url, seconds: 0.25, holdCompletion: false, emit: emit)
+                fixture.recorder = recorder
+                return recorder
+            }
+        var end: NativeIpadVoiceRecorderEnd?
+        let id = UUID()
+        try driver.begin(id: id, scope: captureScope, durationLimit: .seconds(2), byteLimit: 2_000_000) { _, value in end = value }
+        let interrupted = try XCTUnwrap(fixture.recorder)
+        interrupted.emit(.failed)
+        XCTAssertEqual(end, .failed)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: interrupted.url.path))
+
+        let relaunched = try NativeIpadVoiceRecovery(directory: journalRoot)
+        let otherOwner = try await relaunched.review(scope: workspaceScope(partition: String(repeating: "b", count: 64))) { true }
+        XCTAssertNil(otherOwner)
+        let otherMode = try await relaunched.review(scope: workspaceScope(mode: .own)) { true }
+        XCTAssertNil(otherMode)
+        let otherInstallation = try await relaunched.review(scope: workspaceScope(deviceID: UUID())) { true }
+        XCTAssertNil(otherInstallation)
+        let changedVersion = try await relaunched.review(scope: workspaceScope(version: 2)) { true }
+        XCTAssertNil(changedVersion)
+        do {
+            _ = try await relaunched.review(scope: scope) { false }
+            XCTFail("Outdated authority returned a recovery candidate")
+        } catch { XCTAssertTrue(error is CancellationError) }
+
+        let reviewed = try await relaunched.review(scope: scope) { true }
+        let note = try XCTUnwrap(reviewed)
+        XCTAssertEqual(note.target, target)
+        XCTAssertGreaterThan(note.artifact.durationMs, 0)
+        XCTAssertEqual(try relaunched.fileURL(note, scope: scope), interrupted.url)
+        XCTAssertThrowsError(try relaunched.fileURL(note, scope: workspaceScope(mode: .own)))
+        XCTAssertThrowsError(try relaunched.discard(note, scope: workspaceScope(version: 2)))
+        let store = try NativeIpadWorkspaceStore(directory: root.appendingPathComponent("queue"))
+        XCTAssertTrue(try store.jobs(scope: scope.partition).isEmpty)
+        try relaunched.discard(note, scope: scope)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: interrupted.url.path))
+    }
+
+    func testAClosedTakeSurvivesProcessRestartUntilChoiceAndCorruptAACDoesNot() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let scope = workspaceScope()
+        let target = try recoveryTarget()
+        do {
+            let journal = try NativeIpadVoiceRecovery(directory: root)
+            let stage = try journal.begin(scope: scope, target: target, id: UUID())
+            let recorder = FixtureAudioRecorder(url: stage.url, seconds: 0.25, holdCompletion: false, emit: { _ in })
+            recorder.stop()
+        }
+        let restarted = try NativeIpadVoiceRecovery(directory: root)
+        let pending = try await restarted.review(scope: scope) { true }
+        let note = try XCTUnwrap(pending)
+        XCTAssertEqual(note.target.itemID, target.itemID)
+        XCTAssertThrowsError(try restarted.begin(scope: scope, target: target, id: UUID())) {
+            XCTAssertEqual($0 as? NativeIpadVoiceRecovery.Failure, .pending)
+        }
+        try restarted.discard(note, scope: scope)
+        let incomplete = try restarted.begin(scope: scope, target: target, id: UUID())
+        try Data([0, 0, 0, 12, 102, 116, 121, 112, 0, 0, 0, 0]).write(to: incomplete.url)
+        let corrupted = try await restarted.review(scope: scope) { true }
+        XCTAssertNil(corrupted)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: incomplete.url.path))
+    }
+
+    func testExplicitDiscardDoesNotOfferRecovery() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let journalRoot = root.appendingPathComponent("recovery", isDirectory: true)
+        let journal = try NativeIpadVoiceRecovery(directory: journalRoot)
+        // The adapter's ordinary scratch directory can be shared with the
+        // recovery root only because the journal uses non-UUID namespaces.
+        let scope = workspaceScope()
+        let target = try recoveryTarget()
+        let captureScope = NativeIpadVoiceScope(owner: scope.partition, installation: owner.installation,
+                                               context: owner.context, generation: 1)
+        let driver = try NativeIpadAVFoundationVoice(scratchRoot: root, currentScope: { captureScope },
+            foreground: { true }, permissionGranted: { true }, allowBackground: true,
+            recovery: journal, recoveryTarget: { (scope, target) }) { url, emit in
+                FixtureAudioRecorder(url: url, seconds: 0.25, holdCompletion: false, emit: emit)
+            }
+        let id = UUID()
+        try driver.begin(id: id, scope: captureScope, durationLimit: .seconds(2), byteLimit: 2_000_000)
+        driver.discard(id: id)
+        let result = try await journal.review(scope: scope) { true }
+        XCTAssertNil(result)
+    }
+
+    func testCreatingTakesAcrossManyPolicyChangesPrunesEmptyPartitions() throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let journal = try NativeIpadVoiceRecovery(directory: root)
+        let target = try recoveryTarget()
+        for version in 1...10 {
+            let stage = try journal.begin(scope: workspaceScope(version: version), target: target, id: UUID())
+            try stage.cleanup()
+        }
+        XCTAssertEqual(try leftovers(root).count, 1)
+    }
+
+    private func workspaceScope(partition: String = String(repeating: "a", count: 64), mode: InstallationDevice.Mode = .all,
+                                deviceID: UUID? = nil, version: Int = 1) -> NativeIpadWorkspaceScope {
+        .init(partition: partition,
+              device: .init(id: (deviceID ?? owner.installation).uuidString.lowercased(), name: "Synthetic iPad",
+                            platform: "ios", mode: mode, version: version, createdAt: 0, updatedAt: 0),
+              epoch: UUID())
+    }
+
+    private func recoveryTarget() throws -> NativeIpadVoiceRecovery.Target {
+        try .init(contextID: owner.context.uuidString.lowercased(), itemID: UUID().uuidString.lowercased(),
+                  title: "Synthetic voice note", createsContext: true)
+    }
+
     private func adapter(_ root: URL, fixture: VoiceAdapterFixture, budgetBytesPerSecond: Double = 32_768) throws -> NativeIpadAVFoundationVoice {
         try .init(scratchRoot: root, currentScope: { self.owner }, foreground: { fixture.foreground }, permissionGranted: { true }, budgetBytesPerSecond: budgetBytesPerSecond) {
             url, emit in

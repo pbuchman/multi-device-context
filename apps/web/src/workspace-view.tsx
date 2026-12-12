@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ClipboardEvent, type KeyboardEvent, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ClipboardEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { ContextOrigin } from "@mdc/contracts";
 import { CONTEXT_ORIGIN_PALETTE, EMPTY_ORIGINS, contextOrigin, contextSourceLabel } from "./context-origins.js";
@@ -77,10 +77,11 @@ function originStyle(origin: ContextOrigin | undefined): CSSProperties | undefin
   return { "--origin-light": palette[0], "--origin-light-active": palette[1], "--origin-dark": palette[2], "--origin-dark-active": palette[3] } as CSSProperties;
 }
 
-export function ChatSidebar({ elementRef, compact, open, contexts, origins = EMPTY_ORIGINS, selectedId, search, onSearch, onSelect, onNew, onClose, onOptions, onContextMenu, onSettings, onRefresh, refreshing, blocked, navigationBlocked, name, email, avatarUrl, listNotice }: {
+export function ChatSidebar({ elementRef, compact, open, contexts, origins = EMPTY_ORIGINS, selectedId, search, onSearch, onSelect, onNew, onClose, onOptions, onContextMenu, onSettings, onRefresh, refreshing, blocked, navigationBlocked, name, email, avatarUrl, listNotice, listControls }: {
   elementRef: RefObject<HTMLElement | null>; compact: boolean; open: boolean; contexts: ContextRecord[]; origins?: ReadonlyMap<string, ContextOrigin>; selectedId: string; search: string; onSearch(value: string): void;
   onSelect(id: string): void; onNew(): void; onClose(): void; onOptions(context: ContextRecord, opener: HTMLElement): void; onContextMenu(context: ContextRecord, anchor: { x: number; y: number }, opener: HTMLElement): void; onSettings(): void; onRefresh(): void; refreshing: boolean; blocked: boolean; navigationBlocked?: boolean; name: string; email?: string | undefined; avatarUrl?: string | undefined;
   listNotice?: string;
+  listControls?: ReactNode;
 }) {
   return <aside ref={elementRef} className="sidebar" aria-label="Chats sidebar" role={compact && open ? "dialog" : undefined} aria-modal={compact && open ? true : undefined}>
     <div className="brand"><span className="brand-mark"><WorkspaceIcon name="stack" /></span><span>Multi Device Context<small>Chat with yourself</small></span><button type="button" className="icon-button drawer-close" aria-label="Close chats menu" onClick={onClose}><WorkspaceIcon name="close" /></button></div>
@@ -88,6 +89,7 @@ export function ChatSidebar({ elementRef, compact, open, contexts, origins = EMP
     <div className="search"><WorkspaceIcon name="search" /><input type="text" role="searchbox" aria-label="Search chat titles" placeholder="Search chats" value={search} onChange={event => onSearch(event.target.value)} />{search ? <button type="button" className="icon-button" aria-label="Clear search" onClick={() => onSearch("")}><WorkspaceIcon name="close" /></button> : null}</div>
     <div className="context-list-wrap"><div className="sidebar-label"><span>{refreshing ? "Refreshing…" : "Your chats"}</span><button className="icon-button refresh" type="button" aria-label="Refresh chats and messages" disabled={refreshing || blocked} aria-busy={refreshing} onClick={onRefresh}><WorkspaceIcon name="refresh" /></button></div>
       {listNotice ? <p className="ipad-workspace-note" role="status">{listNotice}</p> : null}
+      {listControls}
       <nav className="context-list" aria-label="Your chats">{contexts.length ? contexts.map(context => <div className={`context-row ${context.id === selectedId ? "selected" : ""}`} key={context.id} data-origin-color={contextOrigin(context, origins)?.colorIndex} style={originStyle(contextOrigin(context, origins))}
         onContextMenu={event => { if (blocked) return; event.preventDefault(); event.stopPropagation(); const opener = (event.target as HTMLElement).closest("button") ?? event.currentTarget.querySelector("button")!; onContextMenu(context, { x: event.clientX, y: event.clientY }, opener); }}
         onKeyDown={event => { if (blocked || !(event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) return; event.preventDefault(); event.stopPropagation(); const opener = (event.target as HTMLElement).closest("button") ?? event.currentTarget.querySelector("button")!; const rect = opener.getBoundingClientRect(); onContextMenu(context, { x: rect.left, y: rect.bottom }, opener); }}>

@@ -26,6 +26,23 @@
   overflow-wrap: anywhere;
 }
 
+.ipad-history-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 2px 12px;
+  flex: none;
+}
+
+.ipad-history-controls > button {
+  min-height: 48px;
+}
+
+.main-panel > .ipad-history-controls {
+  justify-content: flex-end;
+  border-bottom: 1px solid var(--line);
+}
+
 .ipad-read-only {
   display: flex;
   align-items: center;

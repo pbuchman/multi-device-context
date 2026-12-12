@@ -19,6 +19,13 @@ final class NativeIpadWorkspace: NSObject {
     private var documentEpoch = UUID()
     private var contexts: [NativeFirebaseContext] = []
     private var contextsScope: String?
+    private var openedContext: NativeFirebaseContext?
+    private var localPlayer: AVAudioPlayer?
+    private var listeningAlert: UIAlertController?
+    private var sendRecording: UUID?
+    private var playRecording: UUID?
+    private var previousContexts: [NativeFirebaseContext] = []
+    private var currentTimelineCursor: [String: String] = [:]
     private var contextsLimited = false
     private var limitedTimelines: Set<String> = []
     private var lastDevice: InstallationDevice?
@@ -41,6 +48,12 @@ final class NativeIpadWorkspace: NSObject {
     private var recorder: NativeIpadAVFoundationVoice?
     private var voiceFailure: String?
     private var voiceSaving = false
+    private var voiceRecovery: NativeIpadVoiceRecovery?
+    private var voiceRecoveryTask: Task<Void, Never>?
+    private var voiceRecoveryAttempt: UUID?
+    private var inspectedVoiceRecoveryEpoch: UUID?
+    private weak var voiceRecoveryAlert: UIAlertController?
+
 
     private struct VoiceTarget {
         let scope: NativeIpadWorkspaceScope
@@ -81,6 +94,7 @@ final class NativeIpadWorkspace: NSObject {
     deinit { network.cancel() }
 
     func suspend() {
+        stopListening()
         lifecycleEpoch = UUID()
         retryTask?.cancel()
         sdk.suspendWorkspaceWrites()
@@ -89,6 +103,7 @@ final class NativeIpadWorkspace: NSObject {
 
     func enteredBackground() {
         capture?.enteredBackground()
+        closeVoiceRecoveryReview()
         updateStatus()
     }
 
@@ -101,6 +116,7 @@ final class NativeIpadWorkspace: NSObject {
         rendererReady = false
         documentEpoch = UUID()
         queueTask?.cancel()
+        closeVoiceRecoveryReview()
         suspend()
         resetPresentation()
         updateStatus()
@@ -114,9 +130,13 @@ final class NativeIpadWorkspace: NSObject {
             timeline = [:]
             contextsLimited = false
             limitedTimelines.removeAll()
+            openedContext = nil
+            previousContexts.removeAll()
+            currentTimelineCursor.removeAll()
             contextsScope = nil
             lastDevice = nil
             capture?.invalidate()
+            closeVoiceRecoveryReview()
             voiceTarget = nil
             voiceFailure = nil
             resetPresentation()
@@ -129,6 +149,7 @@ final class NativeIpadWorkspace: NSObject {
         store = store ?? (try? NativeIpadWorkspaceStore())
         capture?.enteredForeground()
         if voiceTarget == nil {
+            offerVoiceRecovery()
             flushIfPossible()
         } else {
             watchVoice()
@@ -157,6 +178,7 @@ final class NativeIpadWorkspace: NSObject {
             throw CancellationError()
         }
         updateStatus()
+        offerVoiceRecovery()
         return result.merging(["protocolVersion": 1]) { old, _ in old }
     }
 
@@ -166,9 +188,11 @@ final class NativeIpadWorkspace: NSObject {
             rendererReady = true
             return [:]
         case "snapshot":
-            return try await snapshot()
+            let before = try optionalID(request["before"])
+            return try await NativeFirebaseSDKAdapter.$before.withValue(before) { try await snapshot() }
         case "items":
-            return try await items(id(request["contextId"]))
+            let before = try optionalID(request["before"])
+            return try await NativeFirebaseSDKAdapter.$before.withValue(before) { try await items(id(request["contextId"])) }
         case "diagnostics":
             refreshCounts()
             var summary: [String: Any] = ["build": Self.build, "pendingCount": queuedCount, "draftCount": draftCount,
@@ -180,7 +204,8 @@ final class NativeIpadWorkspace: NSObject {
             _ = await UIApplication.shared.open(coordinator.workspaceAccessURL)
             return [:]
         case "attachment":
-            return try await attachment(request)
+            let before = try currentTimelineCursor[id(request["contextId"])]
+            return try await NativeFirebaseSDKAdapter.$before.withValue(before) { try await attachment(request) }
         case "copyText":
             guard coordinator.workspaceInstallation != nil else { throw NativeIpadWorkspaceAuthority.Failure.unauthorized }
             UIPasteboard.general.string = try string(request["text"], maxBytes: 262_144)
@@ -261,15 +286,24 @@ final class NativeIpadWorkspace: NSObject {
         await resumeSession()
         alignProjections()
         let device = coordinator.workspaceInstallation
+        let older = NativeFirebaseSDKAdapter.before != nil
+        var next: String?
+        if older && !connected && device != nil { throw NativeIpadWorkspaceAuthority.Failure.retryLater }
         if connected, device != nil {
             let previousBinding = contextsScope
             do {
                 try await coordinator.deliverWorkspaceContexts { rows in
                     guard foreground else { throw CancellationError() }
                     alignProjections()
+                    if contexts.map(\.id) != rows.map(\.id) {
+                        previousContexts = Array((contexts + previousContexts.filter { prior in
+                            !contexts.contains { $0.id == prior.id }
+                        }).prefix(300))
+                    }
                     contexts = rows
                     contextsLimited = sdk.workspaceContextsLimited
-                    if let current = coordinator.workspaceScope {
+                    next = sdk.nextContext
+                    if !older, let current = coordinator.workspaceScope {
                         saveCache(Projection(rows: rows, limited: contextsLimited), scope: current, key: "contexts")
                     }
                     synced = true
@@ -277,19 +311,21 @@ final class NativeIpadWorkspace: NSObject {
             } catch {
                 alignProjections()
                 if coordinator.workspaceInstallation == nil { sessionDidChange() }
+                if older, coordinator.phase == .ready, previousBinding == contextsScope { throw error }
                 if coordinator.phase == .ready, previousBinding == contextsScope,
                    contexts.isEmpty, connected, !(error is CancellationError) { throw error }
             }
         }
         refreshCounts()
         flushIfPossible()
-        let visible = projectedContexts()
+        let visible = projectedContexts(includeNew: !older)
         let limit = NativeFirebaseDataSession.maximumRecords
         var payload: [String: Any] = [
             "phase": phaseText, "contexts": visible.prefix(limit).map(Self.context), "online": connected,
             "writesEnabled": coordinator.workspaceScope != nil && store != nil, "pendingCount": queuedCount,
         ]
         if contextsLimited || visible.count > limit { payload["limited"] = true }
+        if let next { payload["next"] = next }
         if let device = coordinator.workspaceInstallation {
             let display = lastDevice.flatMap {
                 $0.id == device.id && $0.mode == device.mode && $0.updatedAt > device.updatedAt ? $0 : nil
@@ -303,13 +339,23 @@ final class NativeIpadWorkspace: NSObject {
         let changed: [String: Any] = ["items": [], "sessionChanged": true]
         guard let device = coordinator.workspaceInstallation else { return changed }
         let scope = coordinator.workspaceScope
-        let pendingJobs = jobs().filter { $0.contextID == contextID }
+        let before = NativeFirebaseSDKAdapter.before
+        var next: String?
+        if before != nil && !connected { throw NativeIpadWorkspaceAuthority.Failure.retryLater }
+        let pendingJobs = before == nil ? jobs().filter { $0.contextID == contextID } : []
         let pendingCreation = pendingJobs.contains { Self.localTitle($0) != nil }
-        let confirmed = contexts.contains { $0.id == contextID }
+        if let row = (contexts + previousContexts).first(where: { $0.id == contextID }) {
+            openedContext = row
+        }
+        let confirmed = openedContext?.id == contextID
         guard confirmed || pendingCreation || device.mode == .all && connected else {
             throw NativeIpadWorkspaceAuthority.Failure.unauthorized
         }
-        if let scope, timeline[contextID] == nil,
+        if currentTimelineCursor[contextID] != before {
+            timeline.removeValue(forKey: contextID)
+            limitedTimelines.remove(contextID)
+        }
+        if before == nil, let scope, timeline[contextID] == nil,
            let projection = cached(Projection<NativeFirebaseItem>.self, scope: scope, key: contextID) {
             timeline[contextID] = projection.rows
             if projection.limited { limitedTimelines.insert(contextID) }
@@ -320,10 +366,12 @@ final class NativeIpadWorkspace: NSObject {
                     guard foreground else { return }
                     alignProjections()
                     timeline[contextID] = records
+                    currentTimelineCursor[contextID] = before
+                    next = sdk.nextItem
                     let limited = sdk.workspaceItemsLimited
                     if limited { limitedTimelines.insert(contextID) }
                     else { limitedTimelines.remove(contextID) }
-                    if let current = coordinator.workspaceScope {
+                    if before == nil, let current = coordinator.workspaceScope {
                         saveCache(Projection(rows: records, limited: limited), scope: current, key: contextID)
                     }
                 }
@@ -365,6 +413,7 @@ final class NativeIpadWorkspace: NSObject {
         }
         var payload: [String: Any] = ["items": Array(entries.suffix(limit))]
         if entries.count > limit || limitedTimelines.contains(contextID) { payload["limited"] = true }
+        if let next { payload["next"] = next }
         return payload
     }
 
@@ -373,12 +422,17 @@ final class NativeIpadWorkspace: NSObject {
         let scope = coordinator.workspaceScope
         let binding = scope.map(cacheScope) ?? device.map { "\($0.id):\($0.mode.rawValue):\($0.version)" }
         guard contextsScope != binding else { return }
+        closeVoiceRecoveryReview()
+        stopListening()
+        openedContext = nil
         contextsScope = binding
         synced = false
         let saved = scope.flatMap { cached(Projection<NativeFirebaseContext>.self, scope: $0, key: "contexts") }
         contexts = saved?.rows ?? []
         contextsLimited = saved?.limited == true
         timeline = [:]
+        previousContexts.removeAll()
+        currentTimelineCursor.removeAll()
         limitedTimelines.removeAll()
     }
 
@@ -399,15 +453,15 @@ final class NativeIpadWorkspace: NSObject {
         }
     }
 
-    private func projectedContexts() -> [NativeFirebaseContext] {
+    private func projectedContexts(includeNew: Bool = true) -> [NativeFirebaseContext] {
         var projected = Dictionary(uniqueKeysWithValues: contexts.map { ($0.id, $0) })
         guard let scope = coordinator.workspaceScope else { return contexts }
-        for job in jobs() where !job.requiresRetry {
-            if let title = Self.localTitle(job), projected[job.contextID] == nil {
+        for job in jobs() {
+            if includeNew, let title = Self.localTitle(job), projected[job.contextID] == nil {
                 projected[job.contextID] = .init(id: job.contextID, title: title, originDeviceID: scope.device.id,
                     createdAt: job.createdAt, updatedAt: job.createdAt)
             }
-            guard let current = projected[job.contextID] else { continue }
+            guard !job.requiresRetry, let current = projected[job.contextID] else { continue }
             switch job.command {
             case .deleteChat: projected.removeValue(forKey: job.contextID)
             case let .rename(_, title):
@@ -495,7 +549,7 @@ final class NativeIpadWorkspace: NSObject {
     private func validateDraftContext(_ id: String?, scope: NativeIpadWorkspaceScope) throws {
         if let id, scope.device.mode == .own {
             // Access downgrades must not reveal drafts from other devices.
-            let hasOwnedParent = contexts.contains { $0.id == id && $0.originDeviceID == scope.device.id }
+            let hasOwnedParent = (contexts + previousContexts + [openedContext].compactMap { $0 }).contains { $0.id == id && $0.originDeviceID == scope.device.id }
             let jobs = try store?.jobs(scope: scope.partition) ?? []
             let localParent = jobs.contains { job in
                 guard job.contextID == id else { return false }
@@ -660,6 +714,20 @@ final class NativeIpadWorkspace: NSObject {
         let presentation = WorkspacePresentation(root)
         picker = presentation
         defer { if picker === presentation { picker = nil } }
+        if kind == "preview" || kind == "play", let scope = coordinator.workspaceScope, let store {
+            for job in try store.jobs(scope: scope.partition) where job.contextID == context {
+                guard case let .voice(id, _, file, _, _) = job.command, id == item else { continue }
+                try validateDraftContext(context, scope: scope)
+                let source = try store.fileURL(file)
+                guard voiceTarget == nil else { throw NativeIpadVoiceCapture.Failure.busy }
+                try playLocal(source)
+                let alert = UIAlertController(title: "Voice note", message: "Playing on this iPad", preferredStyle: .alert)
+                alert.addAction(.init(title: "Done", style: .cancel) { [weak self] _ in self?.stopListening() })
+                listeningAlert = alert
+                root.present(alert, animated: true)
+                return ["outcome": "completed"]
+            }
+        }
         let outcome = try await coordinator.shareAttachment(contextID: context, itemID: item,
             foregroundActive: fence(epoch)) { file in
             try file.requireShareable()
@@ -680,18 +748,21 @@ final class NativeIpadWorkspace: NSObject {
     private func voice(_ request: [String: Any], scope: NativeIpadWorkspaceScope, store: NativeIpadWorkspaceStore) async throws -> [String: Any] {
         let kind = try string(request["kind"], maxBytes: 32)
         switch kind {
-        case "play": return try await attachment(request)
+        case "play":
+            let before = try currentTimelineCursor[id(request["contextId"])]
+            return try await NativeFirebaseSDKAdapter.$before.withValue(before) { try await attachment(request) }
         case "retryTranscription":
             _ = try await call(.retryTranscription(id(request["contextId"]), id(request["itemId"])), scope: scope)
         case "start":
-            guard #available(iOS 17.0, *), voiceTarget == nil, let installation = UUID(uuidString: scope.device.id) else {
+            guard #available(iOS 17.0, *), voiceTarget == nil, listeningAlert == nil, !voiceSaving, voiceRecoveryTask == nil, voiceRecoveryAlert == nil,
+                  let installation = UUID(uuidString: scope.device.id) else {
                 throw NativeIpadVoiceCapture.Failure.busy
             }
             let c = try uuid(request["contextId"])
             let itemID = try id(request["itemId"])
             let title = try title(request["title"])
             let new = try flag(request["createsContext"])
-            guard new || contexts.contains(where: { $0.id == c.uuidString.lowercased() }) else {
+            guard new || (contexts + previousContexts + [openedContext].compactMap { $0 }).contains(where: { $0.id == c.uuidString.lowercased() }) else {
                 throw NativeIpadVoiceCapture.Failure.notAuthorized
             }
             voiceFailure = nil
@@ -700,14 +771,17 @@ final class NativeIpadWorkspace: NSObject {
                     context: c, generation: 1))
             do {
                 if capture == nil {
+                    let recovery = try recoveryStore()
                     let driver = try NativeIpadAVFoundationVoice(currentScope: { [weak self] in self?.currentVoiceScope },
                                                                foreground: { [weak self] in self?.foreground == true },
-                                                               allowBackground: true)
+                                                               allowBackground: true, recovery: recovery,
+                                                               recoveryTarget: { [weak self] in self?.recoveryTarget })
                     recorder = driver
                     capture = .init(driver: driver, clock: NativeIpadMonotonicVoiceClock(),
                                     currentScope: { [weak self] in self?.currentVoiceScope }, allowBackground: true,
                                     onPhaseChange: { [weak self] in self?.updateStatus() })
                 }
+                inspectedVoiceRecoveryEpoch = nil
                 capture?.enteredForeground()
                 try await capture?.start()
                 watchVoice()
@@ -716,6 +790,7 @@ final class NativeIpadWorkspace: NSObject {
                 voiceFailure = error as? NativeIpadVoiceCapture.Failure == .permissionDenied ?
                     "Allow microphone access in Settings to record a voice note." : "The recording could not start."
                 updateStatus()
+                offerVoiceRecovery()
                 throw error
             }
         case "status":
@@ -769,6 +844,7 @@ final class NativeIpadWorkspace: NSObject {
                 if self.voiceTarget != nil, self.capture?.snapshot().phase == .idle {
                     self.voiceFailure = "Recording was interrupted."
                     self.voiceTarget = nil
+                    self.offerVoiceRecovery()
                     self.flushIfPossible()
                 }
                 self.updateStatus()
@@ -778,6 +854,63 @@ final class NativeIpadWorkspace: NSObject {
         }
     }
 
+    private func stopListening() {
+        if let localPlayer {
+            localPlayer.stop()
+            try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        }
+        localPlayer = nil
+        listeningAlert?.dismiss(animated: false)
+        listeningAlert = nil
+        playRecording = nil
+    }
+
+    private func playLocal(_ url: URL) throws {
+        let player = try AVAudioPlayer(contentsOf: url, fileTypeHint: AVFileType.m4a.rawValue)
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback)
+        try session.setActive(true)
+        guard player.play() else {
+            try? session.setActive(false, options: [.notifyOthersOnDeactivation])
+            throw NativeAttachmentDownload.Failure.unavailable
+        }
+        localPlayer = player
+    }
+
+    // The foreground watcher revisits a sealed take. Never wait for a user
+    // decision inside a bridge call or start audio without an explicit tap.
+    private func confirmRecording(_ id: UUID, url: URL) {
+        guard listeningAlert == nil, let root = rootPresenter else { return }
+        let listen = playRecording == id
+        playRecording = nil
+        var message = "Saved on this iPad. Send this voice note to the chat?"
+        if listen {
+            do { try playLocal(url); message = "Playing on this iPad" }
+            catch { message = "Could not play this recording." }
+        }
+        let alert = UIAlertController(title: "Voice note", message: message, preferredStyle: .alert)
+        alert.addAction(.init(title: "Play", style: .default) { [weak self, weak alert] _ in
+            guard let self, self.listeningAlert === alert else { return }
+            self.stopListening()
+            self.playRecording = id
+        })
+        alert.addAction(.init(title: "Send", style: .default) { [weak self, weak alert] _ in
+            guard let self, self.listeningAlert === alert, self.currentVoiceScope != nil else { return }
+            self.stopListening()
+            self.sendRecording = id
+        })
+        alert.addAction(.init(title: "Discard", style: .destructive) { [weak self, weak alert] _ in
+            guard let self, self.listeningAlert === alert, self.capture?.snapshot().recording?.id == id else { return }
+            self.stopListening()
+            self.capture?.cancel(id: id)
+            self.voiceTarget = nil
+            self.voiceFailure = nil
+            self.flushIfPossible()
+        })
+        listeningAlert = alert
+        root.present(alert, animated: true)
+    }
+
     private func adoptRecordingIfReady() async throws {
         guard !voiceSaving, UIApplication.shared.isProtectedDataAvailable, let target = voiceTarget, let store,
               let recording = capture?.snapshot().recording, let recorder else { return }
@@ -785,6 +918,10 @@ final class NativeIpadWorkspace: NSObject {
         updateStatus()
         defer { voiceSaving = false; updateStatus() }
         let source = try recorder.savedFileURL(id: recording.id)
+        guard sendRecording == recording.id else {
+            confirmRecording(recording.id, url: source)
+            return
+        }
         let file = try await store.stage(source: source, name: "Voice note.m4a", type: recording.contentType)
         do {
             guard self.currentVoiceScope == target.captureScope, voiceTarget?.itemID == target.itemID,
@@ -794,10 +931,143 @@ final class NativeIpadWorkspace: NSObject {
                 createsContext: target.createsContext))
             try store.enqueue(scope: target.scope.partition, job: job)
         } catch { try? store.discard(file); throw error }
+        sendRecording = nil
         capture?.cancel(id: recording.id)
+        inspectedVoiceRecoveryEpoch = target.scope.epoch
         voiceTarget = nil
         voiceFailure = nil
         flushIfPossible()
+    }
+
+    private var recoveryTarget: (NativeIpadWorkspaceScope, NativeIpadVoiceRecovery.Target)? {
+        guard let voiceTarget, currentVoiceScope == voiceTarget.captureScope,
+              let target = try? NativeIpadVoiceRecovery.Target(contextID: voiceTarget.contextID, itemID: voiceTarget.itemID,
+                                                               title: voiceTarget.title, createsContext: voiceTarget.createsContext) else { return nil }
+        return (voiceTarget.scope, target)
+    }
+
+    private func recoveryStore() throws -> NativeIpadVoiceRecovery {
+        if let voiceRecovery { return voiceRecovery }
+        let recovery = try NativeIpadVoiceRecovery()
+        voiceRecovery = recovery
+        return recovery
+    }
+
+    private func offerVoiceRecovery() {
+        guard rendererReady, foreground, UIApplication.shared.isProtectedDataAvailable,
+              voiceTarget == nil, voiceRecoveryTask == nil, voiceRecoveryAlert == nil,
+              let scope = coordinator.workspaceScope, inspectedVoiceRecoveryEpoch != scope.epoch,
+              let store, let recovery = try? recoveryStore() else { return }
+        let attempt = UUID()
+        let document = documentEpoch
+        voiceRecoveryAttempt = attempt
+        voiceRecoveryTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.voiceRecoveryAttempt == attempt {
+                    self.voiceRecoveryTask = nil
+                    self.voiceRecoveryAttempt = nil
+                }
+            }
+            do {
+                let candidate = try await recovery.review(scope: scope) {
+                    self.canReviewVoice(scope, document: document) && self.voiceRecoveryAttempt == attempt
+                }
+                guard self.canReviewVoice(scope, document: document), self.voiceRecoveryAttempt == attempt else { return }
+                if let candidate {
+                    if try store.hasAdoptedVoice(scope: scope.partition, itemID: candidate.target.itemID) {
+                        try recovery.discard(candidate, scope: scope)
+                    } else {
+                        guard let root = self.rootPresenter else { return }
+                        self.presentVoiceRecovery(candidate, scope: scope, document: document, root: root)
+                    }
+                }
+                self.inspectedVoiceRecoveryEpoch = scope.epoch
+            } catch {
+                // A lock or account transition leaves the sealed note for
+                // the next authorized foreground review.
+                if self.canReviewVoice(scope, document: document), !(error is CancellationError) {
+                    self.inspectedVoiceRecoveryEpoch = scope.epoch
+                }
+            }
+        }
+    }
+
+    private func canReviewVoice(_ scope: NativeIpadWorkspaceScope, document: UUID) -> Bool {
+        guard let current = coordinator.workspaceScope else { return false }
+        return documentEpoch == document && foreground && UIApplication.shared.isProtectedDataAvailable &&
+            voiceTarget == nil && current.partition == scope.partition && current.epoch == scope.epoch &&
+            current.device.version == scope.device.version
+    }
+
+    private func closeVoiceRecoveryReview() {
+        voiceRecoveryTask?.cancel()
+        voiceRecoveryTask = nil
+        voiceRecoveryAttempt = nil
+        inspectedVoiceRecoveryEpoch = nil
+        voiceRecoveryAlert?.dismiss(animated: false)
+        voiceRecoveryAlert = nil
+    }
+
+    private func presentVoiceRecovery(_ candidate: NativeIpadVoiceRecovery.Candidate, scope: NativeIpadWorkspaceScope,
+                                      document: UUID, root: UIViewController) {
+        let seconds = (candidate.artifact.durationMs + 999) / 1000
+        let formatter = DateComponentsFormatter()
+        formatter.allowedUnits = [.hour, .minute, .second]
+        formatter.unitsStyle = .full
+        let runtime = formatter.string(from: TimeInterval(seconds)) ?? "\(seconds) seconds"
+        let alert = UIAlertController(title: "Recovered voice note",
+            message: "A recording (\(runtime)) is saved on this iPad. Send it to its original chat, discard it, or review it later.",
+            preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Send voice note", style: .default) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.voiceRecoveryAlert = nil
+                await self.sendRecoveredVoice(candidate, scope: scope, document: document)
+            }
+        })
+        alert.addAction(UIAlertAction(title: "Discard", style: .destructive) { [weak self] _ in
+            guard let self else { return }
+            self.voiceRecoveryAlert = nil
+            guard self.canReviewVoice(scope, document: document) else { return }
+            do { try self.voiceRecovery?.discard(candidate, scope: scope) }
+            catch { self.inspectedVoiceRecoveryEpoch = nil }
+        })
+        alert.addAction(UIAlertAction(title: "Later", style: .cancel) { [weak self] _ in self?.voiceRecoveryAlert = nil })
+        voiceRecoveryAlert = alert
+        root.present(alert, animated: true)
+    }
+
+    private func sendRecoveredVoice(_ candidate: NativeIpadVoiceRecovery.Candidate, scope: NativeIpadWorkspaceScope,
+                                    document: UUID) async {
+        guard canReviewVoice(scope, document: document), !voiceSaving, let store, let recovery = voiceRecovery else { return }
+        voiceSaving = true
+        updateStatus()
+        defer { voiceSaving = false; updateStatus() }
+        var stagedFile: NativeIpadWorkspaceFile?
+        do {
+            if try !store.hasAdoptedVoice(scope: scope.partition, itemID: candidate.target.itemID) {
+                let source = try recovery.fileURL(candidate, scope: scope)
+                let file = try await store.stage(source: source, name: "Voice note.m4a", type: candidate.artifact.contentType)
+                stagedFile = file
+                guard canReviewVoice(scope, document: document), file.size == candidate.artifact.byteCount else {
+                    throw CancellationError()
+                }
+                let target = candidate.target
+                let job = try NativeIpadWorkspaceJob(contextID: target.contextID, command: .voice(
+                    itemID: target.itemID, title: target.title, file: file, durationMS: candidate.artifact.durationMs,
+                    createsContext: target.createsContext))
+                try store.enqueue(scope: scope.partition, job: job)
+                stagedFile = nil
+            }
+            try? recovery.discard(candidate, scope: scope)
+            voiceFailure = nil
+            flushIfPossible()
+        } catch {
+            if let stagedFile { try? store.discard(stagedFile) }
+            inspectedVoiceRecoveryEpoch = nil
+            voiceFailure = "The recovered recording is still saved on this iPad. Try again."
+        }
     }
 
     private func capturePayload() -> [String: Any] {
@@ -917,6 +1187,7 @@ final class NativeIpadWorkspace: NSObject {
             content = ["kind": "attachment", "name": file.name, "contentType": file.contentType, "size": file.size, "shareable": false]
             payload["durationMs"] = duration
             payload["voiceNote"] = true
+            payload["ready"] = true
         default: return nil
         }
         payload["id"] = itemID
@@ -929,7 +1200,7 @@ final class NativeIpadWorkspace: NSObject {
     }
 
     private static func device(_ value: InstallationDevice) -> [String: Any] {
-        ["id": value.id, "name": value.name, "access": value.mode.rawValue]
+        ["id": value.id, "name": value.name, "access": value.mode.rawValue, "version": value.version]
     }
 
     private func id(_ value: Any?) throws -> String { try uuid(value).uuidString.lowercased() }

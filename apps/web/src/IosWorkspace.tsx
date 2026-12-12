@@ -4,7 +4,7 @@ import { ChatContextMenu, type ChatMenuAnchor } from "./chat-context-menu.js";
 import { DeviceNameEditor } from "./device-name-editor.js";
 import { enableIosNativeWorkspaceWrites } from "./ios.js";
 import { useIpadDrafts } from "./ios-workspace-drafts.js";
-import { IpadWorkspaceSessionChanged, iosWorkspacePort, type IpadCapture, type IpadDiagnostics, type IpadImport, type IpadImportSource, type IpadItem, type IpadSnapshot, type IpadTarget, type IpadTimeline, type IpadWorkspacePort } from "./ios-workspace.js";
+import { IpadWorkspaceSessionChanged, iosWorkspacePort, type IpadCapture, type IpadDevice, type IpadDiagnostics, type IpadImport, type IpadImportSource, type IpadItem, type IpadPageInfo, type IpadSnapshot, type IpadTarget, type IpadTimeline, type IpadWorkspacePort } from "./ios-workspace.js";
 import { dayLabel } from "./media.js";
 import type { ContextRecord } from "./model.js";
 import { SidebarResize } from "./sidebar-resize.js";
@@ -16,6 +16,8 @@ import "./ios-workspace.css";
 
 const COMPACT_WIDTH = "(max-width: 839px)";
 const REFRESH_INTERVAL = 8_000;
+const MAX_PAGE_CURSORS = 32;
+const latestPage: readonly string[] = [];
 const emptyCapture: IpadCapture = { phase: "idle" };
 const emptyItems: IpadItem[] = [];
 const noInlineMedia = { attachmentBytes: async () => { throw new Error("Use the iPad attachment preview."); } };
@@ -31,6 +33,7 @@ type Theme = "system" | "light" | "dark";
 type DraftIntent = { key: string; text: string; code: boolean; target: IpadTarget };
 
 const titleForText = (text: string) => Array.from(text.trim().split(/\s+/).slice(0, 7).join(" ")).slice(0, 80).join("") || "New chat";
+const deviceScope = (device: IpadDevice) => `${device.id}:${device.access}:${device.version ?? ""}`;
 const targetFor = (context: ContextRecord | undefined, title: string): IpadTarget => ({
   contextId: context?.id ?? crypto.randomUUID(), itemId: crypto.randomUUID(), title: context?.title ?? title, createsContext: !context,
 });
@@ -53,6 +56,19 @@ function Action({ icon, children, onClick, disabled, danger }: {
   </button>;
 }
 
+function HistoryControls({ subject, page, path, disabled, historicalUnavailable, navigate }: {
+  subject: "chats" | "messages"; page: IpadPageInfo; path: readonly string[]; disabled: boolean;
+  historicalUnavailable: boolean; navigate(path: readonly string[]): void;
+}) {
+  const next = page.next && !path.includes(page.next) ? page.next : undefined;
+  if (!next && !path.length) return null;
+  return <nav className="ipad-history-controls" aria-label={`${subject === "chats" ? "Chat" : "Message"} history pages`}>
+    {path.length ? <button type="button" className="voice-action" onClick={() => navigate(latestPage)} disabled={disabled}>Latest {subject}</button> : null}
+    {path.length > 1 ? <button type="button" className="voice-action" onClick={() => navigate(path.slice(0, -1))} disabled={disabled || historicalUnavailable}>Newer {subject}</button> : null}
+    {next ? <button type="button" className="voice-action" onClick={() => navigate([...path.slice(-(MAX_PAGE_CURSORS - 1)), next])} disabled={disabled || historicalUnavailable}>Older {subject}</button> : null}
+  </nav>;
+}
+
 function useCompactWorkspace() {
   const [compact, setCompact] = useState(() => window.matchMedia?.(COMPACT_WIDTH).matches ?? false);
   useEffect(() => {
@@ -69,29 +85,63 @@ export function IosWorkspace({ port = iosWorkspacePort, controls, enableWrites =
   port?: IpadWorkspacePort; controls: SessionControls; enableWrites?: typeof enableIosNativeWorkspaceWrites;
 }) {
   const [snapshot, setSnapshot] = useState<IpadSnapshot>();
+  const [chatPath, setChatPath] = useState(latestPage);
+  const [chatPageError, setChatPageError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [stale, setStale] = useState(false);
+  const page = useRef(latestPage);
+  const scope = useRef<string | undefined>(undefined);
   const request = useRef<Promise<void> | undefined>(undefined);
   const life = useRef<symbol | undefined>(undefined);
   const freshUntil = useRef(0);
   const refreshSession = controls.refreshSession;
 
-  const refresh = useCallback(() => {
-    if (request.current) return request.current;
+  const navigateChats = useCallback(function loadChatPage(path?: readonly string[]): Promise<void> {
     const generation = life.current;
     if (!generation || document.hidden) return Promise.resolve();
+    const activeScope = scope.current;
+    if (request.current) return path === undefined ? request.current : request.current.then(() => {
+      if (life.current === generation && scope.current === activeScope) return loadChatPage(path);
+    });
+    const target = path ?? page.current;
+    const before = target.at(-1);
     setRefreshing(true);
-    const next = port.snapshot().then(value => {
+    setChatPageError(false);
+    const next = (before ? port.snapshot(before) : port.snapshot()).then(async value => {
       if (life.current !== generation) return;
+      let acceptedPage = target;
+      const currentScope = deviceScope(value.device);
+      if (before && scope.current !== currentScope) {
+        // A cursor belongs to the access scope that issued it.
+        setSnapshot(undefined);
+        page.current = latestPage;
+        setChatPath(latestPage);
+        acceptedPage = latestPage;
+        value = await port.snapshot();
+        if (life.current !== generation) return;
+      }
+      scope.current = deviceScope(value.device);
+      page.current = acceptedPage;
       freshUntil.current = performance.now() + 2 * REFRESH_INTERVAL;
-      setSnapshot(value); setStale(false);
+      setChatPath(acceptedPage); setSnapshot({ ...value }); setStale(false);
     }).catch((error: unknown) => {
       if (life.current !== generation) return;
-      setStale(true);
       if (error instanceof IpadWorkspaceSessionChanged) {
+        page.current = latestPage;
+        scope.current = undefined;
+        setChatPath(latestPage);
+        setStale(true);
         setSnapshot(undefined);
         refreshSession?.();
-      } else if (performance.now() > freshUntil.current) setSnapshot(undefined);
+      } else if (path !== undefined && performance.now() <= freshUntil.current) setChatPageError(true);
+      else {
+        setStale(true);
+        if (performance.now() > freshUntil.current) {
+          page.current = latestPage;
+          setChatPath(latestPage);
+          setSnapshot(undefined);
+        }
+      }
     }).finally(() => {
       if (request.current === next) request.current = undefined;
       if (life.current === generation) setRefreshing(false);
@@ -99,11 +149,15 @@ export function IosWorkspace({ port = iosWorkspacePort, controls, enableWrites =
     request.current = next;
     return next;
   }, [port, refreshSession]);
+  const refresh = useCallback(() => navigateChats(), [navigateChats]);
 
   const invalidate = useCallback(() => {
     if (!life.current) return;
     life.current = Symbol();
     request.current = undefined;
+    page.current = latestPage;
+    scope.current = undefined;
+    setChatPath(latestPage);
     freshUntil.current = 0;
     setSnapshot(undefined);
     refreshSession?.();
@@ -138,13 +192,15 @@ export function IosWorkspace({ port = iosWorkspacePort, controls, enableWrites =
     </div>
   </main>;
 
-  return <Workspace key={`${snapshot.device.id}:${snapshot.device.access}`} port={port} controls={controls} enableWrites={enableWrites}
-    snapshot={snapshot} refreshing={refreshing} stale={stale} refresh={refresh} invalidate={invalidate} />;
+  return <Workspace key={deviceScope(snapshot.device)} port={port} controls={controls} enableWrites={enableWrites}
+    snapshot={snapshot} refreshing={refreshing} stale={stale} refresh={refresh} invalidate={invalidate}
+    chatPath={chatPath} navigateChats={navigateChats} chatPageError={chatPageError} />;
 }
 
-function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, refresh, invalidate }: {
+function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, refresh, invalidate, chatPath, navigateChats, chatPageError }: {
   port: IpadWorkspacePort; controls: SessionControls; enableWrites: typeof enableIosNativeWorkspaceWrites;
   snapshot: IpadSnapshot; refreshing: boolean; stale: boolean; refresh(): Promise<void>; invalidate(): void;
+  chatPath: readonly string[]; navigateChats(path: readonly string[]): Promise<void>; chatPageError: boolean;
 }) {
   const { contexts, device, online, writesEnabled, pendingCount } = snapshot;
   const [selectedId, setSelectedId] = useState<string>();
@@ -164,7 +220,9 @@ function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, 
   const captureTarget = useRef<IpadTarget | undefined>(undefined);
   const captureWriteVersion = useRef(0);
   const volume = useRef<((level: number) => void) | undefined>(undefined);
-  const [messages, setMessages] = useState<IpadTimeline & { contextId: string }>();
+  const [messages, setMessages] = useState<IpadTimeline & { contextId: string; path: readonly string[] }>();
+  const [timelinePage, setTimelinePage] = useState<{ contextId: string; path: readonly string[] }>();
+  const [timelineLoading, setTimelineLoading] = useState(false);
   const [timelineError, setTimelineError] = useState<string>();
   const [pinOverride, setPinOverride] = useState<Map<string, ContextRecord["pinnedAt"]>>(() => new Map());
   const draftIntent = useRef<DraftIntent | undefined>(undefined);
@@ -175,13 +233,29 @@ function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, 
   const textarea = useRef<HTMLTextAreaElement>(null);
   const dialogOpener = useRef<HTMLElement | undefined>(undefined);
   const compact = useCompactWorkspace();
-  const context = contexts.find(row => row.id === selectedId);
+  const selectedRow = contexts.find(row => row.id === selectedId);
+  const previousRow = useRef<{ context: ContextRecord; before: string | undefined } | undefined>(undefined);
+  const chatBefore = chatPath.at(-1);
+  const lastRow = previousRow.current;
+  const context = selectedRow ?? (lastRow && lastRow.context.id === selectedId && lastRow.before !== chatBefore ? lastRow.context : undefined);
   const contextId = context?.id;
-  const items = messages && messages.contextId === contextId ? messages.items : emptyItems;
+  const timeline = messages?.contextId === contextId ? messages : undefined;
+  const items = timeline?.items ?? emptyItems;
+  const timelinePath = timeline?.path ?? latestPage;
+  const requestedTimelinePath = timelinePage?.contextId === contextId ? timelinePage?.path ?? latestPage : latestPage;
+  const timelineBefore = requestedTimelinePath.at(-1);
   const drafts = useIpadDrafts(port, contextId, writesEnabled);
   const scroll = useTimelineScroll(contextId ?? "", items.map(item => item.id));
   const writeBlocked = !writesEnabled || stale;
   const captureActive = capture.phase !== "idle" && capture.phase !== "failed";
+
+  useLayoutEffect(() => {
+    if (selectedRow) previousRow.current = { context: selectedRow, before: chatBefore };
+  }, [selectedRow, chatBefore]);
+  useLayoutEffect(() => {
+    const list = sidebar.current?.querySelector(".context-list-wrap");
+    if (list) list.scrollTop = 0;
+  }, [chatBefore]);
 
   useEffect(() => {
     mounted.current = true;
@@ -215,17 +289,20 @@ function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, 
 
   useEffect(() => {
     setTimelineError(undefined);
-    if (!contextId) { setMessages(undefined); return; }
+    if (!contextId) { setMessages(undefined); setTimelineLoading(false); return; }
     let valid = true;
-    void port.items(contextId, snapshot.device).then(timeline => {
-      if (valid) setMessages({ ...timeline, contextId, items: [...timeline.items].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)) });
+    setTimelineLoading(true);
+    const request = timelineBefore ? port.items(contextId, snapshot.device, timelineBefore) : port.items(contextId, snapshot.device);
+    void request.then(result => {
+      if (valid) setMessages({ ...result, contextId, path: requestedTimelinePath, items: [...result.items].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)) });
     }).catch((error: unknown) => {
       if (!valid) return;
       if (error instanceof IpadWorkspaceSessionChanged) invalidate();
       else setTimelineError("Could not refresh this chat.");
-    });
+    }).finally(() => { if (valid) setTimelineLoading(false); });
     return () => { valid = false; };
-  }, [port, contextId, snapshot, invalidate]);
+  }, [port, contextId, snapshot, invalidate, timelineBefore, requestedTimelinePath]);
+  useLayoutEffect(() => { scroll.scrollToBottom(); }, [timelinePath]);
 
   const publishCapture = useCallback((value: IpadCapture) => {
     if (value.level !== undefined) volume.current?.(value.level);
@@ -267,6 +344,7 @@ function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, 
     if (restoreFocus) window.requestAnimationFrame(() => drawerButton.current?.focus());
   }
   function select(id?: string) {
+    if (id !== selectedId) setTimelinePage(undefined);
     setSelectedId(id); setMenu(undefined);
     setAlert(undefined); setNotice(undefined);
     closeDrawer(true);
@@ -315,7 +393,9 @@ function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, 
       await port.write({ kind: "send", text, code, ...target });
       if (!mounted.current) return;
       drafts.consumed(); draftIntent.current = undefined; setSelectedId(target.contextId);
-      setNotice("Message saved to the outbox."); await refresh();
+      setTimelinePage(undefined);
+      setNotice("Message saved to the outbox.");
+      await (target.createsContext ? navigateChats(latestPage) : refresh());
       scroll.scrollToBottom(target.contextId);
     }, "Could not confirm the send. Your draft is available to retry.");
   }
@@ -403,8 +483,8 @@ function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, 
       if (kind === "cancel") finishDialog();
       if (value.phase === "idle" && kind !== "start") {
         captureTarget.current = undefined;
-        if (kind !== "cancel" && target) setSelectedId(target.contextId);
-        await refresh();
+        if (kind !== "cancel" && target) { setSelectedId(target.contextId); setTimelinePage(undefined); }
+        await (kind !== "cancel" && target?.createsContext ? navigateChats(latestPage) : refresh());
       }
     }, kind === "start" ? "Could not start recording. Check microphone access in Settings." : "Could not complete the recording action. Try again.");
   }
@@ -440,13 +520,14 @@ function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, 
         await port.write({ kind: "deleteItem", contextId: pending.item.contextId, itemId: pending.item.id });
       } else if (pending.kind === "file") {
         await port.sendImport(pending.file.handle, pending.target);
-        if (mounted.current) { setSelectedId(pending.target.contextId); setNotice("File saved to the outbox."); }
+        if (mounted.current) { setSelectedId(pending.target.contextId); setTimelinePage(undefined); setNotice("File saved to the outbox."); }
       } else if (pending.kind === "paste") {
         await port.write({ kind: "send", text: pending.text, code: false, preserveDraft: true, ...pending.target });
-        if (mounted.current) { setSelectedId(pending.target.contextId); setNotice("Message saved to the outbox."); }
+        if (mounted.current) { setSelectedId(pending.target.contextId); setTimelinePage(undefined); setNotice("Message saved to the outbox."); }
       } else return;
       if (!mounted.current) return;
-      finishDialog(); await refresh();
+      finishDialog();
+      await ((pending.kind === "paste" || pending.kind === "file") && pending.target.createsContext ? navigateChats(latestPage) : refresh());
     }, "Could not confirm the change. Try again.");
   }
 
@@ -563,15 +644,16 @@ function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, 
       case "message": {
         const item = dialog.item;
         const transcript = item.transcription;
+        const localRecording = item.voiceNote === true && (item.syncState === "pending" || item.syncState === "paused" || item.syncState === "failed");
         return modal(item.content.kind === "attachment" ? item.content.name : "Message options", <>
-          <DialogCopyAction label={item.content.kind === "attachment" ? "Copy file" : "Copy message"} onCopy={() => copy(item)} disabled={stale || busy || !item.ready} />
+          {!localRecording ? <DialogCopyAction label={item.content.kind === "attachment" ? "Copy file" : "Copy message"} onCopy={() => copy(item)} disabled={stale || busy || !item.ready} /> : null}
           {transcript?.state === "completed" ? <DialogCopyAction label="Copy transcript" disabled={stale || busy} onCopy={() => port.copyText(transcript.text)} /> : null}
           {item.content.kind === "attachment" ? <>
             <Action icon="file" onClick={() => playbackAction("preview", item)} disabled={stale || busy || !item.ready}>Preview</Action>
-            <Action icon="save" onClick={() => playbackAction("save", item)} disabled={stale || busy || !item.ready}>Save to Files</Action>
+            {!localRecording ? <Action icon="save" onClick={() => playbackAction("save", item)} disabled={stale || busy || !item.ready}>Save to Files</Action> : null}
             <Action icon="share" onClick={() => playbackAction("share", item)} disabled={stale || busy || !item.ready || !item.shareable}>Share</Action>
           </> : null}
-          <Action icon="trash" danger disabled={!canEdit} onClick={() => show({ kind: "deleteItem", item })}>Delete message…</Action>
+          <Action icon="trash" danger disabled={!canEdit || localRecording} onClick={() => show({ kind: "deleteItem", item })}>Delete message…</Action>
         </>);
       }
       case "dictionary": return modal("Voice dictionary", <VoiceDictionaryPanel service={port} online={online && !stale} allowed={device.access === "all"} />);
@@ -630,7 +712,12 @@ function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, 
           const rect = opener.getBoundingClientRect(); openContextMenu(row, { x: rect.right, y: rect.bottom }, opener);
         }} onContextMenu={openContextMenu} onSettings={() => show({ kind: "settings" })} onRefresh={() => void refresh()}
         refreshing={refreshing} blocked={false} name={device.name} email={subtitle}
-        {...(snapshot.limited ? { listNotice: "Showing pinned and recent chats." } : {})} />
+        {...(chatPath.length ? { listNotice: "Showing earlier chats." } : snapshot.limited ? { listNotice: "Showing pinned and recent chats." } : {})}
+        listControls={<>
+          <HistoryControls subject="chats" page={snapshot} path={chatPath} disabled={refreshing || busy} historicalUnavailable={stale || !online}
+            navigate={path => void navigateChats(path)} />
+          {chatPageError ? <p className="ipad-workspace-note" role="alert">Could not open this page. Try again or return to the latest chats.</p> : null}
+        </>} />
       <SidebarResize accountId={device.id} sidebarRef={sidebar} compact={compact} />
       {compact && drawer ? <button type="button" className="drawer-backdrop" aria-label="Close chat sidebar" tabIndex={-1} onClick={() => closeDrawer(true)} /> : null}
       <main className="main-panel" ref={main}>
@@ -643,11 +730,14 @@ function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, 
             } else show({ kind: "settings" });
           }} blocked={false} />
         {alert && !dialog ? <div className="error-banner" role="alert"><span>{alert}</span><button type="button" className="icon-button" aria-label="Dismiss error" onClick={() => setAlert(undefined)}><WorkspaceIcon name="close" /></button></div> : null}
+        {contextId && timeline ? <HistoryControls subject="messages" page={timeline} path={timelinePath} disabled={timelineLoading || busy}
+          historicalUnavailable={stale || !online} navigate={path => setTimelinePage({ contextId, path })} /> : null}
         <div className="timeline-region">
           <section className="timeline" ref={scroll.viewport} aria-label="Messages">
             <div className="timeline-content" ref={scroll.content}>
               {contextId && timelineError ? <p role="alert" className="ipad-workspace-note">{timelineError} <button type="button" className="voice-action" onClick={() => void refresh()}>Retry</button></p> : null}
-              {contextId && messages?.contextId === contextId && messages.limited ? <p className="ipad-workspace-note" role="status">Showing recent messages. Older messages are outside this view.</p> : null}
+              {timelinePath.length ? <p className="ipad-workspace-note" role="status">Showing earlier messages.</p> : timeline?.limited && !timeline.next ?
+                <p className="ipad-workspace-note" role="status">Showing recent messages. Older messages are outside this view.</p> : null}
               {items.length > 0 ? items.map(itemView) : <div className="empty">
                 <WorkspaceIcon name="stack" /><strong>{contextId ? messages?.contextId === contextId ? "No messages yet" : "Loading messages" : "Start a chat with yourself"}</strong>
                 {!contextId && writesEnabled ? <span>Send a message, attach a file, or record a voice note.</span> : null}

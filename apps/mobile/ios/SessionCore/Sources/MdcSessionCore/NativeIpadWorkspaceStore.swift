@@ -153,7 +153,7 @@ public final class NativeIpadWorkspaceStore {
                 guard sqlite3_step(row) == SQLITE_ROW else { throw Failure.unavailable }
                 return sqlite3_column_int(row, 0)
             }
-            guard (0...2).contains(version) else { throw Failure.invalid }
+            guard (0...3).contains(version) else { throw Failure.invalid }
             if version == 0 {
                 try execute("BEGIN IMMEDIATE")
                 try execute("CREATE TABLE IF NOT EXISTS drafts (scope TEXT NOT NULL, context TEXT NOT NULL, value BLOB NOT NULL, PRIMARY KEY (scope,context))")
@@ -166,6 +166,12 @@ public final class NativeIpadWorkspaceStore {
                 try execute("BEGIN IMMEDIATE")
                 try execute("CREATE TABLE deliveries (scope TEXT PRIMARY KEY NOT NULL, total INTEGER NOT NULL)")
                 try execute("PRAGMA user_version = 2")
+                try execute("COMMIT")
+            }
+            if version < 3 {
+                try execute("BEGIN IMMEDIATE")
+                try execute("CREATE TABLE voice_adoptions (scope TEXT NOT NULL, item TEXT NOT NULL, stamp INTEGER NOT NULL, PRIMARY KEY (scope,item))")
+                try execute("PRAGMA user_version = 3")
                 try execute("COMMIT")
             }
         } catch { try? execute("ROLLBACK"); throw error }
@@ -196,6 +202,12 @@ public final class NativeIpadWorkspaceStore {
             if existing == nil {
                 try save(job, "INSERT INTO queue(scope,id,value) VALUES(?,?,?)", [scope, job.id])
             }
+            if case .voice = job.command {
+                let stamp = Int64(Date().timeIntervalSince1970)
+                try execute("INSERT OR REPLACE INTO voice_adoptions(scope,item,stamp) VALUES(?,?,?)",
+                            [scope, job.id, String(stamp)])
+                try execute("DELETE FROM voice_adoptions WHERE stamp < ?", [String(stamp - 8 * 24 * 60 * 60)])
+            }
             if !preserveDraft, case let .send(_, _, text, code, createsContext) = job.command {
                 let draftID = createsContext ? nil : job.contextID
                 if try draft(scope: scope, contextID: draftID) == .init(text: text, code: code) {
@@ -211,6 +223,21 @@ public final class NativeIpadWorkspaceStore {
 
     public func jobs(scope: String) throws -> [NativeIpadWorkspaceJob] {
         try load(NativeIpadWorkspaceJob.self, "SELECT value FROM queue WHERE scope = ? ORDER BY rowid", [scope])
+    }
+
+    /// The local commit is authoritative even if the app terminated before
+    /// the recorder journal was removed or the job has already uploaded.
+    public func hasAdoptedVoice(scope: String, itemID: String) throws -> Bool {
+        guard NativeFirebaseIdentifiers.uuid(itemID) else { throw Failure.invalid }
+        let stamped = try statement("SELECT 1 FROM voice_adoptions WHERE scope = ? AND item = ?", [scope, itemID]) { row in
+            let status = sqlite3_step(row)
+            guard status == SQLITE_ROW || status == SQLITE_DONE else { throw Failure.unavailable }
+            return status == SQLITE_ROW
+        }
+        if stamped { return true }
+        let previous = try load(NativeIpadWorkspaceJob.self, "SELECT value FROM queue WHERE scope = ? AND id = ?", [scope, itemID]).first
+        if let previous, case .voice = previous.command { return true }
+        return false
     }
 
     public func draftCount(scope: String) throws -> Int {

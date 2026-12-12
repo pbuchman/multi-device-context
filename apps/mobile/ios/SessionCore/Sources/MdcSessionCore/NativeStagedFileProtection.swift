@@ -10,6 +10,8 @@ enum NativeStagedFileProtection {
         private let device: dev_t
         private let inode: ino_t
 
+        var recoveryBinding: String { "\(device):\(inode)" }
+
         fileprivate init(_ info: stat) {
             device = info.st_dev
             inode = info.st_ino
@@ -97,6 +99,12 @@ enum NativeStagedFileProtection {
             throw Failure.unavailable
         }
         #endif
+    }
+
+    static func protectedIdentity(_ url: URL, whileOpen: Bool = false) throws -> Identity {
+        let identity = try regularIdentity(url, checkMode: true)
+        try requireProtected(url, identity: identity, whileOpen: whileOpen)
+        return identity
     }
 
     static func removeFile(_ url: URL, identity: Identity) throws {

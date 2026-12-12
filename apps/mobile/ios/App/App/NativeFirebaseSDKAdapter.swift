@@ -14,6 +14,10 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
     private let firestore: Firestore
     private let projectID: String
     private let workspaceEnabled: Bool
+    // Bound to the current authenticated read, including attachment revalidation.
+    @TaskLocal static var before: String?
+    private(set) var nextContext: String?
+    private(set) var nextItem: String?
     private(set) var workspaceContextsLimited = false
     private(set) var workspaceItemsLimited = false
     private var revision = UUID()
@@ -83,22 +87,36 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
             let snapshot = try await query.limit(to: limit + 1).getDocuments(source: .server)
             return try confirmed(snapshot) { try context($0) }
         }
-        let pinned = query.whereField("pinnedAt", isGreaterThan: Timestamp(seconds: 0, nanoseconds: 0))
-            .order(by: "pinnedAt", descending: true).limit(to: limit + 1)
-        let recent = query.order(by: "createdAt", descending: true).limit(to: limit + 1)
-        async let pins = pinned.getDocuments(source: .server)
-        async let latest = recent.getDocuments(source: .server)
-        let snapshots = try await (pins, latest)
+        // A pinned preview is additive. The chronological cursor never skips
+        // records to make room for pinned rows at the front of the first page.
+        let pageSize = limit / 2
+        var recent = query.order(by: "createdAt", descending: true)
+        var pinned: [QueryDocumentSnapshot] = []
+        if let before = Self.before {
+            let anchor = try await contexts(scope).document(before).getDocument(source: .server)
+            try scope.requireCurrent()
+            try requireServer(anchor.metadata)
+            guard anchor.exists else { throw NativeFirebaseDataSession.Failure.invalidRecord }
+            recent = recent.start(afterDocument: anchor)
+        } else {
+            let pins = try await query.whereField("pinnedAt", isGreaterThan: Timestamp(seconds: 0, nanoseconds: 0))
+                .order(by: "pinnedAt", descending: true).limit(to: pageSize / 2).getDocuments(source: .server)
+            try scope.requireCurrent()
+            try requireServer(pins.metadata)
+            pinned = pins.documents
+        }
+        let latest = try await recent.limit(to: pageSize + 1).getDocuments(source: .server)
         try scope.requireCurrent()
-        try requireServer(snapshots.0.metadata)
-        try requireServer(snapshots.1.metadata)
+        try requireServer(latest.metadata)
+        let page = latest.documents.prefix(pageSize)
         var ids: Set<String> = []
-        let matches = (snapshots.0.documents + snapshots.1.documents).filter { ids.insert($0.documentID).inserted }
-        let records = try matches.prefix(limit).map { document in
+        let matches = (pinned + page).filter { ids.insert($0.documentID).inserted }
+        let records = try matches.map { document in
             try requireServer(document.metadata)
             return try context(document)
         }
-        workspaceContextsLimited = matches.count > limit
+        workspaceContextsLimited = latest.documents.count > pageSize
+        nextContext = workspaceContextsLimited ? page.last?.documentID : nil
         return .init(records: records)
     }
 
@@ -119,12 +137,21 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
             let snapshot = try await items.limit(to: count + 1).getDocuments(source: .server)
             return try confirmed(snapshot) { try item($0, contextID: contextID) }
         }
-        let snapshot = try await items.order(by: "createdAt", descending: true).limit(to: count + 1).getDocuments(source: .server)
+        var query = items.order(by: "createdAt", descending: true)
+        if let before = Self.before {
+            let anchor = try await contexts(scope).document(contextID).collection("items").document(before).getDocument(source: .server)
+            try scope.requireCurrent()
+            try requireServer(anchor.metadata)
+            guard anchor.exists else { throw NativeFirebaseDataSession.Failure.invalidRecord }
+            query = query.start(afterDocument: anchor)
+        }
+        let pageSize = count / 2
+        let snapshot = try await query.limit(to: pageSize + 1).getDocuments(source: .server)
         try scope.requireCurrent()
         try requireServer(snapshot.metadata)
         var bytes = 0
         var records: [NativeFirebaseItem] = []
-        for document in snapshot.documents.prefix(count) {
+        for document in snapshot.documents.prefix(pageSize) {
             try requireServer(document.metadata)
             let record = try item(document, contextID: contextID)
             switch record.content {
@@ -136,6 +163,7 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
             records.append(record)
         }
         workspaceItemsLimited = records.count != snapshot.documents.count
+        nextItem = workspaceItemsLimited ? records.last?.id : nil
         return .init(records: records)
     }
 

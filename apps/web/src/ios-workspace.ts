@@ -8,15 +8,16 @@ export type IpadDraft = { text: string; code: boolean };
 export type IpadTarget = { contextId: string; itemId: string; title: string; createsContext: boolean };
 export type IpadImport = { handle: string; name: string; contentType: string; size: number };
 export type IpadImportSource = "files" | "photos" | "drop" | "clipboard";
-export type IpadDevice = { id: string; name: string; access: "own" | "all" };
-export type IpadSnapshot = { contexts: ContextRecord[]; device: IpadDevice; online: boolean; writesEnabled: boolean; pendingCount: number; limited?: true };
+export type IpadDevice = { id: string; name: string; access: "own" | "all"; version?: number };
+export type IpadPageInfo = { limited?: true; next?: string };
+export type IpadSnapshot = IpadPageInfo & { contexts: ContextRecord[]; device: IpadDevice; online: boolean; writesEnabled: boolean; pendingCount: number };
 export type IpadCapture = CaptureState & { level?: number };
 export type IpadDiagnostics = {
   build: string; pendingCount: number; draftCount: number; inboxCount?: number;
   synced?: boolean; writesEnabled?: boolean; version?: string; expires?: string;
 };
 export type IpadItem = ItemRecord & { shareable: boolean };
-export type IpadTimeline = { items: IpadItem[]; limited?: true };
+export type IpadTimeline = IpadPageInfo & { items: IpadItem[] };
 type IpadWrite =
   | ({ kind: "send"; text: string; code: boolean; preserveDraft?: true } & IpadTarget)
   | { kind: "rename"; contextId: string; expectedTitle: string; title: string }
@@ -53,6 +54,13 @@ function flag(value: unknown): boolean {
   if (typeof value !== "boolean") throw incompatible();
   return value;
 }
+function readDevice(value: unknown): IpadDevice {
+  const device = fields(value, ["id", "name", "access"], ["version"]);
+  if (device.access !== "own" && device.access !== "all") throw incompatible();
+  const version = device.version === undefined ? undefined : count(device.version);
+  if (version === 0) throw incompatible();
+  return { id: id(device.id), name: label(device.name, 80), access: device.access, ...(version === undefined ? {} : { version }) };
+}
 function label(value: unknown, maximum: number): string {
   if (typeof value !== "string" || !value.length || value.length > maximum) throw incompatible();
   return value;
@@ -65,10 +73,13 @@ function rows(value: unknown): unknown[] {
   if (!Array.isArray(value) || value.length > 200) throw incompatible();
   return value;
 }
-function limited(value: unknown): { limited?: true } {
-  if (value === undefined) return {};
-  if (value !== true) throw incompatible();
-  return { limited: true };
+function pageInfo(value: ObjectFields, before?: string): IpadPageInfo {
+  if (value.limited === undefined && value.next === undefined) return {};
+  if (value.limited !== true) throw incompatible();
+  if (value.next === undefined) return { limited: true };
+  const next = id(value.next);
+  if (next === before) throw incompatible();
+  return { limited: true, next };
 }
 const isSync = (value: unknown): value is SyncState => value === "cached" || value === "synced" || value === "pending" || value === "paused" || value === "failed";
 
@@ -155,23 +166,22 @@ function readDictionary(value: unknown): VoiceDictionary {
 export async function notifyIosWorkspaceUiReady(): Promise<void> { await request("uiReady"); }
 
 export const iosWorkspacePort = {
-  async snapshot(): Promise<IpadSnapshot> {
-    const value = await request("snapshot", {}, ["phase", "contexts", "online", "writesEnabled", "pendingCount"], ["device", "limited"]);
+  async snapshot(before?: string): Promise<IpadSnapshot> {
+    const value = await request("snapshot", before === undefined ? {} : { before: id(before) },
+      ["phase", "contexts", "online", "writesEnabled", "pendingCount"], ["device", "limited", "next"]);
     if (value.phase !== "ready") throw new IpadWorkspaceSessionChanged("The iPad workspace session changed.");
-    const device = fields(value.device, ["id", "name", "access"]);
-    if (device.access !== "own" && device.access !== "all") throw incompatible();
     return {
       contexts: rows(value.contexts).map(readContext),
-      device: { id: id(device.id), name: label(device.name, 80), access: device.access },
+      device: readDevice(value.device),
       online: flag(value.online), writesEnabled: flag(value.writesEnabled), pendingCount: count(value.pendingCount),
-      ...limited(value.limited),
+      ...pageInfo(value, before),
     };
   },
-  async items(contextId: string, device: IpadDevice): Promise<IpadTimeline> {
-    const value = await request("items", { contextId }, ["items"], ["limited", "sessionChanged"]);
+  async items(contextId: string, device: IpadDevice, before?: string): Promise<IpadTimeline> {
+    const value = await request("items", { contextId, ...(before === undefined ? {} : { before: id(before) }) }, ["items"], ["limited", "next", "sessionChanged"]);
     if (value.sessionChanged === true) throw new IpadWorkspaceSessionChanged("The iPad workspace session changed.");
     if (value.sessionChanged !== undefined) throw incompatible();
-    return { items: rows(value.items).map(row => readItem(row, contextId, device)), ...limited(value.limited) };
+    return { items: rows(value.items).map(row => readItem(row, contextId, device)), ...pageInfo(value, before) };
   },
   async draft(contextId?: string): Promise<IpadDraft> {
     const { draft } = await request("draft", contextId ? { contextId } : {}, [], ["draft"]);
@@ -220,9 +230,7 @@ export const iosWorkspacePort = {
   },
   async renameDevice(name: string): Promise<void> {
     const { device } = await request("renameDevice", { name }, ["device"]);
-    const updated = fields(device, ["id", "name", "access"]);
-    id(updated.id);
-    if (updated.name !== name || (updated.access !== "own" && updated.access !== "all")) throw incompatible();
+    if (readDevice(device).name !== name) throw incompatible();
   },
   async openAccess(): Promise<void> { await request("openAccess"); },
   async diagnostics(): Promise<IpadDiagnostics> {

@@ -38,4 +38,26 @@ final class NativeIpadWorkspaceStoreTests: XCTestCase {
         XCTAssertEqual(try store.deliveredCount(scope: "other"), 0)
         XCTAssertEqual(try store.jobs(scope: "primary"), [second])
     }
+
+    @MainActor
+    func testVoiceAdoptionPersistsAfterOutboxDelivery() async throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let context = UUID().uuidString.lowercased()
+        let id = UUID().uuidString.lowercased()
+        let metadata = try NativeIpadWorkspaceFile(handle: UUID(), name: "Voice note.m4a", contentType: "audio/mp4", size: 12)
+        do {
+            let store = try NativeIpadWorkspaceStore(directory: path)
+            XCTAssertFalse(try store.hasAdoptedVoice(scope: "primary", itemID: id))
+            let job = try NativeIpadWorkspaceJob(contextID: context,
+                command: .voice(itemID: id, title: "Synthetic note", file: metadata, durationMS: 200, createsContext: true))
+            try store.enqueue(scope: "primary", job: job)
+            XCTAssertTrue(try store.hasAdoptedVoice(scope: "primary", itemID: id))
+            try store.complete(scope: "primary", job: job)
+        }
+        let reopened = try NativeIpadWorkspaceStore(directory: path)
+        XCTAssertTrue(try reopened.jobs(scope: "primary").isEmpty)
+        XCTAssertTrue(try reopened.hasAdoptedVoice(scope: "primary", itemID: id))
+        XCTAssertFalse(try reopened.hasAdoptedVoice(scope: "other", itemID: id))
+    }
 }

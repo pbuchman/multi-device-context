@@ -105,10 +105,20 @@ original checks. Diagnostics report counts and readiness, never message bodies.
 
 Follow [workspace activation](operations/ipad-workspace.md) to enable the full
 client separately. A verified native session is required before offline data
-can be displayed. Chat history is bounded to recent projections. Drafts and
+can be displayed. The online view pages through older chats and messages. Search filters
+the currently loaded page. Only recent projections are cached offline. Drafts and
 the outbox are separated by account, device and access mode. Finish queued
 work before a planned mode change. Returning to the original mode restores
 its local partition. Uploads already started can finish during the system's
 limited background execution window. Interrupted transfers retry on resume.
 The native Files, Photos, drop and image paste actions require confirmation.
-There is no inbound Share extension in this build.
+The inspected Personal Team app profile has no App Groups entitlement.
+The app does not ship a receiving Share extension. The app profile alone
+does not establish the team's eligibility for a separate extension profile.
+
+Stopping a recording opens a local review. Play uses the protected recording
+directly. Send enqueues it, including offline. Discard before sending removes
+the take. After a restart only recoverable, fully decodable AAC recordings
+from the same account, installation and access policy are offered. A damaged
+or unfinalized container may be lost. Once a recording is queued, deletion
+from its message menu is unavailable until synchronization completes.

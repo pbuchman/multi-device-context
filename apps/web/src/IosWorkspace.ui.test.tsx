@@ -11,6 +11,8 @@ const otherChat = "30252a0e-bbfb-4b9e-9887-0b6479c9b057";
 const ios = "30252a0e-bbfb-4b9e-9887-0b6479c9b058";
 const itemId = "30252a0e-bbfb-4b9e-9887-0b6479c9b059";
 const handle = "30252a0e-bbfb-4b9e-9887-0b6479c9b060";
+const firstCursor = "30252a0e-bbfb-4b9e-9887-0b6479c9b061";
+const secondCursor = "30252a0e-bbfb-4b9e-9887-0b6479c9b062";
 const device = { id: ios, name: "Test iPad", access: "own" } as const;
 
 afterEach(cleanup);
@@ -23,7 +25,7 @@ function setup({ writes = true, items = [] }: { writes?: boolean; items?: IpadIt
   };
   const draftStore = new Map<string | undefined, IpadDraft>();
   const port = {
-    snapshot: vi.fn(async () => snapshot),
+    snapshot: vi.fn<IpadWorkspacePort["snapshot"]>(async () => snapshot),
     items: vi.fn<IpadWorkspacePort["items"]>(async () => ({ items })),
     draft: vi.fn(async (id?: string) => draftStore.get(id) ?? { text: "", code: false }),
     saveDraft: vi.fn(async (id, value) => { draftStore.set(id, value); }),
@@ -212,4 +214,88 @@ it("reports bounded history and shows the release and installation details in di
   await user.click(screen.getByRole("button", { name: "iPad diagnostics" }));
   const diagnostics = await screen.findByRole("dialog", { name: "iPad diagnostics" });
   for (const value of ["42", "1.2.3", "2027-01-02", "Recently synchronized", device.id]) expect(within(diagnostics).getByText(value)).toBeTruthy();
+});
+
+it("keeps only the selected chat page visible and lets you return to newer pages without leaving an open chat", async () => {
+  const { port, controls, user, snapshot } = setup();
+  const archive = { ...snapshot.contexts[0]!, id: firstCursor, title: "Archive one" };
+  port.snapshot.mockImplementation(async before => before === firstCursor ? { ...snapshot, contexts: [archive], limited: true, next: secondCursor }
+    : before === secondCursor ? { ...snapshot, contexts: [{ ...archive, id: secondCursor, title: "Archive two" }] }
+    : { ...snapshot, limited: true, next: firstCursor });
+  render(<IosWorkspace port={port} controls={controls} />);
+  await user.click(await screen.findByRole("button", { name: "Work notes" }));
+  await user.click(screen.getByRole("button", { name: "Older chats" }));
+  expect(await screen.findByRole("button", { name: "Archive one" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Work notes" })).toBeNull();
+  expect(screen.getByRole("heading", { name: "Work notes" })).toBeTruthy();
+  expect(port.snapshot).toHaveBeenLastCalledWith(firstCursor);
+  await user.click(screen.getByRole("button", { name: "Older chats" }));
+  expect(await screen.findByRole("button", { name: "Archive two" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Archive one" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Newer chats" }));
+  expect(await screen.findByRole("button", { name: "Archive one" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Latest chats" }));
+  expect(await screen.findByRole("button", { name: "Work notes" })).toBeTruthy();
+  expect(port.snapshot).toHaveBeenLastCalledWith();
+});
+
+it("pages messages independently and refreshes the visible page", async () => {
+  const makeItem = (id: string, text: string): IpadItem => ({ id, contextId: chat, createdAt: 5, device, ready: true, shareable: false, syncState: "synced",
+    content: { kind: "text", text } });
+  const { port, controls, user } = setup();
+  port.items.mockImplementation(async (_contextId, _device, before) => before === firstCursor
+    ? { items: [makeItem(firstCursor, "Earlier message")], limited: true, next: secondCursor }
+    : before === secondCursor ? { items: [makeItem(secondCursor, "Earliest message")] }
+      : { items: [makeItem(itemId, "Latest message")], limited: true, next: firstCursor });
+  render(<IosWorkspace port={port} controls={controls} />);
+  await user.click(await screen.findByRole("button", { name: "Work notes" }));
+  await screen.findByText("Latest message");
+  await user.click(screen.getByRole("button", { name: "Older messages" }));
+  expect(await screen.findByText("Earlier message")).toBeTruthy();
+  expect(screen.queryByText("Latest message")).toBeNull();
+  const calls = port.items.mock.calls.length;
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(port.items.mock.calls.length).toBeGreaterThan(calls));
+  expect(port.items).toHaveBeenLastCalledWith(chat, device, firstCursor);
+  await user.click(await screen.findByRole("button", { name: "Older messages" }));
+  await screen.findByText("Earliest message");
+  await user.click(screen.getByRole("button", { name: "Newer messages" }));
+  expect(await screen.findByText("Earlier message")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Latest messages" }));
+  expect(await screen.findByText("Latest message")).toBeTruthy();
+  expect(port.items).toHaveBeenLastCalledWith(chat, device);
+});
+
+it("discards old cursor pages and fetches latest again on a native policy version change", async () => {
+  const { port, controls, user, snapshot } = setup();
+  let changed = false;
+  const archived = { ...snapshot.contexts[0]!, id: firstCursor, title: "Archived chat" };
+  port.snapshot.mockImplementation(async before => changed
+    ? { ...snapshot, device: { ...device, version: 2 }, contexts: before ? [archived] : [{ ...archived, id: otherChat, title: "New scope chat" }] }
+    : before ? { ...snapshot, device: { ...device, version: 1 }, contexts: [archived] }
+      : { ...snapshot, device: { ...device, version: 1 }, limited: true, next: firstCursor });
+  render(<IosWorkspace port={port} controls={controls} />);
+  await user.click(await screen.findByRole("button", { name: "Older chats" }));
+  expect(await screen.findByRole("button", { name: "Archived chat" })).toBeTruthy();
+  changed = true;
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(await screen.findByRole("button", { name: "New scope chat" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Archived chat" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Latest chats" })).toBeNull();
+  expect(port.snapshot).toHaveBeenLastCalledWith();
+});
+
+it("allows playing local pending audio while holding copy and export until sync", async () => {
+  const audio: IpadItem = { id: itemId, contextId: chat, createdAt: 5, device, ready: true, shareable: false, syncState: "pending", voiceNote: true,
+    content: { kind: "attachment", name: "Voice note.m4a", contentType: "audio/mp4", size: 12 } };
+  const { port, controls, user } = setup({ items: [audio] });
+  render(<IosWorkspace port={port} controls={controls} />);
+  await user.click(await screen.findByRole("button", { name: "Work notes" }));
+  await user.click(await screen.findByRole("button", { name: "Play recording" }));
+  expect(port.attachment).toHaveBeenCalledWith("preview", audio);
+  await user.click(screen.getByRole("button", { name: "Options for Voice note.m4a" }));
+  const dialog = await screen.findByRole("dialog", { name: "Voice note.m4a" });
+  expect(within(dialog).queryByRole("button", { name: "Copy file" })).toBeNull();
+  expect(within(dialog).queryByRole("button", { name: "Save to Files" })).toBeNull();
+  expect(within(dialog).getByRole("button", { name: "Preview" })).toBeTruthy();
 });
