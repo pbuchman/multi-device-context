@@ -50,6 +50,10 @@ public final class NativeIpadSessionCoordinator {
     private var principalEpoch = UUID()
     private var running = false
     public private(set) var phase: NativeSessionLifecycle.State = .signedOut
+    /// Static stage and category labels for the most recent failed attempt.
+    public private(set) var lastSignInFailure: String?
+    /// A short digest of the enrolled device ID for native device matching.
+    public private(set) var lastEnrollmentFingerprint: String?
     public var canRequestAttachmentSharing: Bool {
         guard attachmentDownloader != nil, phase == .ready, let installation, let grant = firebase.currentGrant else { return false }
         return grant.uid == installation.uid && grant.mdcDeviceId == installation.device.id
@@ -118,25 +122,37 @@ public final class NativeIpadSessionCoordinator {
         browser: @MainActor (URL) async throws -> URL
     ) async throws {
         guard !running, !writeInFlight else { throw NativeSessionLifecycle.Failure.busy }
-        try Task.checkCancellation()
+        clearSignInDiagnostics()
         // Drop any previous Firebase read access before showing a switch flow.
-        try signOut()
+        do {
+            try Task.checkCancellation()
+            try resetSession()
+        } catch {
+            lastSignInFailure = NativeSignInStage.sessionReset.failureCode(for: error)
+            throw error
+        }
         let attempt = generation
         running = true
         phase = .working
         defer { running = false }
+        var stage = NativeSignInStage.configuration
         do {
             let config = try await control.authorizationConfiguration(expectedDomain: expectedDomain,
                 expectedClientID: expectedClientID, expectedAudience: expectedAudience, expectedRedirect: expectedRedirect)
             try require(attempt)
+            stage = .browser
             let grant = try await browserAuthorization.grant(config, selectAccount: selectAccount, browser: browser)
             try require(attempt)
+            stage = .oidc
             let tokens = try await exchanger.exchange(grant)
             try require(attempt)
-            try await install(tokens, attempt: attempt, expectedDeviceID: nil)
+            try await install(tokens, attempt: attempt, expectedDeviceID: nil) { stage = $0 }
             try require(attempt)
         } catch {
-            if generation == attempt { try? signOut() }
+            if generation == attempt {
+                lastSignInFailure = stage.failureCode(for: error)
+                try? resetSession()
+            }
             throw error
         }
     }
@@ -152,9 +168,11 @@ public final class NativeIpadSessionCoordinator {
         do {
             guard try resumeVault.hasSelection() else { return }
         } catch {
+            lastSignInFailure = NativeSignInStage.resumeVaultStorage.failureCode(for: error)
             checkedStartup = false
             return
         }
+        clearSignInDiagnostics()
         let attempt = UUID()
         generation = attempt
         running = true
@@ -173,22 +191,28 @@ public final class NativeIpadSessionCoordinator {
                 // No token has been used: keep it stored across a preflight
                 // outage and allow the next foreground/status check to retry.
                 if generation == attempt {
+                    lastSignInFailure = NativeSignInStage.configuration.failureCode(for: error)
                     phase = .signedOut
                     checkedStartup = false
                     try? activation.invalidate()
                 }
                 return
             }
+            var stage = NativeSignInStage.resumeVaultStorage
             do {
                 guard let pending = try resumeVault.beginRotation() else { throw NativeOidcResumeVault.Failure.invalid }
+                stage = .oidc
                 let replacement = try await exchanger.refresh(pending.tokens, now: now())
                 try require(attempt)
                 // Never retry the old token if the provider committed but
                 // the response was lost. Persist the replacement only after
                 // backend and Firebase re-prove the same owner and device.
-                try await install(replacement, attempt: attempt, expectedDeviceID: pending.deviceID)
+                try await install(replacement, attempt: attempt, expectedDeviceID: pending.deviceID) { stage = $0 }
             } catch {
-                if generation == attempt { try? signOut() }
+                if generation == attempt {
+                    lastSignInFailure = stage.failureCode(for: error)
+                    try? resetSession()
+                }
             }
         }
         resumeTask = work
@@ -196,12 +220,16 @@ public final class NativeIpadSessionCoordinator {
         resumeTask = nil
     }
 
-    private func install(_ tokens: NativeVerifiedOidcTokens, attempt: UUID, expectedDeviceID: String?) async throws {
+    private func install(_ tokens: NativeVerifiedOidcTokens, attempt: UUID, expectedDeviceID: String?,
+                         onStage: @MainActor (NativeSignInStage) -> Void) async throws {
+        onStage(.enrollment)
         let scope = try NativeInstallationVault.Scope(origin: control.origin.absoluteString,
             issuer: tokens.identity.issuer.absoluteString, clientID: tokens.clientID,
             owner: tokens.identity.mdcUID, installation: installationID)
         try await activation.activate(tokens: tokens, scope: scope, deviceName: "iPad", expectedDeviceID: expectedDeviceID,
-                                      workspace: workspaceEnabled) { [self] installation, device in
+            workspace: workspaceEnabled, onStage: onStage, onEnrollmentFingerprint: { [self] fingerprint in
+                if generation == attempt { lastEnrollmentFingerprint = fingerprint }
+            }) { [self] installation, device in
             discardStaleDeliveredAttachments(for: device)
             try data.activate(installation: installation, verifiedDevice: device)
             updateWorkspaceDevice(device)
@@ -209,16 +237,28 @@ public final class NativeIpadSessionCoordinator {
             self.installation = installation
         }
         try require(attempt)
+        onStage(.resumeVaultStorage)
         guard let deviceID = installation?.device.id else { throw InstallationSessionError.invalidSession }
         if let expectedDeviceID {
             guard deviceID == expectedDeviceID else { throw InstallationSessionError.invalidSession }
             try resumeVault.finishRotation(tokens, deviceID: deviceID)
         } else { try resumeVault.saveVerified(tokens, deviceID: deviceID) }
         nextRefresh = tokens.expiresAt.addingTimeInterval(-min(60, max(0, tokens.expiresAt.timeIntervalSince(now()) / 5)))
+        lastSignInFailure = nil
         phase = .ready
     }
 
     public func signOut() throws {
+        clearSignInDiagnostics()
+        try resetSession()
+    }
+
+    private func clearSignInDiagnostics() {
+        lastSignInFailure = nil
+        lastEnrollmentFingerprint = nil
+    }
+
+    private func resetSession() throws {
         generation = UUID()
         principalEpoch = UUID()
         workspaceEpoch = UUID()

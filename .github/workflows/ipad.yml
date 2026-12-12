@@ -48,8 +48,22 @@ jobs:
       - name: Launch isolated iPad simulator
         run: |
           set -euo pipefail
-          runtime=$(xcrun simctl list runtimes --json | python3 -c 'import json,sys; print(max((r for r in json.load(sys.stdin)["runtimes"] if ".iOS-" in r["identifier"] and r["isAvailable"]), key=lambda r: tuple(map(int,r["version"].split("."))))["identifier"])')
-          udid=$(xcrun simctl create MDC-CI com.apple.CoreSimulator.SimDeviceType.iPad-A16 "$runtime")
+          pair=$(xcrun simctl list runtimes --json | python3 -c '
+          import json, sys
+          pairs = [
+              (tuple(map(int, runtime["version"].split("."))), runtime["identifier"], device["identifier"])
+              for runtime in json.load(sys.stdin)["runtimes"]
+              if runtime["isAvailable"] and ".iOS-" in runtime["identifier"]
+              for device in runtime.get("supportedDeviceTypes", [])
+              if device.get("productFamily") == "iPad"
+          ]
+          if not pairs:
+              sys.exit("No available runtime with a supported iPad")
+          _, runtime, device = max(pairs)
+          print(runtime, device)')
+          read -r runtime device <<< "$pair"
+          echo "Creating $device on $runtime"
+          udid=$(xcrun simctl create MDC-CI "$device" "$runtime")
           trap 'xcrun simctl delete "$udid" || true' EXIT
           app=$(find ~/Library/Developer/Xcode/DerivedData -path '*/Build/Products/Release-iphonesimulator/App.app' -print -quit)
           test -d "$app"

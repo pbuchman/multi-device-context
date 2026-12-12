@@ -8,6 +8,12 @@ export type IosNativeSessionPort = {
 };
 
 type Phase = IosNativeSessionPhase | "waiting" | "error";
+const signInMessage = {
+  login: "Google sign-in did not finish. Try again.",
+  installation: "MDC could not verify this iPad. Try signing in again.",
+  sync: "MDC could not start a secure sync session. Try signing in again.",
+  storage: "MDC could not save the session. Unlock this iPad and try again.",
+} as const;
 const SESSION_RECHECK_MS = 1_000;
 const MAX_SESSION_RECHECKS = 8;
 export function IosNativeGate({ port, readyContent, readyWorkspace, onWorkspaceReady }: {
@@ -18,6 +24,7 @@ export function IosNativeGate({ port, readyContent, readyWorkspace, onWorkspaceR
 }) {
   const [phase, setPhase] = useState<Phase>("working");
   const [capabilities, setCapabilities] = useState({ attachmentSharing: false, liveSync: false });
+  const [issue, setIssue] = useState<IosNativeSessionView["signInIssue"]>();
   const [workspace, setWorkspace] = useState(false);
   const workspaceReady = useRef(false);
   const pending = useRef<symbol | undefined>(undefined);
@@ -30,6 +37,7 @@ export function IosNativeGate({ port, readyContent, readyWorkspace, onWorkspaceR
     void Promise.resolve().then(operation).then(next => {
       if (pending.current !== generation) return;
       workspaceReady.current = next.phase === "ready" && next.workspace === true;
+      setIssue(next.signInIssue);
       setWorkspace(next.workspace === true);
       setCapabilities({ attachmentSharing: next.phase === "ready" && next.attachmentSharing === true,
         liveSync: next.phase === "ready" && next.liveSync === true });
@@ -81,7 +89,7 @@ export function IosNativeGate({ port, readyContent, readyWorkspace, onWorkspaceR
       {busy && <><div className="spinner" /><h1>Checking iPad sign-in</h1><p role="status">Waiting for the secure iPad session.</p></>}
       {phase === "unavailable" && <><h1>Contexts is unavailable</h1><p role="alert">The iPad app is not ready to sign in.</p><button type="button" className="login-button" onClick={refresh}>Retry</button></>}
       {phase === "error" && <><h1>Contexts is unavailable</h1><p role="alert">The iPad session could not be verified. Try again.</p><button type="button" className="login-button" onClick={refresh}>Retry</button></>}
-      {phase === "signedOut" && <><h1>Sign in on this iPad</h1><p>Your Google sign-in opens in the system browser.</p><button type="button" className="login-button" onClick={() => run(() => port.signIn({}))}>Continue with Google</button></>}
+      {phase === "signedOut" && <><h1>Sign in on this iPad</h1>{issue ? <p role="alert">{signInMessage[issue]}</p> : <p>Your Google sign-in opens in the system browser.</p>}<button type="button" className="login-button" onClick={() => run(() => port.signIn({}))}>Continue with Google</button></>}
       {phase === "ready" && <><h1>Signed in on this iPad</h1>{readyContent?.(capabilities) ?? <p>Context sync is not available in this build.</p>}
         <button type="button" onClick={switchAccount}>Switch account</button>
         <button type="button" onClick={signOut}>Sign out</button></>}

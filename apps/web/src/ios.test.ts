@@ -171,3 +171,18 @@ it("starts exactly one named view protocol and validates live invalidation repli
     expect(postMessage).toHaveBeenCalledTimes(calls);
   } finally { vi.unstubAllGlobals(); }
 });
+
+it("accepts only fixed sign-in issues on a signed-out workspace login", async () => {
+  const view = { protocolVersion: 1, phase: "signedOut", workspace: true, signInIssue: "sync" };
+  const postMessage = vi.fn(async () => view);
+  vi.stubGlobal("webkit", { messageHandlers: { mdcIosBootstrap: { postMessage } } });
+  try {
+    const { signInIosNative, readIosNativeSession } = await import("./ios.js");
+    await expect(signInIosNative()).resolves.toEqual({ phase: "signedOut", workspace: true, signInIssue: "sync" });
+    await expect(readIosNativeSession()).rejects.toThrow("incompatible");
+    postMessage.mockResolvedValueOnce({ ...view, phase: "ready" });
+    await expect(signInIosNative()).rejects.toThrow("incompatible");
+    postMessage.mockResolvedValueOnce({ ...view, signInIssue: "raw-error" });
+    await expect(signInIosNative()).rejects.toThrow("incompatible");
+  } finally { vi.unstubAllGlobals(); }
+});

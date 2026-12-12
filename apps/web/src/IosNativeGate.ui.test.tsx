@@ -88,3 +88,14 @@ it("offers Retry after bounded read-only checks when native sign-in remains in f
     vi.useRealTimers();
   }
 });
+
+it("offers a direct retry when Google finished but MDC could not verify the installation", async () => {
+  const port = fixture();
+  port.signIn.mockResolvedValueOnce({ phase: "signedOut", workspace: true, signInIssue: "installation" });
+  render(<IosNativeGate port={port} />);
+  await userEvent.click(await screen.findByRole("button", { name: "Continue with Google" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("verify this iPad");
+  expect(screen.queryByText("Contexts is unavailable")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Continue with Google" }));
+  expect(await screen.findByText("Signed in on this iPad")).toBeTruthy();
+});

@@ -54,8 +54,31 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
         return NativeFirebaseSDKAdapter(app: app, projectID: projectID, workspaceEnabled: workspaceEnabled)
     }
 
+    // Retain a fixed diagnostic category only. Firebase errors and token
+    // values must never reach WebKit, app diagnostics or console output.
+    private(set) var grantDiagnostic: String?
+
     func signIn(customToken: String) async throws -> String {
-        try await auth.signIn(withCustomToken: customToken).user.uid
+        grantDiagnostic = "sign-in"
+        do {
+            let uid = try await auth.signIn(withCustomToken: customToken).user.uid
+            grantDiagnostic = nil
+            return uid
+        } catch { classifyAuthError(error); throw error }
+    }
+
+    private func classifyAuthError(_ error: Error) {
+        let ns = error as NSError
+        guard ns.domain == "FIRAuthErrorDomain" else { return }
+        switch AuthErrorCode(rawValue: ns.code) {
+        case .keychainError: grantDiagnostic = "keychain"
+        case .malformedJWT: grantDiagnostic = "malformed"
+        case .networkError: grantDiagnostic = "network"
+        case .invalidCustomToken, .customTokenMismatch: grantDiagnostic = "custom-token"
+        case .appNotAuthorized, .invalidAPIKey: grantDiagnostic = "client"
+        case .userTokenExpired, .invalidUserToken: grantDiagnostic = "expired"
+        default: break
+        }
     }
 
     func signedGrant(forcingRefresh: Bool) async throws -> FirebaseVerifiedGrant {
@@ -170,17 +193,29 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
     private func verifiedCredential(forcingRefresh: Bool) async throws -> (grant: FirebaseVerifiedGrant, token: String) {
         try Task.checkCancellation()
         let current = revision
+        grantDiagnostic = "current-user"
         guard let user = auth.currentUser else { throw NativeFirebaseSession.Failure.unavailable }
-        let result = try await user.getIDTokenResult(forcingRefresh: forcingRefresh)
+        grantDiagnostic = "id-token"
+        let result: AuthTokenResult
+        do { result = try await user.getIDTokenResult(forcingRefresh: forcingRefresh) }
+        catch { classifyAuthError(error); throw error }
         try Task.checkCancellation()
-        guard current == revision, auth.currentUser?.uid == user.uid,
-              result.claims["sub"] as? String == user.uid,
-              result.claims["aud"] as? String == projectID,
-              result.claims["iss"] as? String == "https://securetoken.google.com/" + projectID,
-              result.expirationDate > Date(),
-              let deviceID = result.claims["mdcDeviceId"] as? String else {
+        func verify(_ condition: Bool, _ label: String) throws {
+            guard condition else {
+                grantDiagnostic = label
+                throw NativeFirebaseSession.Failure.invalidGrant
+            }
+        }
+        try verify(current == revision && auth.currentUser?.uid == user.uid, "session-changed")
+        try verify(result.claims["sub"] as? String == user.uid, "subject")
+        try verify(result.claims["aud"] as? String == projectID, "audience")
+        try verify(result.claims["iss"] as? String == "https://securetoken.google.com/" + projectID, "issuer")
+        try verify(result.expirationDate > Date(), "expired")
+        grantDiagnostic = "device-claim"
+        guard let deviceID = result.claims["mdcDeviceId"] as? String else {
             throw NativeFirebaseSession.Failure.invalidGrant
         }
+        grantDiagnostic = nil
         return (.init(uid: user.uid, mdcDeviceId: deviceID), result.token)
     }
 

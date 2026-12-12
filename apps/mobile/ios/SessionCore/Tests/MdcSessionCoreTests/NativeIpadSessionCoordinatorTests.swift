@@ -5,10 +5,49 @@ import XCTest
 
 @MainActor
 final class NativeIpadSessionCoordinatorTests: XCTestCase {
+    func testInteractiveFailureRetainsOnlyStaticCodeAndPreservesOriginalError() async throws {
+        let fixture = try await fixture(failFirstConfig: false)
+        let original = NSError(domain: "fixture-account-and-callback-data", code: 123_456,
+                               userInfo: [NSLocalizedDescriptionKey: "fixture-provider-secret"])
+        do {
+            try await fixture.coordinator.signIn { _ in throw original }
+            XCTFail("Browser failure completed sign-in")
+        } catch { XCTAssertEqual(error as NSError, original) }
+        XCTAssertEqual(fixture.coordinator.phase, .signedOut)
+        XCTAssertEqual(fixture.coordinator.lastSignInFailure, "browser.failed")
+        XCTAssertNil(fixture.coordinator.lastEnrollmentFingerprint)
+        XCTAssertFalse(try fixture.vault.hasSelection())
+
+        do {
+            try await fixture.coordinator.signIn { _ in
+                XCTAssertNil(fixture.coordinator.lastSignInFailure)
+                try fixture.coordinator.signOut()
+                throw original
+            }
+            XCTFail("Sign-out failed to stop an existing browser attempt")
+        } catch { }
+        XCTAssertNil(fixture.coordinator.lastSignInFailure)
+    }
+
+    func testRevalidationDenialRetainsEnrollmentFingerprintUntilSignOut() async throws {
+        let fixture = try await fixture(failFirstConfig: false)
+        await fixture.network.revokeAccess()
+        await fixture.coordinator.resumeIfNeeded()
+        XCTAssertEqual(fixture.coordinator.phase, .signedOut)
+        XCTAssertEqual(fixture.coordinator.lastSignInFailure, "revalidate.denied")
+        XCTAssertEqual(fixture.coordinator.lastEnrollmentFingerprint, "bd7662a5eeb41614e720d477")
+        XCTAssertFalse(try fixture.vault.hasSelection())
+        try fixture.coordinator.signOut()
+        XCTAssertNil(fixture.coordinator.lastSignInFailure)
+        XCTAssertNil(fixture.coordinator.lastEnrollmentFingerprint)
+    }
+
     func testPreflightFailureLeavesRefreshUntouchedAndNextForegroundRestores() async throws {
         let fixture = try await fixture(failFirstConfig: true)
         await fixture.coordinator.resumeIfNeeded()
         XCTAssertEqual(fixture.coordinator.phase, .signedOut)
+        XCTAssertEqual(fixture.coordinator.lastSignInFailure, "configuration.retry-later")
+        XCTAssertNil(fixture.coordinator.lastEnrollmentFingerprint)
         XCTAssertTrue(try fixture.vault.hasSelection())
         let first = await fixture.network.stats()
         XCTAssertEqual(first.config, 1)
@@ -17,6 +56,8 @@ final class NativeIpadSessionCoordinatorTests: XCTestCase {
         async let right: Void = fixture.coordinator.resumeIfNeeded()
         _ = await (left, right)
         XCTAssertEqual(fixture.coordinator.phase, .ready)
+        XCTAssertNil(fixture.coordinator.lastSignInFailure)
+        XCTAssertEqual(fixture.coordinator.lastEnrollmentFingerprint, "bd7662a5eeb41614e720d477")
         let final = await fixture.network.stats()
         XCTAssertEqual(final.config, 2)
         XCTAssertEqual(final.refresh, 1)

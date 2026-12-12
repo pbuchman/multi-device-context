@@ -226,7 +226,16 @@ final class MdcIosBootstrap: NSObject, WKScriptMessageHandlerWithReply {
                 } catch is CancellationError {
                     replyHandler(self.phasePayload(), nil)
                 } catch {
-                    replyHandler(nil, "The iPad app could not sign in.")
+                    if Self.workspaceEnabled, coordinator.phase == .signedOut, let failure = coordinator.lastSignInFailure {
+                        var response = self.phasePayload()
+                        switch failure.split(separator: ".").first {
+                        case "enrollment", "session-exchange", "revalidate": response["signInIssue"] = "installation"
+                        case "firebase-sign-in", "grant-verification", "device-bearer", "data-activation": response["signInIssue"] = "sync"
+                        case "resume-vault-storage", "session-reset": response["signInIssue"] = "storage"
+                        default: response["signInIssue"] = "login"
+                        }
+                        replyHandler(response, nil)
+                    } else { replyHandler(nil, "The iPad app could not sign in.") }
                 }
             }
         case "contexts":
