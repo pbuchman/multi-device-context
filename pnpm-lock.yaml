@@ -91,8 +91,8 @@ importers:
         specifier: 0.28.2
         version: 0.28.2
       jose:
-        specifier: 6.2.12
-        version: 6.2.12
+        specifier: 6.3.1
+        version: 6.3.1
       playwright:
         specifier: 1.65.2
         version: 1.65.2
@@ -146,8 +146,8 @@ importers:
         specifier: 14.6.0
         version: 14.6.0(@firebase/app-compat@0.5.18)(@firebase/app@0.16.2)
       jose:
-        specifier: 6.2.12
-        version: 6.2.12
+        specifier: 6.3.1
+        version: 6.3.1
     devDependencies:
       '@types/node':
         specifier: 24.19.5
@@ -3121,9 +3121,6 @@ packages:
   join-path@1.1.1:
     resolution: {integrity: sha512-jnt9OC34sLXMLJ6YfPQ2ZEKrR9mB5ZbSnQb4LPaOx1c5rTzxpR33L18jjp0r75mGGTJmsil3qwN1B5IBeTnSSA==}
 
-  jose@6.2.12:
-    resolution: {integrity: sha512-9NiFmJEex0sy2Dk58j2UGBSHgUs2ypF9eZSu4L6vjOX3Dp96Sw1F3uL+H+D1sx02jZZdzUT0HgvCy59CuvXcWw==}
-
   jose@6.3.1:
     resolution: {integrity: sha512-mk93iX+xGxYGLrE4ClUZQ7ejfBIr6BO8ZZJ0/sFHlMAA1lJJRkVTN1eOOf+OWHvX6d0yEAixxyPOE7P6oZhOEg==}
 
@@ -4964,7 +4961,7 @@ snapshots:
 
   '@auth0/auth0-auth-js@1.18.0':
     dependencies:
-      jose: 6.2.12
+      jose: 6.3.1
       openid-client: 6.9.1
 
   '@auth0/auth0-spa-js@2.31.0':
@@ -6024,7 +6021,7 @@ snapshots:
       express: 5.3.0
       express-rate-limit: 8.7.6(express@5.3.0)
       hono: 4.13.17
-      jose: 6.2.12
+      jose: 6.3.1
       json-schema-typed: 8.0.2
       pkce-challenge: 5.0.2
       raw-body: 3.0.2
@@ -8440,8 +8437,6 @@ snapshots:
       url-join: 0.0.1
       valid-url: 1.0.9
 
-  jose@6.2.12: {}
-
   jose@6.3.1: {}
 
   js-tokens@4.0.0: {}
@@ -8534,7 +8529,7 @@ snapshots:
     dependencies:
       '@types/jsonwebtoken': 9.0.10
       debug: 4.4.3
-      jose: 6.2.12
+      jose: 6.3.1
       limiter: 1.1.5
       lru-cache: 11.6.0
       lru-memoizer: 3.0.0
