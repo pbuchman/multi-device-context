@@ -25,7 +25,7 @@
     "esbuild": "0.28.2",
     "jose": "6.3.1",
     "playwright": "1.65.2",
-    "typescript": "5.9.3",
+    "typescript": "7.0.2",
     "vitest": "5.1.2"
   }
 }
