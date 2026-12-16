@@ -18,10 +18,5 @@ Report the tested SHA, local commands and results, and links to the applicable C
 
 After rollout, compare the first ten distinct PRs running Android checks with the preceding ten. For each PR use its first completed Android run and original attempt. Record queue time (run creation to debug job start), time from job start to its first failing step's completion, and time from run creation to completion for successful runs. Record skipped or cancelled jobs separately. Compare medians and sample counts for each metric, including the number of comparable TypeScript and CLI failures.
 
-## Chat naming
-
-In Codex, use `set_thread_title` only on the first request of a new chat in this project, when available. Skip if unsure the chat is new, preserve manual titles and continue the task if naming fails.
-
-- Use `[MDC] Context • Topic` in Polish with original technical names. Omit redundant context and its separator. Aim for 30–50 characters including the prefix, at most 65.
-- Avoid sensitive details, emoji, status labels, model names and filler verbs. Include dates only to distinguish events.
-- If the initial request was vague, refine the automatic title once during that first task when the topic becomes clear. Then keep it stable.
+Codex: On the first request of a new chat, use `set_thread_title` to set a concise Polish title.
+Format: `[MDC] Kontekst • Temat` (max 65 characters). Preserve manually assigned titles.
