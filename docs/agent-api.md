@@ -20,9 +20,10 @@ Copy `skills/multi-device-context` to the agent's skill directory, for example
 Node.js 22 or newer runs the bundled `scripts/mdc.mjs`. The API exposes online
 saved contexts; local Drafts are not available through this CLI. The same folder
 works on Windows, macOS and Linux. To update an existing copy, replace the whole
-skill directory with the one from the relevant release. The v0.7.4 CLI can retry
-an interrupted download to the same destination and preserves existing files.
-See the [v0.7.4 release](https://github.com/pbuchman/multi-device-context/releases/tag/v0.7.4).
+skill directory with the one from the source archive of a
+[published Preview](https://github.com/pbuchman/multi-device-context/releases)
+compatible with your server. You can retry an interrupted download to the same
+destination. The CLI preserves existing files.
 
 The CLI supports the following commands.
 

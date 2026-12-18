@@ -37,6 +37,8 @@ On macOS, replacing an ad-hoc signed build may also require approving the app's
 Keychain access again. Follow the [macOS installation instructions](installation.md#macos)
 to reopen the existing encrypted local data.
 
+## Earlier update notes
+
 Preview v0.7.4 preserves newer drafts when retrying, keeps pending chats visible,
 and removes an empty chat when its last message is deleted. Android code 26
 cleans up temporary file exports and continues past unreadable incoming files.
@@ -118,10 +120,11 @@ Multi-Device-Context-VERSION-win-x64.exe
 Multi-Device-Context-VERSION-android-vCODE-release.apk
 ```
 
-For 0.10.2, build both Android packages using the [DUDU build option](android.md#dudu-app1-package-mapping).
-Include `MDC-Voice-Toggle-1.1.0-android-v2-release.apk` in the release assets and
-the SHA-256 sums. Users install this optional companion manually. The update
-catalog continues to track the three main installers.
+Build and publish the optional [DUDU companion](android.md#dudu-app1-package-mapping)
+with its SHA-256 sum when the companion changes. Users install it manually.
+The update catalog tracks only the three main installers. Preview v0.10.2
+published `MDC-Voice-Toggle-1.1.0-android-v2-release.apk`. Subsequent releases
+can point to that release while the companion stays unchanged.
 
 After testing the exact bytes, generate the catalog:
 

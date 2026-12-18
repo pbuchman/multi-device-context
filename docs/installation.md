@@ -4,13 +4,13 @@
 
 | Platform | Preview installer | Requirements |
 | --- | --- | --- |
-| Windows | `Multi-Device-Context-VERSION-win-x64.exe` | x64 |
+| Windows | `Multi-Device-Context-VERSION-win-x64.exe` | Windows 10+ x64 |
 | macOS | `Multi-Device-Context-VERSION-mac-arm64.dmg` | Apple Silicon, macOS 13+ |
 
 Download the installer and `SHA256SUMS` from the same versioned
 [Preview release](https://github.com/pbuchman/multi-device-context/releases).
-Check an installer copied between computers against that checksum. See the
-[Android guide](android.md) for the APK.
+Compare the installer's SHA-256 with the entry for its exact filename before
+opening it. See the [Android guide](android.md) for the APK.
 
 The Windows installer has no code-signing identity. The macOS application has an
 ad-hoc signature required for its Apple Silicon package; it is not Developer ID
@@ -74,8 +74,11 @@ Mac. Confirm login launch on the target Mac after a real logout/login cycle.
 it into a new context. The app does not monitor every clipboard change. Closing
 its window keeps it running; **Quit** ends it.
 
-The main branch also adds recorded audio and a separate transcript in the chat.
-See the [voice notes guide](voice-notes.md) for recording and build requirements.
+Current Preview desktop installers support voice notes with microphone
+permission and a compatible hosted interface. After the note syncs, a server
+with transcription enabled adds the completed transcript below the player in
+the same message. See the [voice notes guide](voice-notes.md) for recording and
+sync requirements.
 
 Text is limited to 262,144 UTF-8 bytes. Each file may be up to 100 MiB; a native
 clipboard capture may contain at most 32 files totaling 100 MiB. Local queued
