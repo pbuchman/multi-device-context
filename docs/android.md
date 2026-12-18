@@ -18,7 +18,9 @@ manually.
 ## Install the Preview APK
 
 1. Download the signed `Multi-Device-Context-VERSION-android-vCODE-release.apk`
-   from the [Preview releases](https://github.com/pbuchman/multi-device-context/releases).
+   and `SHA256SUMS` from the same published
+   [Preview release](https://github.com/pbuchman/multi-device-context/releases).
+   Compare the APK's SHA-256 with the entry for its exact filename.
 2. Open the APK and confirm installation in Android’s installer. If prompted,
    allow **Install unknown apps** for the app opening the APK.
 3. Open **Multi Device Context** and choose **Continue with Google**. Use the same
@@ -29,12 +31,8 @@ Update in place to keep your drafts and queued shares. Open **Settings → Check
 for updates**, then choose **Download and install** when an update is available.
 See [application updates](updates.md) for the verification and retry behavior.
 
-Preview v0.8.1 (code 28) resumes pending voice uploads after reconnect or
-foreground return, and keeps pending voice chats visible below pinned chats.
-
-Preview v0.7.4 (code 26) cleans up temporary exports after saving a file and
-continues processing readable files when an incoming share contains an unreadable
-attachment. See the [v0.7.4 release notes](https://github.com/pbuchman/multi-device-context/releases/tag/v0.7.4).
+The app resumes eligible pending voice uploads after reconnect or foreground
+return and keeps pending voice chats visible below pinned chats.
 
 ## Build tools
 
@@ -44,7 +42,7 @@ Preview APK for a personal installation or upgrade. See
 
 Use the Node.js 24 release pinned in [`.node-version`](../.node-version) and
 pnpm 10.29.3. Install JDK 21 and the Android command-line
-tools from the [Android SDK tools distribution](https://developer.android.com/studio#command-tools).
+tools from the [Android SDK tools distribution](https://developer.android.com/studio#command-line-tools-only).
 Place the tools under `SDK/cmdline-tools/latest`, then set the local paths:
 
 ```sh
@@ -209,10 +207,11 @@ acceptance.
 
 ## Recording a voice note
 
-The Android recorder and launcher shortcut are in the main branch. The published
-v0.7.4 APK predates them. A compatible build uses a microphone foreground service
-and can upload saved recordings in the background when connected, including
-after switching to navigation. Keep the account that made the recording signed in.
+The current Preview APK includes the recorder and launcher shortcut. Recording
+uses a microphone foreground service. The app can upload saved recordings in the
+background when connected, including after switching to navigation. Keep the
+account that made the recording signed in. See the [voice notes guide](voice-notes.md)
+for server and transcription requirements.
 
 ### Record a new note from the home screen
 
@@ -281,11 +280,16 @@ To configure a steering-wheel button while parked:
 #### DUDU APP1 package mapping
 
 For a DUDU head unit with a privileged APP1 launcher and Android 13 or later,
-install the standard **Multi Device Context** 0.10.1 Preview APK in place, then
-install the optional **MDC Voice Toggle** 1.1.0/code 2 APK from the same release.
-Use the Android installer to replace an older local DUDU build in place.
-Both APKs must use the existing MDC signing key. This historical build example
-applies only to the 0.10.1 source. Do not reuse code 40 for a newer build:
+[install or update the main APK](#install-the-preview-apk) from the current
+Preview. Download the optional `MDC-Voice-Toggle-1.1.0-android-v2-release.apk`
+from [Preview v0.10.2](https://github.com/pbuchman/multi-device-context/releases/tag/v0.10.2)
+and check the APK's SHA-256 against that release's `SHA256SUMS` before installing
+it. Previews v0.10.3 and v0.10.4 reuse that companion. Both installed packages
+must use the same MDC signing certificate. If an in-place update fails, preserve
+the installed app and its data while you investigate.
+
+The following build example applies to the v0.10.1 source and uses that
+release's version code:
 
 ```sh
 MDC_ANDROID_DUDU_BRIDGE=true MDC_ANDROID_VERSION_CODE=40 pnpm --filter @mdc/mobile android:release
