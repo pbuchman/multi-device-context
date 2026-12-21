@@ -16,15 +16,15 @@ agent and receive the result in the same conversation.
 
 ## Download a Preview build
 
-Open the [Preview releases](https://github.com/pbuchman/multi-device-context/releases)
-and choose the newest published Preview with installers. Under **Assets**,
-download the file for your platform and the `SHA256SUMS` file from that same
-release. Match the checksum to the installer's full filename.
+On the [GitHub Releases page](https://github.com/pbuchman/multi-device-context/releases),
+choose the newest release marked **Pre-release** that lists installers. Under
+**Assets**, download your installer and `SHA256SUMS` from the same release.
+Compare the installer's SHA-256 with the entry for its exact filename.
 
 | Platform | Installer filename | Requirements and signing |
 | --- | --- | --- |
-| macOS | `Multi-Device-Context-VERSION-mac-arm64.dmg` | Apple Silicon, macOS 13+. Ad-hoc signed; not notarized. |
-| Windows | `Multi-Device-Context-VERSION-win-x64.exe` | Windows x64. Unsigned. |
+| macOS | `Multi-Device-Context-VERSION-mac-arm64.dmg` | Apple Silicon, macOS 13+. The app is ad-hoc signed and lacks notarization. |
+| Windows | `Multi-Device-Context-VERSION-win-x64.exe` | Windows 10+ x64. Unsigned. |
 | Android | `Multi-Device-Context-VERSION-android-vCODE-release.apk` | Android 8/API 26+. Privately signed APK. |
 
 `VERSION` is the release version. On Android, `CODE` is the numeric version
@@ -34,7 +34,8 @@ or the [Android installation guide](docs/android.md#install-the-preview-apk).
 Publishing the source and installers does not grant access to the maintainer's
 hosted deployment. Hosted access remains subject to its authentication and
 device permissions. Run your own deployment with the
-[self-hosting guide](docs/self-hosting.md).
+[self-hosting guide](docs/self-hosting.md). iPad builds require a separate
+development setup.
 
 ## One context, wherever the work continues
 
@@ -60,25 +61,26 @@ the service is available.
 - Permanently delete messages or whole contexts after confirmation. There is no
   application trash or restore.
 
-## Voice notes on the main branch
+## Voice notes
 
-In a chat, select the microphone beside **Send**. Select the red square to save the
-audio in that chat. The microphone glow and level meter follow the sound from your input. Your typed draft stays in the composer. If you record
-offline, the web and desktop apps can upload when you reconnect with the app
-open. Android schedules saved recordings for background upload.
+In an open chat, select the microphone beside **Send**, then select the red
+square to save the recording on this device, even offline. The microphone glow
+and level meter follow your input. Your typed draft stays in the composer.
+Web and desktop upload queued notes after reconnecting with the workspace open.
+Android schedules background uploads for saved recordings and requires the
+account that made the recording to stay signed in.
 
-After upload, a deployment with transcription enabled sends the recording
-to Speechmatics for Polish transcription. The transcript appears below the audio player in the same message. The CLI returns it
-in `items[].transcription.text` through `get` and `latest`.
-See the [voice notes guide](docs/voice-notes.md) for recording, retries and
-dictionary settings, and the [privacy guide](docs/privacy.md#voice-notes-and-personal-vocabulary)
+After the note syncs, a compatible server with transcription enabled sends the
+audio to Speechmatics for Polish transcription. The completed transcript appears
+below the player in the same message. An agent can read it from
+`items[].transcription.text` by running `get CONTEXT_UUID` in the
+[agent CLI](docs/agent-api.md#portable-skill-and-cli).
+
+See the [voice notes guide](docs/voice-notes.md) for supported builds, retries,
+and dictionary settings, and the [privacy guide](docs/privacy.md#voice-notes-and-personal-vocabulary)
 for what the transcription service receives.
 
-![A recorded voice note with a Polish transcript below its audio player](docs/showcase/voice-notes.png)
-
-The v0.7.4 installers predate voice notes. See the
-[release history on GitHub](https://github.com/pbuchman/multi-device-context/releases)
-for published builds and their features.
+![Earlier Preview interface showing a synthetic voice note and its Polish transcript](docs/showcase/voice-notes.png)
 
 ## Agent handoff
 
@@ -97,9 +99,12 @@ the commands, HTTP contract, retry rules, and key handling.
 
 ## Real interface, synthetic showcase
 
-Clicking an image opens the full-window preview used by the product. Chat search
-and theme selection are also part of the same interface; the images below are
-Playwright captures of those states rather than UI mockups.
+Playwright captured the shared interface at desktop and mobile viewport sizes.
+In the app, clicking an image opens the full-window preview. You can try the
+[local synthetic fixture](docs/self-hosting.md#local-demonstration-without-cloud-credentials)
+without a cloud account. The fixture uses sample data and stubbed services.
+Use the platform guides for [desktop installation](docs/installation.md) and
+[Android hardware checks](docs/android.md#use-a-steering-wheel-button).
 
 <table>
   <tr>

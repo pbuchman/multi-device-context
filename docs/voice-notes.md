@@ -1,12 +1,14 @@
 # Voice notes
 
-Voice notes are in the main branch. The published v0.7.4 installers predate
-recording support. Browser recording requires the updated web interface.
-Desktop recording also needs a shell with microphone permission support.
-Android needs an APK with the recorder bundled. Uploading and transcription
-require the updated server. To find a compatible build, choose a published
-[Preview release](https://github.com/pbuchman/multi-device-context/releases)
-whose notes include voice recording.
+Voice recording shipped in
+[Preview v0.8.0](https://github.com/pbuchman/multi-device-context/releases/tag/v0.8.0).
+[Preview v0.9.0](https://github.com/pbuchman/multi-device-context/releases/tag/v0.9.0)
+put the transcript under the player and exposed it in the agent CLI. This guide
+describes the current [Preview](https://github.com/pbuchman/multi-device-context/releases).
+Browser and desktop need a compatible web interface, and desktop also needs a
+shell with microphone permission support. Android bundles its interface and
+recorder in the APK. Upload requires a compatible server. Transcription runs
+only when enabled on that server.
 
 ## Record and sync
 
@@ -28,6 +30,7 @@ whose notes include voice recording.
 Offline recordings stay with the account and device that made them. Reconnect
 with the workspace open to resume uploads in the browser or desktop app.
 Android can upload saved recordings in the background when it reconnects.
+Keep the account that made the recording signed in.
 On Android, touch and hold the Multi Device Context icon and choose **Record note**
 to start a new chat by voice. You can also drag this shortcut onto your home screen.
 See the [Android recording setup](android.md#record-a-new-note-from-the-home-screen). If the browser or desktop app offers **Retry saving**, keep
@@ -50,9 +53,16 @@ A name you choose takes precedence, including one set while offline. Later voice
 notes in the same chat keep the existing title.
 
 If **Retry transcription** is available, it reuses the saved audio and updates
-the same recording. The CLI exposes the completed text in
-`items[].transcription.text` in the output of `get` and `latest`. The recording remains playable if
-transcription fails. See [how audio and dictionary hints are handled](privacy.md#voice-notes-and-personal-vocabulary).
+the same recording. The recording remains playable if transcription fails.
+See [how audio and dictionary hints are handled](privacy.md#voice-notes-and-personal-vocabulary).
+
+## Read the transcript through the CLI
+
+After the note syncs and transcription completes, use
+`get CONTEXT_UUID` in the [agent CLI](agent-api.md#portable-skill-and-cli).
+Read `items[].transcription.text` on the item that contains the recording.
+Use `latest` when you want the most recently created chat. Use `get` with that
+chat's UUID when you add a recording to an older chat.
 
 ## Dictionary
 
