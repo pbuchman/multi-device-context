@@ -102,9 +102,22 @@ function renderAndroidRecorder(contexts: ContextRecord[] = [], recordingVisibili
       savedChat: { contextId, itemId } };
     emit?.();
   });
-  return { start, capture, container, outbox, read, remove, setOnline, syncVoice, rename, setMeterVisible, savedShortcut, acknowledgeSavedChat, cancel, finish, openRecordingNotificationSettings,
+  return { destination: () => destination, start, capture, container, outbox, read, remove, setOnline, syncVoice, rename, setMeterVisible, savedShortcut, acknowledgeSavedChat, cancel, finish, openRecordingNotificationSettings,
     sendLevel: (itemId: string, level: number) => act(() => emitLevel?.({ itemId, level })) };
 }
+
+it("suspends the hands-free chat while the compact chat list covers it", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  const { destination, outbox } = renderAndroidRecorder();
+  try {
+    await waitFor(() => expect(destination().chatOpen).toBe(true));
+    const { contextId } = destination();
+    fireEvent.click(screen.getByRole("button", { name: "Open chats menu" }));
+    await waitFor(() => expect(destination()).toMatchObject({ contextId, chatOpen: false }));
+    fireEvent.click(screen.getByRole("button", { name: "Close chats menu" }));
+    await waitFor(() => expect(destination()).toMatchObject({ contextId, chatOpen: true }));
+  } finally { outbox.close(); vi.unstubAllGlobals(); }
+});
 
 it.each([
   ["app-blocked", "Open app notification settings"],

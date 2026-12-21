@@ -7,7 +7,7 @@ import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.widget.Toast
 
-/** APP1 toggles the selected chat's recording in a dedicated task on the head unit. */
+/** APP1 toggles hands-free recording in a dedicated task on the head unit. */
 class HardwareVoiceToggleActivity : VoiceRecordActivity() {
     override val openChatImmediately = true
 

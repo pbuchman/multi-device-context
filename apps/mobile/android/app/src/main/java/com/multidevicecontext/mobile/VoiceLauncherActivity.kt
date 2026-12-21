@@ -277,8 +277,8 @@ open class VoiceLauncherActivity : AppCompatActivity() {
         if (resumed && activeMeter != null) runtime.observeLevel(activeMeter, null, null, updateLevel)
         else runtime.unobserveLevel(updateLevel)
         updatingControls = true
-        handsFree.isEnabled = runtime.canRecord()
         handsFree.isChecked = runtime.handsFreeEnabled()
+        handsFree.isEnabled = handsFree.isChecked || runtime.canRecord()
         duduHandsFree.isChecked = runtime.handsFreeEnabled(VoiceHandsFreeSource.DUDU_BUTTON)
         duduHandsFree.isEnabled = duduHandsFree.isChecked || runtime.canRecord()
         updatingControls = false

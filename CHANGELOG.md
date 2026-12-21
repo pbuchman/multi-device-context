@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### 0.10.5 — Android hands-free recording
+
+- The DUDU APP1 button and the pinned **Start or stop a voice note** shortcut
+  start a new chat when MDC is closed or no chat is open. If you leave a chat
+  open while using navigation, recordings continue in that chat until you
+  leave it or Android ends the MDC process.
+- Update the main Android app. The existing MDC Voice Toggle companion still works.
+
 ### 0.10.4 — Native iPad sign-in pilot and desktop updater maintenance
 
 - Includes the native iPad sign-in implementation and the operator procedure

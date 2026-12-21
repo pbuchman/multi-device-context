@@ -37,9 +37,13 @@ class MdcVoicePlugin : Plugin() {
         else notifyListeners("voiceLevel", JSObject().put("itemId", itemId).put("level", level.toDouble()))
     }
     private val pageListener = object : WebViewListener() {
-        override fun onPageStarted(webView: WebView) { clearLevelMeter() }
+        override fun onPageStarted(webView: WebView) {
+            runtime.closeChat()
+            clearLevelMeter()
+        }
 
         override fun onRenderProcessGone(webView: WebView, detail: RenderProcessGoneDetail): Boolean {
+            runtime.closeChat()
             clearLevelMeter()
             return false
         }
@@ -65,6 +69,7 @@ class MdcVoicePlugin : Plugin() {
 
     override fun handleOnDestroy() {
         if (::runtime.isInitialized) {
+            runtime.closeChat()
             clearLevelMeter()
             runtime.unobserve(listener)
             bridge.removeWebViewListener(pageListener)
@@ -117,7 +122,7 @@ class MdcVoicePlugin : Plugin() {
         val user = VoiceOwner(requireNotNull(call.getString("uid")), requireNotNull(call.getString("deviceId")))
         val configured = runtime.configure(user, VoiceDestination(
             requireNotNull(call.getString("contextId")), requireNotNull(call.getBoolean("createsContext")), call.getString("originDeviceId"),
-        ))
+        ), chatOpen = call.getBoolean("chatOpen") != false)
         if (owner != user || binding != configured) clearLevelMeter()
         binding = configured
         owner = user

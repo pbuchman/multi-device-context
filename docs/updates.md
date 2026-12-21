@@ -147,6 +147,12 @@ against the exact candidate, readiness, and older client compatibility.
 Publish the complete release as a **prerelease** only after its additional
 acceptance gates below pass.
 
+For 0.10.5, use Android code 44 and verify an in-place upgrade from the
+official 0.10.4/code 43 APK with the same signer and queued work preserved.
+Verify the macOS and Windows installers against 0.10.4. Keep the existing
+MDC Voice Toggle 1.1.0/code 2 installed. The [hands-free recording change](android.md#use-a-steering-wheel-button)
+ships in the main APK and requires no companion update.
+
 For 0.10.4, use Android code 43 only if the previous published and intended
 installed codes are lower; keep the application ID and existing signer.
 Verify an in-place upgrade from the official 0.10.3/code 42 APK with queued

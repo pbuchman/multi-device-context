@@ -78,7 +78,7 @@ export function useNativeVoice(bridge: NativeVoiceBridge | undefined, binding: B
       if (latest && current(bridge, binding.uid)) setError("This chat could not be selected for recording. Try again.");
     });
     return () => { latest = false; };
-  }, [binding.uid, binding.deviceId, binding.contextId, binding.createsContext, binding.originDeviceId, bridge, configure, enabled, refresh]);
+  }, [binding.uid, binding.deviceId, binding.contextId, binding.chatOpen, binding.createsContext, binding.originDeviceId, bridge, configure, enabled, refresh]);
 
   const toggle = async (target: Binding = binding, reconfigure = true) => {
     if (!bridge || !enabled || changingRecording.current) return;

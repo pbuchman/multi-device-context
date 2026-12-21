@@ -78,6 +78,8 @@ internal class VoiceRuntime private constructor(private val context: Context) {
     private val levelSubscriptions = mutableMapOf<(String, Float) -> Unit, LevelObserver>()
     private val outbox = VoiceOutbox(File(context.noBackupFilesDir, "voice"), ::syncDirectory)
     private var scope = loadScope()
+    // The persisted selection survives process death for manual recording. A live chat does not.
+    private var chatOpen = false
     private var verified: Pair<VoiceOwner, Int>? = null
     private var rendererOwner: VoiceOwner? = null
     private var revocationReview: ReviewPermit? = null
@@ -196,7 +198,7 @@ internal class VoiceRuntime private constructor(private val context: Context) {
         changed()
     }
 
-    @Synchronized fun configure(owner: VoiceOwner, destination: VoiceDestination): Long {
+    @Synchronized fun configure(owner: VoiceOwner, destination: VoiceDestination, chatOpen: Boolean = true): Long {
         val known = verified ?: throw VoiceUnavailable("Sign in to record voice notes.")
         check(known.first == owner && scope?.owner == owner)
         val before = requireNotNull(scope)
@@ -211,8 +213,13 @@ internal class VoiceRuntime private constructor(private val context: Context) {
             outbox.entries(owner).filter { !it.failed && current.permits(it.capture.destination) }
                 .forEach { VoiceWork.enqueue(context, it.capture.itemId, replace = before.paused) }
         }
+        this.chatOpen = chatOpen
         changed()
         return generation
+    }
+
+    @Synchronized fun closeChat() {
+        chatOpen = false
     }
 
     @Synchronized fun invalidate() {
@@ -275,6 +282,7 @@ internal class VoiceRuntime private constructor(private val context: Context) {
     }
 
     private fun fence() {
+        chatOpen = false
         generation++
         revocationReview = null
         completedReviewToken = null
@@ -346,8 +354,12 @@ internal class VoiceRuntime private constructor(private val context: Context) {
     @Synchronized fun startNewChat(activity: Activity, permit: NewChatPermit) {
         if (newChatPermit() != permit) throw VoiceUnavailable("The recording session changed. Tap Record again.")
         if (capture != null) return
-        val target = VoiceDestination(UUID.randomUUID().toString(), true, permit.owner.deviceId)
-        start(activity, permit.owner, target)
+        startFreshRecording(activity, permit.owner)
+    }
+
+    private fun startFreshRecording(activity: Activity, owner: VoiceOwner): String {
+        val target = VoiceDestination(UUID.randomUUID().toString(), true, owner.deviceId)
+        return start(activity, owner, target)
     }
 
     @Synchronized fun recordingScreenState() = RecordingScreenState(
@@ -403,6 +415,9 @@ internal class VoiceRuntime private constructor(private val context: Context) {
             if (phase == Phase.SAVING) return null
             requestStop(active.itemId)
             return active.itemId
+        }
+        if (handsFreeSource != null && !chatOpen) {
+            return startFreshRecording(activity, newChatPermit().owner)
         }
         val target = permit ?: capturePermit(owner, binding)
         return start(activity, target.owner, target.destination)
@@ -584,6 +599,7 @@ internal class VoiceRuntime private constructor(private val context: Context) {
         val forget = forgetContext && current.destination?.contextId == contextId
         if (forget) {
             persistScope(current.copy(destination = null))
+            chatOpen = false
             selectionRevision++
         }
         val active = capture
@@ -665,6 +681,7 @@ internal class VoiceRuntime private constructor(private val context: Context) {
         // Keep the same-owner sign-out inventory, but require a new verified exchange to unpause.
         verified = null
         credentialRevision++
+        chatOpen = false
         selectionRevision++
         persistScope(value.copy(paused = true))
         clearSavedChat()
