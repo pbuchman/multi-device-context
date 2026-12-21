@@ -18,7 +18,7 @@
     "@sentry/node": "10.69.0",
     "@simplewebauthn/server": "14.2.1",
     "fastify": "5.12.8",
-    "firebase-admin": "14.6.0",
+    "firebase-admin": "14.7.0",
     "jose": "6.3.1"
   },
   "devDependencies": {
