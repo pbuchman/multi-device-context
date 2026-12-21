@@ -16,7 +16,7 @@
     "@fastify/static": "11.0.0",
     "@mdc/contracts": "workspace:*",
     "@sentry/node": "10.69.0",
-    "@simplewebauthn/server": "14.1.0",
+    "@simplewebauthn/server": "14.2.1",
     "fastify": "5.12.8",
     "firebase-admin": "14.6.0",
     "jose": "6.3.1"
