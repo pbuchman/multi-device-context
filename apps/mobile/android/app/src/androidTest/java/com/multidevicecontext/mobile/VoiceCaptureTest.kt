@@ -627,6 +627,46 @@ class VoiceCaptureTest {
         }
     }
 
+    @Test fun handsFreeUsesOnlyTheChatOpenAtStart() {
+        verify(owner)
+        val binding = runtime.configure(owner, chat)
+        ActivityScenario.launch(VoiceLauncherActivity::class.java).use { scenario ->
+            for (source in VoiceHandsFreeSource.entries) {
+                runtime.enableHandsFree(true, source)
+                for (state in listOf("closed", "list", "background")) {
+                    runtime.configure(owner, chat, chatOpen = state != "list")
+                    if (state == "closed") runtime.closeChat()
+                    fun press() {
+                        SystemClock.sleep(900) // Separate presses beyond the hardware debounce window.
+                        scenario.onActivity { runtime.toggle(it, null, null, handsFreeSource = source) }
+                    }
+                    press()
+                    val capture = awaitCurrentRecording(binding)
+                    if (state == "background") {
+                        assertEquals(chat.contextId, capture.destination.contextId)
+                    } else {
+                        assertNotEquals(chat.contextId, capture.destination.contextId)
+                        assertTrue(capture.destination.createsContext)
+                        assertEquals(owner.deviceId, capture.destination.originDeviceId)
+                    }
+                    runtime.configure(owner, VoiceDestination(UUID.randomUUID().toString(), true))
+                    press()
+                    await { !runtime.isRecording() }
+                    val pending = runtime.snapshot(owner, binding).getJSONArray("pending")
+                    assertTrue((0 until pending.length()).any {
+                        val item = pending.getJSONObject(it)
+                        item.getString("itemId") == capture.itemId &&
+                            item.getString("contextId") == capture.destination.contextId
+                    })
+                }
+                runtime.enableHandsFree(false, source)
+            }
+        }
+        runtime.signOut(runtime.snapshot(owner, binding).getJSONArray("pending").let { pending ->
+            (0 until pending.length()).map { pending.getJSONObject(it).getString("itemId") }.toSet()
+        })
+    }
+
     @Test fun launcherRecordsDurableAacAndSignOutRequiresCurrentInventory() {
         verify(owner)
         val binding = runtime.configure(owner, chat)
@@ -874,11 +914,17 @@ class VoiceCaptureTest {
         verify(owner)
         val binding = runtime.configure(owner, chat)
         val itemId = recordToQueue(binding)
+        runtime.enableHandsFree(true)
         val permit = runtime.capturePermit(owner, binding)
         runtime.delete(owner, binding, UUID.randomUUID().toString(), itemId, forgetContext = true)
         runtime.requireCapturePermit(permit, owner, binding)
         runtime.delete(owner, binding, chat.contextId, itemId, forgetContext = true)
         assertFalse(runtime.canRecord())
+        ActivityScenario.launch(VoiceLauncherActivity::class.java).use {
+            assertTrue(runtime.handsFreeEnabled())
+            onView(withText(R.string.voice_hands_free)).perform(click())
+            assertFalse(runtime.handsFreeEnabled())
+        }
         assertThrows(VoiceUnavailable::class.java) { runtime.requireCapturePermit(permit, owner, binding) }
         assertEquals(0, runtime.snapshot(owner, binding).getJSONArray("pending").length())
         runtime.signOut(emptySet())

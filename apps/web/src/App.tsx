@@ -601,7 +601,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
   const selectedOrigin = contexts.find(context => context.id === selectedId)?.originDeviceId;
   const createsVoiceContext = !selectedContextConfirmed && Boolean(navigation.selectedRef.current.drafts[selectedId]?.local ||
     localQueuedContexts.current.has(selectedId) || retainedNativeVoice.some(record => record.contextId === selectedId && record.createsContext));
-  const nativeBinding = { uid: services.viewer.uid, deviceId: services.device.id, contextId: selectedId, createsContext: createsVoiceContext,
+  const nativeBinding = { chatOpen: !(compact && drawerOpen) && !panel, uid: services.viewer.uid, deviceId: services.device.id, contextId: selectedId, createsContext: createsVoiceContext,
     ...(createsVoiceContext ? { originDeviceId: services.device.id } : selectedOrigin ? { originDeviceId: selectedOrigin } : {}) };
   const allowedVoiceTarget = services.accessMode !== "own" || nativeBinding.originDeviceId === services.device.id;
   const nativeRecorder = useNativeVoice(services.nativeVoice, nativeBinding, active && !accountBlocked && (services.accessActive?.() ?? true));

@@ -102,13 +102,13 @@ update a privately signed installation.
 
 Set an explicit positive `MDC_ANDROID_VERSION_CODE` for every device build and
 increase it for each update. It is not automatically incremented. Keep the
-application ID and signing key unchanged. The 0.10.4 build uses code 43. A
+application ID and signing key unchanged. The 0.10.5 build uses code 44. A
 higher code can update an older installation in place only when signed with the
-same key. Verify the 0.10.3/code 42 to 0.10.4/code 43 path on the exact accepted
+same key. Verify the 0.10.4/code 43 to 0.10.5/code 44 path on the exact accepted
 release APK. Reserve published codes for their original releases.
 
 ```sh
-export MDC_ANDROID_VERSION_CODE=43
+export MDC_ANDROID_VERSION_CODE=44
 pnpm --filter @mdc/mobile android:release
 ```
 
@@ -262,27 +262,41 @@ audio capture. MDC doesn't override those controls or restart a killed recording
 
 ### Use a steering-wheel button
 
+In Preview 0.10.5, the DUDU APP1 button and **Start or stop a voice note**
+use the chat open when recording starts. This also applies when you tap the
+pinned shortcut on the home screen.
+
+- Leave a chat open and switch to navigation to continue that chat in the background.
+- Return to the chat list or close MDC to start a new chat with the next recording.
+  If Android ends the MDC process, the next recording starts a new chat even
+  when MDC still appears in Recents.
+- Press again to save to the destination chosen at the start. Leave the saved
+  chat open to add another recording to it.
+
+The separate **Record note** shortcut always starts a new chat when idle.
+
 To configure a steering-wheel button while parked:
 
-1. Sign in, choose the destination chat and grant microphone access by starting
+1. Sign in, open a chat and grant microphone access by starting
    a recording. Stop to save it.
 2. Open **Voice notes** from the Android launcher or use **Settings → Hands-free
    recording…** in MDC. Enable **Allow hands-free recording with the pinned
    shortcut**, then choose **Pin voice shortcut** if the launcher supports it.
    If prompted, use **Allow recording notification** to show the recording status.
 3. If the head unit's button mapper can launch pinned Android shortcuts, assign
-   **Start or stop a voice note**. One activation starts recording in the chat
-   selected in MDC and the next stops it. If the mapper supports launching
+   **Start or stop a voice note**. One activation starts recording and
+   the next stops it. If the mapper supports launching
    activities only, assign **Voice notes** and activate **Record voice note** or
    **Stop recording** with touch or an accessibility action.
-4. Verify the saved attachment in the selected chat on the actual head unit.
+4. Verify the saved attachment in the expected chat on the actual head unit.
    Available button-mapping targets depend on the head unit and its launcher.
 
 #### DUDU APP1 package mapping
 
 For a DUDU head unit with a privileged APP1 launcher and Android 13 or later,
-install the standard **Multi Device Context** 0.10.1 Preview APK in place, then
-install the optional **MDC Voice Toggle** 1.1.0/code 2 APK from the same release.
+update **Multi Device Context** to 0.10.5 Preview in place. Keep your existing
+**MDC Voice Toggle** 1.1.0/code 2. If it is missing, install the companion APK
+from [0.10.2 Preview](https://github.com/pbuchman/multi-device-context/releases/tag/v0.10.2).
 Use the Android installer to replace an older local DUDU build in place.
 Both APKs must use the existing MDC signing key. This historical build example
 applies only to the 0.10.1 source. Do not reuse code 40 for a newer build:
@@ -305,7 +319,7 @@ Its launcher package is `com.multidevicecontext.mobile.voicetoggle`.
    microphone level appear when recording starts. Press again to save. Once the
    local outbox confirms the save, MDC immediately opens the chat containing
    that note and leaves it on screen. When online,
-   verify playback in the selected chat. Test from both the home screen and the
+   verify playback in the expected chat. Test from both the home screen and the
    navigation app that will be in front while driving.
 
 The companion launcher requires Android's privileged
