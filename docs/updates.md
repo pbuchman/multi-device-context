@@ -147,6 +147,14 @@ against the exact candidate, readiness, and older client compatibility.
 Publish the complete release as a **prerelease** only after its additional
 acceptance gates below pass.
 
+For 0.11.0, use Android code 45 with the existing signing key. Test the exact
+APK over the published 0.10.5/code 44 on a disposable device and verify that
+queued work survives. Check the recorder and the bundled interface in both
+themes. The DUDU companion stays at 1.1.0/code 2. Exercise both exact desktop candidates
+in the isolated native A to B workflow and check offline recovery separately
+from the hosted interface. Keep the [iPad development install](ipad-development-install.md)
+private and out of the public update catalog.
+
 For 0.10.5, use Android code 44 and verify an in-place upgrade from the
 official 0.10.4/code 43 APK with the same signer and queued work preserved.
 Verify the macOS and Windows installers against 0.10.4. Keep the existing

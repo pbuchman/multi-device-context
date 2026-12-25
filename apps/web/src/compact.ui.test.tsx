@@ -133,7 +133,7 @@ it("treats failed sign-out inventory as an error and does not clear or sign out"
   const t = fixture(); t.services.accountSignOut = { locked: false, prepare: vi.fn(async () => { throw new Error("Inventory unavailable"); }), confirm: vi.fn(), retry: vi.fn() };
   render(<ContextWorkspace services={t.services} />);
   fireEvent.change(composer(), { target: { value: "unsent" } });
-  await userEvent.click(screen.getByRole("button", { name: "Open settings" }));
+  await userEvent.click(screen.getByRole("button", { name: /^Open settings / }));
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
   expect(await screen.findByText("Inventory unavailable")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Confirm sign out" })).toBeNull();
@@ -155,7 +155,7 @@ it("shows updated counts and lets the user cancel when the native sign-out revie
   });
   render(<ContextWorkspace services={t.services} />);
   fireEvent.change(composer(), { target: { value: "unsent" } });
-  await userEvent.click(screen.getByRole("button", { name: "Open settings" }));
+  await userEvent.click(screen.getByRole("button", { name: /^Open settings / }));
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
   await userEvent.click(await screen.findByRole("button", { name: "Confirm sign out" }));
   await screen.findByText("Local data changed. Review the updated counts before confirming again.");
@@ -190,7 +190,7 @@ it("freezes native lifecycle and external navigation after a failed auth invalid
   render(<ContextWorkspace services={t.services} />);
   await userEvent.click(screen.getByRole("button", { name: "Alpha" }));
   fireEvent.change(composer(), { target: { value: "preserve until auth succeeds" } });
-  await userEvent.click(screen.getByRole("button", { name: "Open settings" }));
+  await userEvent.click(screen.getByRole("button", { name: /^Open settings / }));
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
   await userEvent.click(await screen.findByRole("button", { name: "Confirm sign out" }));
   await screen.findByText("Auth sign-out incomplete");
@@ -283,7 +283,7 @@ it.each(["account replacement", "target deletion", "sign-out", "unmount"])("inva
   else if (kind === "target deletion") await act(async () => deleted([alpha]));
   else if (kind === "unmount") view.unmount();
   else {
-    await userEvent.click(screen.getByRole("button", { name: "Open settings" }));
+    await userEvent.click(screen.getByRole("button", { name: /^Open settings / }));
     await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
     await userEvent.click(await screen.findByRole("button", { name: "Confirm sign out" }));
     await screen.findByText("Auth incomplete");

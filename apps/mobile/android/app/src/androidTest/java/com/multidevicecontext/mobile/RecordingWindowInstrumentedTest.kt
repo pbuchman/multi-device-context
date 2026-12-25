@@ -37,6 +37,37 @@ class RecordingWindowInstrumentedTest {
     private val owner = VoiceOwner("synthetic_window_test", UUID.randomUUID().toString())
     private val destination = VoiceDestination(UUID.randomUUID().toString(), true)
 
+    @Suppress("DEPRECATION")
+    @Test fun installedVoiceActivitiesUseSharedThemeAndTouchTargets() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val activities = context.packageManager.getPackageInfo(context.packageName,
+            android.content.pm.PackageManager.GET_ACTIVITIES).activities.orEmpty()
+        val native = activities.filter { it.name.startsWith(context.packageName + ".") && it.name != MainActivity::class.java.name }
+        assertTrue(native.isNotEmpty())
+        native.forEach { assertEquals(it.name, R.style.AppTheme_NoActionBar, it.themeResource) }
+
+        fun assertTargets(activity: Activity, vararg ids: Int) {
+            val minimum = 48 * activity.resources.displayMetrics.density
+            ids.forEach { id ->
+                val view = activity.findViewById<android.view.View>(id)
+                assertTrue(view.resources.getResourceEntryName(id),
+                    view.isShown && view.width >= minimum - 0.5 && view.height >= minimum - 0.5)
+            }
+        }
+
+        withAccount { _, _ ->
+            ActivityScenario.launch(VoiceLauncherActivity::class.java).use { scenario ->
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+                scenario.onActivity { assertTargets(it, R.id.launcher_record, R.id.launcher_hands_free,
+                    R.id.launcher_pin, R.id.launcher_open) }
+            }
+            ActivityScenario.launch(VoiceRecordActivity::class.java).use { scenario ->
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+                scenario.onActivity { assertTargets(it, R.id.record_action) }
+            }
+        }
+    }
+
     @Test fun mainWindowKeepsScreenOnOnlyWhileResumedAndClearsOnStop() {
         withAccount { binding, _ ->
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->

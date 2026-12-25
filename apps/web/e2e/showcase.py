@@ -124,7 +124,7 @@ with sync_playwright() as playwright:
     )
     page.keyboard.press("Escape")
 
-    page.get_by_label("Open settings").click()
+    page.get_by_role("button", name="Open settings").click()
     page.get_by_role("combobox", name="Theme").select_option("dark")
     page.get_by_role("button", name="Close dialog").click()
     search = page.get_by_label("Search chat titles")

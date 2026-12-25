@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/launcher_screen"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="vertical"
+        android:padding="@dimen/mdc_section">
+
+        <TextView
+            style="@style/MdcHeading"
+            android:id="@+id/launcher_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/voice_title" />
+
+        <TextView
+            style="@style/MdcBody"
+            android:id="@+id/launcher_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/mdc_icon_gap"
+            android:layout_marginBottom="@dimen/mdc_section"
+            android:accessibilityLiveRegion="polite" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <Button
+                style="@style/MdcAction.Filled"
+                android:id="@+id/launcher_record"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1" />
+
+            <FrameLayout
+                android:id="@+id/launcher_meter"
+                android:layout_width="72dp"
+                android:layout_height="28dp"
+                android:layout_marginStart="@dimen/mdc_row_gap"
+                android:importantForAccessibility="noHideDescendants"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <include layout="@layout/voice_record_cancel" />
+
+        <androidx.appcompat.widget.SwitchCompat
+            style="@style/MdcPreference"
+            android:id="@+id/launcher_hands_free"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/mdc_row_gap"
+            android:text="@string/voice_hands_free" />
+
+        <Button
+            style="@style/MdcAction"
+            android:id="@+id/launcher_pin"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/voice_pin_shortcut" />
+
+        <androidx.appcompat.widget.SwitchCompat
+            style="@style/MdcPreference"
+            android:id="@+id/launcher_dudu_hands_free"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/voice_dudu_hands_free"
+            android:visibility="gone" />
+
+        <TextView
+            style="@style/MdcBody"
+            android:id="@+id/launcher_notification_warning"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/mdc_panel"
+            android:accessibilityLiveRegion="polite"
+            android:text="@string/voice_notification_hidden_warning" />
+
+        <Button
+            style="@style/MdcAction"
+            android:id="@+id/launcher_notifications"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+
+        <Button
+            style="@style/MdcAction.Outlined"
+            android:id="@+id/launcher_open"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/mdc_panel"
+            android:text="@string/voice_open_mdc" />
+    </LinearLayout>
+</ScrollView>

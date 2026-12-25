@@ -3,16 +3,28 @@
   --ipad-card-inset: clamp(14px, 2vw, 16px);
 }
 
-.ipad-workspace :is(.context-row, .context-select, .context-row .icon-button, .search .icon-button, .sidebar-label .icon-button) {
-  min-height: 48px;
+.ipad-workspace
+  :is(
+    .context-row,
+    .context-select,
+    .context-row .icon-button,
+    .search .icon-button,
+    .sidebar-label .icon-button
+  ) {
+  min-height: var(--target);
 }
 
-.ipad-workspace :is(.context-row .icon-button, .search .icon-button, .sidebar-label .icon-button) {
-  min-width: 48px;
+.ipad-workspace
+  :is(
+    .context-row .icon-button,
+    .search .icon-button,
+    .sidebar-label .icon-button
+  ) {
+  min-width: var(--target);
 }
 
 .ipad-workspace :is(.search input, textarea) {
-  font-size: 16px;
+  font-size: var(--size-body);
 }
 
 .ipad-workspace .account-details > span {
@@ -23,7 +35,7 @@
   margin: 0;
   padding: 8px 18px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--size-small);
   overflow-wrap: anywhere;
 }
 
@@ -36,7 +48,7 @@
 }
 
 .ipad-history-controls > button {
-  min-height: 48px;
+  min-height: var(--target);
 }
 
 .main-panel > .ipad-history-controls {
@@ -48,13 +60,13 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 12px;
+  gap: var(--row-gap);
   flex-wrap: wrap;
   min-height: 58px;
   padding: 4px 16px;
   border-top: 1px solid var(--line);
   background: var(--side);
-  font-size: 14px;
+  font-size: var(--size-small);
   color: var(--muted);
 }
 
@@ -91,14 +103,14 @@
   align-items: center;
   justify-content: center;
   width: calc(100% - 2 * var(--ipad-card-inset));
-  min-height: 48px;
+  min-height: var(--target);
   padding: 8px 12px;
   margin: 0 var(--ipad-card-inset) var(--ipad-card-inset);
-  gap: 8px;
+  gap: var(--icon-gap);
   background: var(--surface);
   color: var(--ink);
-  border-radius: 12px;
-  font-size: 14px;
+  border-radius: var(--field);
+  font-size: var(--size-small);
   font-weight: 600;
 }
 
@@ -113,9 +125,9 @@
 .ipad-diagnostics {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 12px;
+  gap: var(--row-gap);
   margin: 12px 10px 20px;
-  font-size: 14px;
+  font-size: var(--size-small);
 }
 
 .ipad-diagnostics dt {

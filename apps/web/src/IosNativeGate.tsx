@@ -1,3 +1,4 @@
+import { Command, Gate } from "./material.js";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { IosNativeSessionPhase, IosNativeSessionView } from "./ios.js";
@@ -83,16 +84,14 @@ export function IosNativeGate({ port, readyContent, readyWorkspace, onWorkspaceR
   const switchAccount = () => run(() => port.signIn({ selectAccount: true }));
   const signOut = () => run(() => port.signOut());
   if (phase === "ready" && workspace && readyWorkspace) return readyWorkspace({ signOut, switchAccount, refreshSession: refresh });
-  return <main className="gate">
-    <div className="gate-card" aria-busy={busy}>
+  return <Gate busy={busy}>
       <div className="brand gate-brand"><span className="brand-mark" aria-hidden="true">▦</span>Contexts</div>
       {busy && <><div className="spinner" /><h1>Checking iPad sign-in</h1><p role="status">Waiting for the secure iPad session.</p></>}
-      {phase === "unavailable" && <><h1>Contexts is unavailable</h1><p role="alert">The iPad app is not ready to sign in.</p><button type="button" className="login-button" onClick={refresh}>Retry</button></>}
-      {phase === "error" && <><h1>Contexts is unavailable</h1><p role="alert">The iPad session could not be verified. Try again.</p><button type="button" className="login-button" onClick={refresh}>Retry</button></>}
-      {phase === "signedOut" && <><h1>Sign in on this iPad</h1>{issue ? <p role="alert">{signInMessage[issue]}</p> : <p>Your Google sign-in opens in the system browser.</p>}<button type="button" className="login-button" onClick={() => run(() => port.signIn({}))}>Continue with Google</button></>}
+      {phase === "unavailable" && <><h1>Contexts is unavailable</h1><p role="alert">The iPad app is not ready to sign in.</p><Command intent="enter" onClick={refresh}>Retry</Command></>}
+      {phase === "error" && <><h1>Contexts is unavailable</h1><p role="alert">The iPad session could not be verified. Try again.</p><Command intent="enter" onClick={refresh}>Retry</Command></>}
+      {phase === "signedOut" && <><h1>Sign in on this iPad</h1>{issue ? <p role="alert">{signInMessage[issue]}</p> : <p>Your Google sign-in opens in the system browser.</p>}<Command intent="enter" onClick={() => run(() => port.signIn({}))}>Continue with Google</Command></>}
       {phase === "ready" && <><h1>Signed in on this iPad</h1>{readyContent?.(capabilities) ?? <p>Context sync is not available in this build.</p>}
-        <button type="button" onClick={switchAccount}>Switch account</button>
-        <button type="button" onClick={signOut}>Sign out</button></>}
-    </div>
-  </main>;
+        <Command onClick={switchAccount}>Switch account</Command>
+        <Command onClick={signOut}>Sign out</Command></>}
+    </Gate>;
 }

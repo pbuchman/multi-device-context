@@ -3,7 +3,6 @@ package com.multidevicecontext.mobile
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
@@ -20,8 +19,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -85,19 +82,9 @@ open class VoiceRecordActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WindowCompat.enableEdgeToEdge(window)
-        val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = !night
-            isAppearanceLightNavigationBars = !night
-        }
         setContentView(R.layout.activity_voice_record)
         screen = findViewById(R.id.record_screen)
-        ViewCompat.setOnApplyWindowInsetsListener(screen) { view, window ->
-            val safe = window.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
-            window
-        }
+        fitVoiceWindow(screen)
         title = findViewById(R.id.record_title)
         ViewCompat.setAccessibilityHeading(title, true)
         ViewCompat.setAccessibilityHeading(findViewById(R.id.saved_note_title), true)
@@ -113,7 +100,7 @@ open class VoiceRecordActivity : AppCompatActivity() {
         status = findViewById(R.id.record_status)
         duration = findViewById(R.id.record_duration)
         meterFrame = findViewById(R.id.record_meter)
-        meter = VoiceInputMeter(this, getColor(R.color.voice_record_level)).apply { id = R.id.voice_input_level }
+        meter = VoiceInputMeter(this).apply { id = R.id.voice_input_level }
         meterFrame.addView(meter, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         action = findViewById(R.id.record_action)
         notificationWarning = findViewById(R.id.record_notification_warning)
@@ -237,7 +224,7 @@ open class VoiceRecordActivity : AppCompatActivity() {
         val waiting = request.pendingStart || request.pendingPermission != null || request.grantedPermission != null
         val saved = !state.needsLogin && !waiting && request.itemId != null && request.itemId == state.lastSavedItemId
         if (savedContent.isVisible != saved) {
-            screen.setBackgroundColor(getColor(if (saved) R.color.voice_saved_background else R.color.voice_record_background))
+            window.setBackgroundDrawableResource(if (saved) R.color.mdc_surface else R.color.mdc_background)
             recordContent.isVisible = !saved
             savedContent.isVisible = saved
             screen.scrollTo(0, 0)
@@ -266,6 +253,10 @@ open class VoiceRecordActivity : AppCompatActivity() {
             request.itemId != null && state.failed -> R.string.voice_record_note_failed
             else -> 0
         }
+        status.setTextColor(getColor(when (statusText) {
+            R.string.voice_record_note_microphone, R.string.voice_record_note_failed -> R.color.mdc_error
+            else -> R.color.mdc_on_surface_variant
+        }))
         status.isVisible = statusText != 0
         if (statusText != 0 && status.text != getText(statusText)) status.setText(statusText)
         indicator.isVisible = recording

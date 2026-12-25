@@ -74,7 +74,7 @@ See the [voice notes guide](docs/voice-notes.md) for recording, retries and
 dictionary settings, and the [privacy guide](docs/privacy.md#voice-notes-and-personal-vocabulary)
 for what the transcription service receives.
 
-![A recorded voice note with a Polish transcript below its audio player](docs/showcase/voice-notes.png)
+![A synthetic iPad workspace showing a voice note with a Polish transcript](docs/showcase/voice-notes.png)
 
 The v0.7.4 installers predate voice notes. See the
 [release history on GitHub](https://github.com/pbuchman/multi-device-context/releases)
@@ -176,3 +176,7 @@ describes which changes still need review.
 
 See the [security policy](SECURITY.md), [release history](CHANGELOG.md), and
 [MIT license](LICENSE).
+
+## Interface contributions
+
+Use the [Material 3 guide](docs/material.md) for screen owners, examples, tokens and regression checks.

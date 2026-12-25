@@ -1,3 +1,4 @@
+import { Command, Field, Multiline, DialogActions } from "./material.js";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { VoiceDictionarySchema, VoiceWordSchema, voiceWordKey, type VoiceDictionary } from "@mdc/contracts";
 import { PublishFailure } from "./outbox.js";
@@ -85,25 +86,25 @@ export function VoiceDictionaryPanel({ service, online, allowed }: { service: Vo
     {busy && !dictionary ? <p className="dialog-description" role="status">Loading dictionary…</p> : null}
     {error ? <p className="dialog-error" role="alert">{error}</p> : null}
     {notice ? <p className="dialog-description" role="status">{notice}</p> : null}
-    {!dictionary && !busy && online ? <div className="dialog-buttons"><button type="button" onClick={() => setLoadVersion(value => value + 1)}>Reload dictionary</button></div> : null}
+    {!dictionary && !busy && online ? <DialogActions><Command onClick={() => setLoadVersion(value => value + 1)}>Reload dictionary</Command></DialogActions> : null}
     {dictionary ? <>
-      <div className="voice-dictionary-tools"><label>Find an entry<input ref={search} className="rename-input" type="search" value={filter} onChange={event => { setFilter(event.target.value); setLimit(PAGE_SIZE); }} /></label>
-        <button type="button" disabled={!active || !!editor || !!removing} onClick={() => { setEditor({ spelling: "", pronunciations: "" }); setRemoving(undefined); setError(undefined); setNotice(undefined); }}>Add entry</button></div>
+      <div className="voice-dictionary-tools"><label>Find an entry<Field ref={search} kind="filter" value={filter} onChange={event => { setFilter(event.target.value); setLimit(PAGE_SIZE); }} /></label>
+        <Command disabled={!active || !!editor || !!removing} onClick={() => { setEditor({ spelling: "", pronunciations: "" }); setRemoving(undefined); setError(undefined); setNotice(undefined); }}>Add entry</Command></div>
       {editor ? <form className="voice-dictionary-editor" onSubmit={save}>
-        <label>Spelling<input className="rename-input" autoFocus value={editor.spelling} onChange={event => setEditor({ ...editor, spelling: event.target.value })} required /></label>
-        <label>Pronunciations <small>Optional, one per line</small><textarea className="rename-input" rows={3} value={editor.pronunciations} onChange={event => setEditor({ ...editor, pronunciations: event.target.value })} /></label>
-        <div className="dialog-buttons"><button type="button" onClick={() => { setEditor(undefined); setError(undefined); search.current?.focus({ preventScroll: true }); }}>Cancel</button><button type="submit" className="primary" disabled={!active}>Save entry</button></div>
+        <label>Spelling<Field autoFocus value={editor.spelling} onChange={event => setEditor({ ...editor, spelling: event.target.value })} required /></label>
+        <label>Pronunciations <small>Optional, one per line</small><Multiline rows={3} value={editor.pronunciations} onChange={event => setEditor({ ...editor, pronunciations: event.target.value })} /></label>
+        <DialogActions><Command onClick={() => { setEditor(undefined); setError(undefined); search.current?.focus({ preventScroll: true }); }}>Cancel</Command><Command intent="submit" disabled={!active}>Save entry</Command></DialogActions>
       </form> : null}
       {removing !== undefined ? <div className="voice-dictionary-editor" role="group" aria-label="Remove dictionary entry">
         <p>Remove “{removing}” from future transcriptions?</p>
-        <div className="dialog-buttons"><button type="button" autoFocus onClick={() => { setRemoving(undefined); search.current?.focus({ preventScroll: true }); }}>Keep entry</button><button type="button" className="destructive" disabled={!active} onClick={() => void commit(dictionary.entries.filter(entry => voiceWordKey(entry.content) !== voiceWordKey(removing)), "Dictionary entry removed.")}>Remove entry</button></div>
+        <DialogActions><Command autoFocus onClick={() => { setRemoving(undefined); search.current?.focus({ preventScroll: true }); }}>Keep entry</Command><Command intent="destroy" disabled={!active} onClick={() => void commit(dictionary.entries.filter(entry => voiceWordKey(entry.content) !== voiceWordKey(removing)), "Dictionary entry removed.")}>Remove entry</Command></DialogActions>
       </div> : null}
       {entries?.length ? <ul className="voice-dictionary-entries">{entries.slice(0, limit).map(entry => <li key={voiceWordKey(entry.content)}>
         <span>{entry.content}{entry.sounds_like?.length ? <small>{entry.sounds_like.join(" · ")}</small> : null}</span>
-        <button type="button" disabled={!active || !!editor || !!removing} aria-label={`Edit ${entry.content}`} onClick={() => { setEditor({ original: voiceWordKey(entry.content), spelling: entry.content, pronunciations: entry.sounds_like?.join("\n") ?? "" }); setRemoving(undefined); setError(undefined); setNotice(undefined); }}>Edit</button>
-        <button type="button" disabled={!active || !!editor || !!removing} aria-label={`Remove ${entry.content}`} onClick={() => { setRemoving(entry.content); setEditor(undefined); setError(undefined); setNotice(undefined); }}>Remove</button>
+        <Command disabled={!active || !!editor || !!removing} aria-label={`Edit ${entry.content}`} onClick={() => { setEditor({ original: voiceWordKey(entry.content), spelling: entry.content, pronunciations: entry.sounds_like?.join("\n") ?? "" }); setRemoving(undefined); setError(undefined); setNotice(undefined); }}>Edit</Command>
+        <Command disabled={!active || !!editor || !!removing} aria-label={`Remove ${entry.content}`} onClick={() => { setRemoving(entry.content); setEditor(undefined); setError(undefined); setNotice(undefined); }}>Remove</Command>
       </li>)}</ul> : <p className="dialog-description">{phrase ? "No matching entries." : "Your dictionary is empty."}</p>}
-      {(entries?.length ?? 0) > limit ? <div className="dialog-buttons"><button type="button" onClick={() => setLimit(value => value + PAGE_SIZE)}>Show more entries</button></div> : null}
+      {(entries?.length ?? 0) > limit ? <DialogActions><Command onClick={() => setLimit(value => value + PAGE_SIZE)}>Show more entries</Command></DialogActions> : null}
     </> : null}
   </section>;
 }

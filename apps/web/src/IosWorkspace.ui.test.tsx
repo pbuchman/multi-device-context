@@ -57,7 +57,7 @@ function setup({ writes = true, items = [] }: { writes?: boolean; items?: IpadIt
 it("shows the Google account in the sidebar and settings and labels the iPad separately", async () => {
   const { port, controls, user, snapshot } = setup();
   render(<IosWorkspace port={port} controls={controls} />);
-  const footer = await screen.findByRole("button", { name: "Open settings" });
+  const footer = await screen.findByRole("button", { name: /^Open settings / });
   expect(within(footer).getByText(account.name)).toBeTruthy();
   expect(within(footer).getByText(account.email)).toBeTruthy();
   expect(within(footer).queryByText(device.name)).toBeNull();
@@ -135,7 +135,7 @@ it.each(["Switch account", "Sign out"] as const)("clears the workspace immediate
     signOut: vi.fn(async () => signedOut),
   };
   render(<IosNativeGate port={session} readyWorkspace={controls => <IosWorkspace port={port} controls={controls} />} />);
-  await user.click(await screen.findByRole("button", { name: "Open settings" }));
+  await user.click(await screen.findByRole("button", { name: /^Open settings / }));
   await user.click(screen.getByRole("button", { name: `${action}…` }));
   const confirmation = await screen.findByRole("dialog", { name: `${action}?` });
   let resolve!: (value: typeof ready) => void;
@@ -251,7 +251,7 @@ it("scopes search to titles and requires explicit confirmation before deleting o
   expect(port.write).not.toHaveBeenCalled();
   await user.click(within(deletion).getByRole("button", { name: "Delete chat" }));
   expect(port.write).toHaveBeenCalledWith({ kind: "deleteChat", contextId: otherChat });
-  await user.click(screen.getByRole("button", { name: "Open settings" }));
+  await user.click(screen.getByRole("button", { name: /^Open settings / }));
   await user.click(screen.getByRole("button", { name: "Sign out…" }));
   const signOut = await screen.findByRole("dialog", { name: "Sign out?" });
   expect(controls.signOut).not.toHaveBeenCalled();
@@ -269,7 +269,7 @@ it("keeps editing controls gated until the refreshed native snapshot admits writ
   render(<IosWorkspace port={port} controls={controls} enableWrites={enableWrites} />);
   expect(await screen.findByText("Read-only on this iPad")).toBeTruthy();
   expect(screen.queryByRole("textbox", { name: "Message to yourself" })).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Open settings" }));
+  await user.click(screen.getByRole("button", { name: /^Open settings / }));
   await user.click(screen.getByRole("button", { name: "Check editing access" }));
   expect(enableWrites).toHaveBeenCalledOnce();
   await user.click(screen.getByRole("button", { name: "Close dialog" }));
@@ -313,8 +313,8 @@ it("reports bounded history and shows the release and installation details in di
   expect(await screen.findByText("Showing pinned and recent chats.")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Work notes" }));
   expect(await screen.findByText(/Older messages are outside this view/)).toBeTruthy();
-  await user.click(screen.getByRole("button", { name: "Open settings" }));
-  expect(screen.queryByRole("checkbox", { name: "AI chat titles" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: /^Open settings / }));
+  expect(screen.queryByRole("switch", { name: "AI chat titles" })).toBeNull();
   expect(port.getSettings).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "iPad diagnostics" }));
   const diagnostics = await screen.findByRole("dialog", { name: "iPad diagnostics" });

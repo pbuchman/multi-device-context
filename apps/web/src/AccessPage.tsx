@@ -1,3 +1,4 @@
+import { Command } from "./material.js";
 import { DeviceNameEditor } from "./device-name-editor.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { User } from "@auth0/auth0-spa-js";
@@ -40,13 +41,13 @@ export function AccessPanel({ client, account, signOut }: { client: AccessClient
     revokeKey: async id => { setBusy(true); try { await client.revokeKey(id); } finally { setBusy(false); } },
   }), [client]);
   return <main className="access-page">
-    <header className="access-heading"><div><p>Multi Device Context</p><h1>Device access</h1><p>{account}</p></div>{signOut ? <button type="button" disabled={busy} onClick={() => void run(signOut)}>Sign out</button> : null}</header>
+    <header className="access-heading"><div><p>Multi Device Context</p><h1>Device access</h1><p>{account}</p></div>{signOut ? <Command disabled={busy} onClick={() => void run(signOut)}>Sign out</Command> : null}</header>
     <p>New installations can create and read their own contexts. Replies from your other devices remain visible inside those contexts.</p>
     {error ? <p className="access-error" role="alert">{error}</p> : null}
     {notice ? <p className="access-notice" role="status">{notice}</p> : null}
-    {registered === undefined ? <p>Loading access… <button type="button" disabled={busy} onClick={() => void run(refresh)}>Retry</button></p> : <fieldset disabled={busy} className="access-controls">
-      {!registered ? <section className="access-card"><h2>Create your passkey</h2><p>This passkey confirms changes to device access and agent keys. In Chrome, choose Google Password Manager to make it available on your other devices.</p><button type="button" onClick={() => void run(async () => { await client.register(); await refresh(); setNotice("Passkey registered. You can now choose access for each device."); })}>Create passkey</button></section> : <>
-        <section className="access-card"><div className="access-section-heading"><h2>Your devices</h2><button type="button" onClick={() => void run(refresh)}>Refresh</button></div><p>Every change requires your passkey. After changing access, return to the app to refresh it.</p>
+    {registered === undefined ? <p>Loading access… <Command disabled={busy} onClick={() => void run(refresh)}>Retry</Command></p> : <fieldset disabled={busy} className="access-controls">
+      {!registered ? <section className="access-card"><h2>Create your passkey</h2><p>This passkey confirms changes to device access and agent keys. In Chrome, choose Google Password Manager to make it available on your other devices.</p><Command onClick={() => void run(async () => { await client.register(); await refresh(); setNotice("Passkey registered. You can now choose access for each device."); })}>Create passkey</Command></section> : <>
+        <section className="access-card"><div className="access-section-heading"><h2>Your devices</h2><Command onClick={() => void run(refresh)}>Refresh</Command></div><p>Every change requires your passkey. After changing access, return to the app to refresh it.</p>
           {devices.length === 0 ? <p>No installations yet. Sign in to the app on your phone first.</p> : <ul className="access-devices">{devices.map(device => <li key={device.id} className={device.id === target ? "access-device-target" : ""}>
             <div className="access-device-details"><h3>{device.name}</h3><p>{device.platform} · {device.id.slice(0, 8)}{device.id === target ? " · Selected device" : ""}</p><strong>{device.mode === "all" ? "All contexts" : "Own contexts"}</strong><DeviceNameEditor name={device.name} renameLabel={`Rename device ${device.name}`} disabled={busy} onSave={async name => {
               setBusy(true); setError(undefined); setNotice(undefined);
@@ -58,13 +59,13 @@ export function AccessPanel({ client, account, signOut }: { client: AccessClient
                 return result.device.name;
               } finally { setBusy(false); }
             }} /></div>
-            <button type="button" aria-label={`${device.mode === "all" ? "Limit to own contexts on" : "Allow all contexts on"} ${device.name}`} onClick={() => {
+            <Command aria-label={`${device.mode === "all" ? "Limit to own contexts on" : "Allow all contexts on"} ${device.name}`} onClick={() => {
               if (device.mode === "all" && !window.confirm(`Limit “${device.name}” to its own contexts?\n\nWhen this device receives the change, unsent drafts, queued messages and files, and unfinished operations for contexts created on other devices will be removed from “${device.name}”. Already synced data remains available on your other devices.\n\nContinue to passkey confirmation?`)) return;
               void run(async () => {
                 await client.perform({ action: "set-device-access", targetId: device.id, expectedVersion: device.version, mode: device.mode === "all" ? "own" : "all" });
                 await refresh(); setNotice(`Access updated for ${device.name}. Return to the app to refresh it.`);
               });
-            }}>{device.mode === "all" ? "Use own contexts" : "Allow all contexts"}</button>
+            }}>{device.mode === "all" ? "Limit to own contexts" : "Allow all contexts"}</Command>
           </li>)}</ul>}
         </section>
         <section className="access-card"><p>Creating or revoking an agent key also requires your passkey.</p><AgentKeys client={keyClient} /></section>
@@ -103,10 +104,10 @@ export function AccessPage() {
   if (signedIn && client && identity) return <AccessPanel client={client} account={account} signOut={() => identity.signOut()} />;
   return <main className="access-page"><header className="access-heading"><div><p>Multi Device Context</p><h1>Device access</h1></div></header><p>Sign in to your account. Changing access also requires your passkey.</p>
     {error ? <p className="access-error" role="alert">{error}</p> : null}
-    <button type="button" disabled={!identity || busy} onClick={() => {
+    <Command disabled={!identity || busy} onClick={() => {
       if (!identity) return; setBusy(true); setError(undefined);
       void identity.login().then(authenticated => { if (authenticated) { setSignedIn(true); void identity.profile().then(profile => setAccount(profile?.email ?? profile?.name ?? "Your account")); } }).catch(value => setError(errorMessage(value))).finally(() => setBusy(false));
-    }}>{busy ? "Signing in…" : "Sign in with Google"}</button>
-    {!identity ? <button type="button" onClick={() => { setError(undefined); setAttempt(value => value + 1); }}>Retry</button> : null}
+    }}>{busy ? "Signing in…" : "Sign in with Google"}</Command>
+    {!identity ? <Command onClick={() => { setError(undefined); setAttempt(value => value + 1); }}>Retry</Command> : null}
   </main>;
 }

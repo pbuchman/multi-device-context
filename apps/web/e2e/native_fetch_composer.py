@@ -124,7 +124,22 @@ class Fixture(BaseHTTPRequestHandler):
             self.send(SDK, "text/javascript")
         elif path == "/@vite/client":
             # HMR is irrelevant to this isolated HTTPS receiver fixture.
-            self.send("export const injectQuery=(url)=>url; export const createHotContext=()=>({data:{},accept(){},prune(){},dispose(){},invalidate(){}});", "text/javascript")
+            # Shared controls import theme.css even when only the update hook is used.
+            self.send("""
+                export const injectQuery = url => url;
+                export const createHotContext = () => ({data:{},accept(){},prune(){},dispose(){},invalidate(){}});
+                const styles = new Map();
+                export function updateStyle(id, css) {
+                    const style = styles.get(id) ?? document.createElement('style');
+                    style.textContent = css;
+                    document.head.append(style);
+                    styles.set(id, style);
+                }
+                export function removeStyle(id) {
+                    styles.get(id)?.remove();
+                    styles.delete(id);
+                }
+            """, "text/javascript")
         elif path == "/favicon.ico":
             self.send("", "image/x-icon", 204)
         else:

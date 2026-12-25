@@ -275,7 +275,18 @@ Object.assign(window, { mdcDeviceTest: {
  async reset() { await fixtureRequest("/reset", { method: "POST" }); await fixtureOutbox?.clear(); return readFixtureDevice(); },
  async queued() { return fixtureOutbox?.list() ?? []; },
 } });
+const availableUpdate = async () => ({
+  platform: "android", currentVersion: "0.10.5", availableVersion: "0.11.0", status: "available",
+} as const);
 const services: WorkspaceServices = {
+  ...(voiceAndroidLayout && new URLSearchParams(location.search).has("availableUpdate") ? {
+    nativeUpdates: {
+      getUpdateState: availableUpdate, checkForUpdates: availableUpdate,
+      async startUpdate() { throw new Error("Synthetic updates cannot download"); },
+      async installUpdate() { throw new Error("Synthetic updates cannot install"); },
+      onUpdateState: () => () => {}, subscribe: () => () => {},
+    },
+  } : {}),
   profile,
   ...(voiceAndroidLayout ? { platformKind: "android" as const, async readClipboard() { return { files: [] }; } } : {}),
   ...(voiceShortcutFixture ? { nativeVoice: shortcutBridge } : {}),

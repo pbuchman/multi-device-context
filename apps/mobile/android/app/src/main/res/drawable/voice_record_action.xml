@@ -2,8 +2,8 @@
 <ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="?attr/colorControlHighlight">
     <item>
         <shape>
-            <corners android:radius="14dp" />
-            <solid android:color="@color/voice_record_button" />
+            <corners android:radius="@dimen/mdc_pill" />
+            <solid android:color="@color/mdc_filled" />
         </shape>
     </item>
 </ripple>

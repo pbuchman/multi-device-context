@@ -1,91 +1,118 @@
+/* Offline palette and type are generated from web/src/material.css.
+   See docs/material-recovery.md for the regeneration command. */
 :root {
-  color-scheme: light dark;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  background: #f7f7f5;
-  color: #252725;
+  background: var(--bg);
+}
+* {
+  box-sizing: border-box;
 }
 body {
   margin: 0;
   min-height: 100vh;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
+  padding: var(--inset);
 }
 main {
-  max-width: 420px;
-  padding: 40px;
+  width: min(100%, 480px);
+  padding: var(--group);
+  border-radius: var(--sheet);
+  background: var(--surface);
   text-align: center;
-}
-.mark {
-  font-size: 40px;
-  color: #467763;
-}
-h1 {
-  font-size: 28px;
-  font-weight: 600;
-  letter-spacing: -0.7px;
-}
-p {
-  line-height: 1.6;
-  color: #676b67;
-}
-button {
-  font: inherit;
-  background: #326653;
-  color: white;
-  border: 0;
-  border-radius: 10px;
-  padding: 12px 24px;
-  cursor: pointer;
-}
-button:focus-visible {
-  outline: 3px solid #80b6a0;
-  outline-offset: 3px;
-}
-small {
-  color: #767b77;
-}
-#status {
-  font-size: 13px;
-  min-height: 20px;
-}
-#diagnostic {
-  margin: 24px 0;
-  padding: 14px 16px;
-  border: 1px solid #d7ddd9;
-  border-radius: 10px;
-  background: #eef2ef;
-  text-align: left;
-}
-#diagnostic p {
-  margin: 0;
-  color: #454a46;
-}
-#diagnostic .diagnostic-code {
-  margin-top: 6px;
-  font-size: 12px;
-  color: #676b67;
-}
-code {
-  font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
   overflow-wrap: anywhere;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    background: #202321;
-    color: #edf0ed;
+.mark {
+  width: 3.5rem;
+  margin: auto;
+  border-radius: var(--panel);
+  background: var(--selected);
+  color: var(--on-selected);
+  font: 600 2rem/3.5rem var(--family);
+}
+h1 {
+  margin: var(--inset) 0 var(--icon-gap);
+  font: var(--headline);
+}
+p {
+  margin: 0;
+}
+p + p {
+  margin-top: var(--icon-gap);
+  color: var(--muted);
+}
+#diagnostic {
+  margin-top: var(--inset);
+  padding: var(--inset);
+  border-radius: var(--panel);
+  background: var(--bg);
+  text-align: left;
+}
+.diagnostic-code, small, #status {
+  color: var(--muted);
+  font: var(--body-small);
+}
+code {
+  font: var(--code);
+}
+button {
+  margin: var(--inset) 0 var(--icon-gap);
+  max-width: 100%;
+  min-height: var(--target);
+  padding: var(--row-gap) var(--section);
+  border: 0;
+  border-radius: var(--full);
+  background: var(--accent);
+  color: var(--on-accent);
+  font: var(--label);
+  cursor: pointer;
+}
+button:hover:enabled {
+  background: color-mix(in srgb, var(--accent), var(--on-accent) 8%);
+}
+button:active:enabled {
+  background: color-mix(in srgb, var(--accent), var(--on-accent) 12%);
+}
+button:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+button:disabled {
+  background: color-mix(in srgb, var(--ink) 12%, var(--surface));
+  color: var(--muted);
+  cursor: progress;
+}
+#status {
+  min-height: 1.25rem;
+  margin-bottom: var(--related);
+}
+button:enabled + #status {
+  color: var(--danger);
+}
+small {
+  display: block;
+}
+@media (max-width: 480px), (max-height: 600px) {
+  body {
+    padding: var(--icon-gap);
   }
-  p,
-  small {
-    color: #a6ada8;
+  main {
+    padding: var(--inset);
+  }
+  .mark {
+    width: 2.5rem;
+    font: 600 1.5rem/2.5rem var(--family);
+    border-radius: var(--field);
+  }
+  h1, #diagnostic, button {
+    margin-top: var(--icon-gap);
   }
   #diagnostic {
-    border-color: #424943;
-    background: #292e2a;
+    padding: var(--icon-gap) var(--row-gap);
   }
-  #diagnostic p {
-    color: #d8ddd9;
-  }
-  #diagnostic .diagnostic-code {
-    color: #a6ada8;
+}
+@media (forced-colors: active) {
+  button {
+    border: 1px solid ButtonText;
   }
 }

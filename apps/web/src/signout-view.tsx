@@ -1,3 +1,4 @@
+import { Command, DialogActions } from "./material.js";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { AccountSignOut, SignOutSummary } from "./account-signout.js";
@@ -52,16 +53,16 @@ export function RevokedLocalSignOut({ flow, backgroundRef, onDone }: {
     finally { setBusy(false); }
   };
   return <>
-    <button ref={button} className="signout" type="button" onClick={() => void prepare()}>Sign out on this device…</button>
+    <Command ref={button} intent="signOut" onClick={() => void prepare()}>Sign out on this device…</Command>
     {open ? createPortal(<WorkspaceDialog title="Sign out on this device?" viewKey="revoked-signout" backgroundRef={backgroundRef} busy={busy || flow.locked} onClose={close}>
       <p className="dialog-description">Signing out removes this account’s local drafts and pending work from this device. Messages already synchronized remain on your other devices.</p>
       {summary ? <SignOutCounts summary={summary} /> : busy ? <p className="dialog-description" role="status">Checking local data…</p> : null}
       {error ? <p className="dialog-error" role="alert">{error}</p> : null}
-      <div className="dialog-buttons">
-        <button type="button" disabled={busy || flow.locked} onClick={close}>Cancel</button>
-        {summary ? <button type="button" className="destructive" disabled={busy} onClick={() => void confirm()}>{flow.locked && error ? "Retry sign out" : "Confirm sign out"}</button>
-          : !busy ? <button type="button" onClick={() => void prepare()}>Retry checking data</button> : null}
-      </div>
+      <DialogActions>
+        <Command disabled={busy || flow.locked} onClick={close}>Cancel</Command>
+        {summary ? <Command intent="destroy" disabled={busy} onClick={() => void confirm()}>{flow.locked && error ? "Retry sign out" : "Confirm sign out"}</Command>
+          : !busy ? <Command onClick={() => void prepare()}>Retry checking data</Command> : null}
+      </DialogActions>
     </WorkspaceDialog>, document.body) : null}
   </>;
 }

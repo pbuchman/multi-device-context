@@ -1,3 +1,4 @@
+import { Command } from "./material.js";
 import type { PlatformKind } from "./platform.js";
 import type { UpdateState } from "@mdc/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -218,11 +219,11 @@ export function HostedUpdateNotice({ updates }: { updates: UpdateController }) {
           : <><span>Native version {native.availableVersion}{native.progress?.total ? ` · ${bytes(native.progress.total)}` : ""} is {native.status === "ready" ? "ready" : "available"}.</span>
             {native.message ? <small>{native.message}</small> : null}</>}
       </div>
-      {nativeFailure || native.status === "available" || native.status === "ready" || native.status === "error" ? <button type="button" disabled={updates.updating || updates.checking} onClick={() => void (retryCheck ? updates.check() : updates.updateNative())}>{retryCheck ? "Retry check" : nativeFailure ? "Retry update" : nativeActionLabel(native)}</button> : null}
+      {nativeFailure || native.status === "available" || native.status === "ready" || native.status === "error" ? <Command disabled={updates.updating || updates.checking} onClick={() => void (retryCheck ? updates.check() : updates.updateNative())}>{retryCheck ? "Retry check" : nativeFailure ? "Retry update" : nativeActionLabel(native)}</Command> : null}
     </div> : null}
     {updates.hostedBuild ? <div className="update-notice" role={hostedFailure ? "alert" : "status"}>
       <span>{hostedFailure ?? "A newer UI build is available."}</span>
-      <button type="button" disabled={updates.updating} onClick={() => void updates.reloadHosted()}>{hostedFailure ? "Retry reload" : "Reload to update"}</button>
+      <Command disabled={updates.updating} onClick={() => void updates.reloadHosted()}>{hostedFailure ? "Retry reload" : "Reload to update"}</Command>
     </div> : null}
   </>;
 }
@@ -248,9 +249,9 @@ export function UpdateSettings({ updates, platformKind, hasNativeHost }: {
     {state?.status === "up-to-date" ? <p className="update-detail">The native app is up to date.</p> : null}
     {updateError ? <p className="update-error" role="alert">{updateError}</p> : null}
     <div className="update-actions">
-      <button type="button" disabled={updates.checking || updates.updating} onClick={() => void updates.check()}>{updates.checking ? "Checking…" : "Check for updates"}</button>
-      {updates.hostedBuild ? <button type="button" className="primary" disabled={updates.updating} onClick={() => void updates.reloadHosted()}>Reload to update</button> : null}
-      {nativeAvailable && state?.status !== "downloading" ? <button type="button" className="primary" disabled={updates.updating || updates.checking} onClick={() => void (state.status === "error" && !state.availableVersion ? updates.check() : updates.updateNative())}>{updates.updating ? "Updating…" : nativeActionLabel(state)}</button> : null}
+      <Command disabled={updates.checking || updates.updating} onClick={() => void updates.check()}>{updates.checking ? "Checking…" : "Check for updates"}</Command>
+      {updates.hostedBuild ? <Command intent="confirm" disabled={updates.updating} onClick={() => void updates.reloadHosted()}>Reload to update</Command> : null}
+      {nativeAvailable && state?.status !== "downloading" ? <Command intent="confirm" disabled={updates.updating || updates.checking} onClick={() => void (state.status === "error" && !state.availableVersion ? updates.check() : updates.updateNative())}>{updates.updating ? "Updating…" : nativeActionLabel(state)}</Command> : null}
     </div>
     {platformKind === "android" && !hasNativeHost ? <p className="update-detail">Install the current Android app to enable native updates.</p> : null}
   </section>;

@@ -1,3 +1,4 @@
+import { Command, Field, SettingSwitch, Choice, Gate, DialogActions } from "./material.js";
 import { comparePinnedContexts, ContentSchema } from "@mdc/contracts";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { AccountAvatar } from "./account-avatar.js";
@@ -53,9 +54,9 @@ function focusWasInsideEditable(target: EventTarget | null) {
 function Action({ icon, children, onClick, disabled, danger }: {
   icon: IconName; children: ReactNode; onClick(): void; disabled?: boolean; danger?: boolean;
 }) {
-  return <button type="button" className={`dialog-action${danger ? " danger" : ""}`} disabled={disabled} onClick={onClick}>
+  return <Command intent={danger ? "removeOption" : "option"} disabled={disabled} onClick={onClick}>
     <WorkspaceIcon name={icon} /><span>{children}</span>
-  </button>;
+  </Command>;
 }
 
 function HistoryControls({ subject, page, path, disabled, historicalUnavailable, navigate }: {
@@ -65,9 +66,9 @@ function HistoryControls({ subject, page, path, disabled, historicalUnavailable,
   const next = page.next && !path.includes(page.next) ? page.next : undefined;
   if (!next && !path.length) return null;
   return <nav className="ipad-history-controls" aria-label={`${subject === "chats" ? "Chat" : "Message"} history pages`}>
-    {path.length ? <button type="button" className="voice-action" onClick={() => navigate(latestPage)} disabled={disabled}>Latest {subject}</button> : null}
-    {path.length > 1 ? <button type="button" className="voice-action" onClick={() => navigate(path.slice(0, -1))} disabled={disabled || historicalUnavailable}>Newer {subject}</button> : null}
-    {next ? <button type="button" className="voice-action" onClick={() => navigate([...path.slice(-(MAX_PAGE_CURSORS - 1)), next])} disabled={disabled || historicalUnavailable}>Older {subject}</button> : null}
+    {path.length ? <Command intent="inline" onClick={() => navigate(latestPage)} disabled={disabled}>Latest {subject}</Command> : null}
+    {path.length > 1 ? <Command intent="inline" onClick={() => navigate(path.slice(0, -1))} disabled={disabled || historicalUnavailable}>Newer {subject}</Command> : null}
+    {next ? <Command intent="inline" onClick={() => navigate([...path.slice(-(MAX_PAGE_CURSORS - 1)), next])} disabled={disabled || historicalUnavailable}>Older {subject}</Command> : null}
   </nav>;
 }
 
@@ -189,14 +190,12 @@ export function IosWorkspace({ port = iosWorkspacePort, controls, enableWrites =
     };
   }, [refresh]);
 
-  if (!snapshot) return <main className="gate">
-    <div className="gate-card" aria-busy={refreshing}>
+  if (!snapshot) return <Gate busy={refreshing}>
       <div className="brand gate-brand"><span className="brand-mark"><WorkspaceIcon name="stack" /></span>Multi Device Context</div>
       <h1>{accountUnavailable ? "Sign in on this iPad" : stale ? "Could not load chats" : "Loading chats"}</h1>
-      {accountUnavailable ? <><p role="alert">Your Google account details could not be verified. Sign in again to open your chats.</p><button type="button" className="login-button" onClick={controls.switchAccount}>Continue with Google</button></>
-        : stale ? <><p role="alert">Check your connection and try again.</p><button type="button" className="login-button" disabled={refreshing} onClick={() => void refresh()}>Retry</button></> : <div className="spinner" />}
-    </div>
-  </main>;
+      {accountUnavailable ? <><p role="alert">Your Google account details could not be verified. Sign in again to open your chats.</p><Command intent="enter" onClick={controls.switchAccount}>Continue with Google</Command></>
+        : stale ? <><p role="alert">Check your connection and try again.</p><Command intent="enter" disabled={refreshing} onClick={() => void refresh()}>Retry</Command></> : <div className="spinner" />}
+    </Gate>;
 
   return <Workspace key={workspaceScope(snapshot)} port={port} controls={controls} enableWrites={enableWrites}
     snapshot={snapshot} refreshing={refreshing} stale={stale} refresh={refresh} invalidate={invalidate}
@@ -585,24 +584,24 @@ function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, 
           <div className="file-detail"><WorkspaceIcon name={item.voiceNote ? "audio" : "file"} />
             <span>{item.voiceNote ? "Voice note" : item.content.name}<small>{formatFileSize(item.content.size)}{item.durationMs ? ` · ${Math.round(item.durationMs / 1000)} s` : ""}</small></span>
           </div>
-          {item.ready ? <button className="ipad-media-button" type="button" disabled={stale || busy} onClick={() => playbackAction("preview", item)}>
+          {item.ready ? <Command intent="media" disabled={stale || busy} onClick={() => playbackAction("preview", item)}>
             <WorkspaceIcon name={item.voiceNote ? "audio" : "file"} />{item.voiceNote ? "Play recording" : "Preview file"}
-          </button> : null}
+          </Command> : null}
           {transcript ? <div className="transcription-card">
             <div className="transcription-label" role="status">{transcript.state === "completed" ? "Transcription" : transcript.state === "failed" ? "Transcription failed"
               : transcript.state === "processing" ? "Transcribing…" : "Transcription queued"}</div>
             {transcript.state === "completed" ? <div className="transcription-text">{transcript.text}</div> : null}
-            {transcript.state === "failed" && transcript.retryable ? <button type="button" className="voice-action" disabled={!canEdit || !online}
-              onClick={() => action(async () => { await port.voice({ kind: "retryTranscription", contextId: item.contextId, itemId: item.id }); await refresh(); }, "Could not retry the transcription.")}>Retry transcription</button> : null}
+            {transcript.state === "failed" && transcript.retryable ? <Command intent="inline" disabled={!canEdit || !online}
+              onClick={() => action(async () => { await port.voice({ kind: "retryTranscription", contextId: item.contextId, itemId: item.id }); await refresh(); }, "Could not retry the transcription.")}>Retry transcription</Command> : null}
           </div> : null}
         </div> : item.content.kind === "code" ? <div className="code-card"><div className="code-label">Code</div><pre>{item.content.text}</pre></div>
           : <div className="text-card">{item.content.text}</div>}
         {sync ? <div className="message-sync"><span role="status">{item.syncState === "pending" ? "Pending sync" : "Sync needs attention"}</span>
-          {item.syncState !== "pending" ? <button type="button" className="voice-action" disabled={!canEdit} onClick={() => action(async () => {
+          {item.syncState !== "pending" ? <Command intent="inline" disabled={!canEdit} onClick={() => action(async () => {
             await port.write({ kind: "retry", contextId: item.contextId, itemId: item.id }); await refresh();
-          }, "Could not retry this message.")}>Retry sync</button> : null}</div> : null}
+          }, "Could not retry this message.")}>Retry sync</Command> : null}</div> : null}
         <div className="item-actions"><span className="item-meta">{item.device.name}</span>
-          <button type="button" className="icon-button" disabled={busy || stale} aria-label={attachment ? `Options for ${attachment.name}` : "Message options"} onClick={() => show({ kind: "message", item })}><WorkspaceIcon name="more" /></button>
+          <Command intent="icon" disabled={busy || stale} aria-label={attachment ? `Options for ${attachment.name}` : "Message options"} onClick={() => show({ kind: "message", item })}><WorkspaceIcon name="more" /></Command>
         </div>
       </article> : <ChatMessage item={item} cloud={noInlineMedia} blocked={stale || busy} canDelete={writesEnabled} onCopy={() => copy(item)}
         onDelete={() => { if (canEdit) show({ kind: "deleteItem", item }); }} onMore={() => show({ kind: "message", item })} />}
@@ -613,10 +612,10 @@ function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, 
     {...(description ? { description } : {})} viewKey={dialog?.kind ?? title} backgroundRef={shell} busy={busy} onClose={closeDialog} onConfirm={submit}>
     {children}{alert ? <p role="alert" className="dialog-error">{alert}</p> : null}
   </WorkspaceDialog>;
-  const confirmButtons = (label: string, destructive = false, disabled = false) => <div className="dialog-buttons">
-    <button type="button" disabled={busy} onClick={closeDialog}>Cancel</button>
-    <button type="button" disabled={busy || disabled} className={destructive ? "destructive" : "primary"} onClick={() => confirm()}>{label}</button>
-  </div>;
+  const confirmButtons = (label: string, destructive = false, disabled = false) => <DialogActions>
+    <Command disabled={busy} onClick={closeDialog}>Cancel</Command>
+    <Command disabled={busy || disabled} intent={destructive ? "destroy" : "confirm"} onClick={() => confirm()}>{label}</Command>
+  </DialogActions>;
   const modalView = () => {
     if (!dialog) return null;
     switch (dialog.kind) {
@@ -633,9 +632,9 @@ function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, 
         if (!rename.trim() || !canEdit) event.preventDefault(); else confirm(event);
       }}>
         <label htmlFor="ipad-chat-title">Chat title</label>
-        <input id="ipad-chat-title" className="rename-input" maxLength={160} value={rename} disabled={busy} onChange={event => setRename(event.target.value)} />
-        <div className="dialog-buttons"><button type="button" onClick={closeDialog} disabled={busy}>Cancel</button>
-          <button type="submit" className="primary" disabled={!canEdit || !rename.trim() || rename.trim() === dialog.context.title}>Save title</button></div>
+        <Field id="ipad-chat-title" maxLength={160} value={rename} disabled={busy} onChange={event => setRename(event.target.value)} />
+        <DialogActions><Command onClick={closeDialog} disabled={busy}>Cancel</Command>
+          <Command intent="submit" disabled={!canEdit || !rename.trim() || rename.trim() === dialog.context.title}>Save title</Command></DialogActions>
       </form>);
       case "deleteChat": return modal("Delete chat?", confirmButtons("Delete chat", true, writeBlocked),
         `Delete “${displayTitle(dialog.context.title)}” and its messages from your devices?`);
@@ -687,14 +686,13 @@ function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, 
       case "settings": return modal("Settings", <>
         <div className="profile-row"><AccountAvatar name={account.name} large /><span><strong>{account.name}</strong>{account.email ? <small>{account.email}</small> : null}</span></div>
         <DeviceNameEditor name={device.name} disabled={busy || stale || !online} onSave={async name => { await port.renameDevice(name); await refresh(); return name; }} />
-        <label className="setting-row"><span>Appearance</span><select value={theme} onChange={event => setTheme(event.target.value as Theme)}>
+        <label className="setting-row"><span>Appearance</span><Choice value={theme} onChange={event => setTheme(event.target.value as Theme)}>
           <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
-        </select></label>
-        {device.access === "all" && settings ? <label className="setting-row"><span>AI chat titles</span><input type="checkbox" checked={settings.aiTitlesEnabled} disabled={busy || stale || !online}
-          onChange={event => {
-            const aiTitlesEnabled = event.target.checked;
+        </Choice></label>
+        {device.access === "all" && settings ? <SettingSwitch label="AI chat titles" checked={settings.aiTitlesEnabled} disabled={busy || stale || !online}
+          onChange={aiTitlesEnabled => {
             action(async () => { const saved = await port.putSettings({ aiTitlesEnabled }); if (mounted.current) setSettings(saved); }, "Could not save your title preference.");
-          }} /></label> : null}
+          }} /> : null}
         <Action icon="settings" onClick={() => action(() => port.openAccess(), "Could not open Access management.")} disabled={busy || stale}>
           Access management<small>{subtitle} · Manage devices and agent keys</small>
         </Action>
@@ -726,7 +724,7 @@ function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, 
           {chatPageError ? <p className="ipad-workspace-note" role="alert">Could not open this page. Try again or return to the latest chats.</p> : null}
         </>} />
       <SidebarResize accountId={device.id} sidebarRef={sidebar} compact={compact} />
-      {compact && drawer ? <button type="button" className="drawer-backdrop" aria-label="Close chat sidebar" tabIndex={-1} onClick={() => closeDrawer(true)} /> : null}
+      {compact && drawer ? <Command intent="backdrop" aria-label="Close chat sidebar" tabIndex={-1} onClick={() => closeDrawer(true)} /> : null}
       <main className="main-panel" ref={main}>
         <ChatTopbar title={context?.title} status={status} offline={!online || stale} drawerOpen={drawer && compact} menuRef={drawerButton}
           onMenu={() => setDrawer(value => !value)} onRefresh={() => void refresh()} refreshing={refreshing}
@@ -736,13 +734,13 @@ function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, 
               const rect = opener.getBoundingClientRect(); openContextMenu(context, { x: rect.right, y: rect.bottom }, opener);
             } else show({ kind: "settings" });
           }} blocked={false} />
-        {alert && !dialog ? <div className="error-banner" role="alert"><span>{alert}</span><button type="button" className="icon-button" aria-label="Dismiss error" onClick={() => setAlert(undefined)}><WorkspaceIcon name="close" /></button></div> : null}
+        {alert && !dialog ? <div className="error-banner" role="alert"><span>{alert}</span><Command intent="icon" aria-label="Dismiss error" onClick={() => setAlert(undefined)}><WorkspaceIcon name="close" /></Command></div> : null}
         {contextId && timeline ? <HistoryControls subject="messages" page={timeline} path={timelinePath} disabled={timelineLoading || busy}
           historicalUnavailable={stale || !online} navigate={path => setTimelinePage({ contextId, path })} /> : null}
         <div className="timeline-region">
-          <section className="timeline" ref={scroll.viewport} aria-label="Messages">
+          <section className="timeline" tabIndex={0} ref={scroll.viewport} aria-label="Messages">
             <div className="timeline-content" ref={scroll.content}>
-              {contextId && timelineError ? <p role="alert" className="ipad-workspace-note">{timelineError} <button type="button" className="voice-action" onClick={() => void refresh()}>Retry</button></p> : null}
+              {contextId && timelineError ? <p role="alert" className="ipad-workspace-note">{timelineError} <Command intent="inline" onClick={() => void refresh()}>Retry</Command></p> : null}
               {timelinePath.length ? <p className="ipad-workspace-note" role="status">Showing earlier messages.</p> : timeline?.limited && !timeline.next ?
                 <p className="ipad-workspace-note" role="status">Showing recent messages. Older messages are outside this view.</p> : null}
               {items.length > 0 ? items.map(itemView) : <div className="empty">
@@ -751,12 +749,12 @@ function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, 
               </div>}
             </div>
           </section>
-          {scroll.newMessages ? <button type="button" className="new-messages" onClick={() => scroll.scrollToBottom()}>New messages <WorkspaceIcon name="chevron" /></button> : null}
+          {scroll.newMessages ? <Command intent="latest" onClick={() => scroll.scrollToBottom()}>New messages <WorkspaceIcon name="chevron" /></Command> : null}
         </div>
         {notice ? <p className="ipad-workspace-note" role="status">{notice}</p> : null}
-        {!writesEnabled ? <div className="ipad-read-only"><span>Read-only on this iPad</span><button type="button" className="voice-action" onClick={() => show({ kind: "settings" })}>Settings</button></div> : null}
+        {!writesEnabled ? <div className="ipad-read-only"><span>Read-only on this iPad</span><Command intent="inline" onClick={() => show({ kind: "settings" })}>Settings</Command></div> : null}
         {writesEnabled ? <>
-          {drafts.error ? <p className="ipad-workspace-note" role="alert">Could not save or load this draft. <button className="voice-action" type="button" onClick={drafts.retry}>Retry draft</button></p> : null}
+          {drafts.error ? <p className="ipad-workspace-note" role="alert">Could not save or load this draft. <Command intent="inline" onClick={drafts.retry}>Retry draft</Command></p> : null}
           <ChatComposer text={drafts.value.text} code={drafts.value.code} android={false} nativeClipboard blocked={stale || busy || !drafts.ready} sending={busy} textareaRef={textarea}
             onText={text => drafts.change({ ...drafts.value, text })} onKey={event => {
               if (event.key !== "Enter" || event.nativeEvent.isComposing || event.altKey || !(event.metaKey || event.ctrlKey)) return;

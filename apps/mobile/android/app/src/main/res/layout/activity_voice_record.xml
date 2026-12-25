@@ -3,14 +3,13 @@
     android:id="@+id/record_screen"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/voice_record_background"
     android:fillViewport="true">
 
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingHorizontal="24dp"
-        android:paddingVertical="32dp">
+        android:paddingHorizontal="@dimen/mdc_section"
+        android:paddingVertical="@dimen/mdc_group">
 
         <LinearLayout
             android:id="@+id/record_content"
@@ -30,86 +29,71 @@
                     android:id="@+id/record_indicator"
                     android:layout_width="10dp"
                     android:layout_height="10dp"
-                    android:layout_marginEnd="10dp"
+                    android:layout_marginEnd="@dimen/mdc_icon_gap"
                     android:background="@drawable/voice_record_indicator"
                     android:importantForAccessibility="no"
                     android:visibility="gone" />
 
                 <TextView
+                    style="@style/MdcHeading"
                     android:id="@+id/record_title"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:accessibilityLiveRegion="polite"
                     android:gravity="center"
-                    android:text="@string/voice_record_note_title"
-                    android:textAppearance="?android:attr/textAppearanceLarge"
-                    android:textColor="@color/voice_record_text"
-                    android:textSize="28sp"
-                    android:textStyle="bold" />
+                    android:text="@string/voice_record_note_title" />
             </LinearLayout>
 
             <TextView
+                style="@style/MdcBody"
                 android:id="@+id/record_status"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="20dp"
+                android:layout_marginTop="@dimen/mdc_panel"
                 android:accessibilityLiveRegion="polite"
-                android:gravity="center"
-                android:textAppearance="?android:attr/textAppearanceMedium"
-                android:textColor="@color/voice_record_status" />
+                android:gravity="center" />
 
             <Chronometer
+                style="@style/MdcDuration"
                 android:id="@+id/record_duration"
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
-                android:fontFamily="monospace"
-                android:textColor="@color/voice_record_text"
-                android:textSize="48sp"
+                android:layout_marginTop="@dimen/mdc_row_gap"
                 android:visibility="gone" />
 
             <FrameLayout
                 android:id="@+id/record_meter"
                 android:layout_width="144dp"
                 android:layout_height="36dp"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="@dimen/mdc_row_gap"
                 android:importantForAccessibility="noHideDescendants"
                 android:visibility="gone" />
 
             <Button
+                style="@style/MdcAction.Filled"
                 android:id="@+id/record_action"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="24dp"
-                android:background="@drawable/voice_record_action"
-                android:backgroundTint="@null"
-                android:minHeight="56dp"
-                android:minWidth="240dp"
-                android:paddingHorizontal="16dp"
-                android:paddingVertical="8dp"
-                android:stateListAnimator="@null"
-                android:textAllCaps="false"
-                android:textColor="@color/voice_record_on_button"
-                android:textSize="17sp" />
+                android:layout_marginTop="@dimen/mdc_section" />
 
             <include layout="@layout/voice_record_cancel" />
 
             <TextView
+                style="@style/MdcBody"
                 android:id="@+id/record_notification_warning"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="@dimen/mdc_row_gap"
                 android:accessibilityLiveRegion="polite"
                 android:gravity="center"
                 android:text="@string/voice_notification_hidden_warning"
-                android:textColor="@color/voice_record_status"
                 android:visibility="gone" />
 
             <Button
+                style="@style/MdcAction"
                 android:id="@+id/record_notification_settings"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:textAllCaps="false"
                 android:visibility="gone" />
         </LinearLayout>
 

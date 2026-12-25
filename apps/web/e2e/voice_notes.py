@@ -88,6 +88,61 @@ def check_compact_voice_layout(browser):
             assert not errors, errors
 
 
+def check_recording_with_update(browser):
+    with browser.new_context(
+        viewport={"width": 320, "height": 640}, is_mobile=True, has_touch=True, permissions=["microphone"],
+    ) as context:
+        page = context.new_page()
+        page.goto(f"{BASE_URL}&android&availableUpdate", wait_until="networkidle")
+        page.add_style_tag(content="html { font-size: 200% !important }")
+        update = page.get_by_role("button", name="Download and install")
+        expect(update).to_be_visible()
+        context.set_offline(True)
+        page.get_by_role("button", name="Record voice note", exact=True).tap()
+        page.get_by_role("button", name="Continue to microphone").tap()
+        stop = page.get_by_role("button", name="Stop and save recording")
+        expect(stop).to_be_visible()
+        expect(page.locator(".voice-recorder-status time")).to_have_text(re.compile(r"^(?!0:00$)\d:\d{2}$"))
+        for height in (640, 520):
+            page.set_viewport_size({"width": 320, "height": height})
+            timeline = page.locator(".timeline-region").bounding_box()
+            assert timeline and timeline["height"] >= 48, (height, timeline)
+            for control in (update, page.get_by_role("button", name="Send", exact=True), stop):
+                control.scroll_into_view_if_needed()
+                # The rounded update panel clips a fraction of the button's bounding rectangle.
+                expect(control).to_be_in_viewport(ratio=0.99 if control is update else 1)
+                # Playwright can scroll overflow:hidden ancestors that a touch user cannot.
+                assert control.evaluate("""button => {
+                    for (let el = button.parentElement; el; el = el.parentElement) {
+                        if (el.scrollTop && getComputedStyle(el).overflowY === 'hidden') return false;
+                    }
+                    return true;
+                }"""), (height, control)
+        stop.tap()
+        expect(page.get_by_text("Saved on this device · waiting for a connection")).to_be_visible()
+
+
+def player_focus_contrast(play):
+    return play.evaluate("""button => {
+        const ctx = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
+        function luminance(color) {
+            // Resolve CSS color-mix() to sRGB before linearizing the channels.
+            ctx.fillStyle = color;
+            ctx.fillRect(0, 0, 1, 1);
+            const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, byte => {
+                const c = byte / 255;
+                return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+            });
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        }
+        const style = getComputedStyle(button);
+        const surface = parseFloat(style.outlineOffset) < 0 ? button : button.closest('.voice-card');
+        const ring = luminance(style.outlineColor);
+        const bg = luminance(getComputedStyle(surface).backgroundColor);
+        return (Math.max(ring, bg) + 0.05) / (Math.min(ring, bg) + 0.05);
+    }""")
+
+
 def check_saved_shortcut(browser):
     screenshots = os.environ.get("MDC_VOICE_LAYOUT_SCREENSHOTS")
     for locale, preference, motion, theme, forced_colors, expected_time in (
@@ -144,6 +199,9 @@ def check_saved_shortcut(browser):
             page.keyboard.press("Tab")
             expect(play).to_be_focused()
             expect(play).to_have_css("outline-style", "solid")
+            if forced_colors == "none":
+                contrast = player_focus_contrast(play)
+                assert contrast >= 3, (theme, contrast)
             expect(page.locator("article[data-shortcut-focus]")).to_have_count(0)
             expect(row.get_by_role("button", name=re.compile("^Delete"))).to_have_count(0)
             row.get_by_role("button", name=re.compile("^Options")).tap()
@@ -385,6 +443,7 @@ with sync_playwright() as playwright:
     assert not errors, errors
     check_time_limit_during_discard_confirmation(browser)
     check_compact_voice_layout(browser)
+    check_recording_with_update(browser)
     check_saved_shortcut(browser)
     browser.close()
 

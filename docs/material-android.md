@@ -1,0 +1,76 @@
+# Native voice screens
+
+Keep the existing AppCompat Views renderer. The Capacitor workspace uses the web components.
+Android owns permission sheets, shortcut pinning, installation, notification layout and system settings.
+The app owns their entry actions, copy, callbacks and return states. Do not duplicate those sheets.
+
+## Build a screen or change a default
+
+Start under [app/src/main](../apps/mobile/android/app/src/main/).
+Use the live [launcher](../apps/mobile/android/app/src/main/res/layout/activity_voice_launcher.xml)
+for independent preferences, the [recorder](../apps/mobile/android/app/src/main/res/layout/activity_voice_record.xml)
+for the current operation, and its [saved pane](../apps/mobile/android/app/src/main/res/layout/voice_record_saved.xml)
+for completion. Keep one ScrollView and call `fitVoiceWindow` once. It owns safe insets and system
+bar contrast. Let the title, status and actions wrap. Only the single time readout shrinks to fit.
+Set a heading with ViewCompat and mark changing status as a polite live region. Keep transient
+graphics out of the accessibility tree.
+
+| Need | Use |
+| --- | --- |
+| Heading, explanation, duration | MdcHeading, MdcBody, MdcDuration |
+| Start, stop and save, sole recovery action | MdcAction.Filled |
+| Secondary navigation or early exit from the countdown | MdcAction.Outlined |
+| Cancel, open settings, pin shortcut | MdcAction |
+| Immediate independent preference | One labeled SwitchCompat with MdcPreference. Read back the runtime value after a failure and guard programmatic changes |
+| Discard audio | Include voice_record_cancel. Bind VoiceRecordingDiscard to the active item. Edit consequences in voice_record_strings.xml in values and values-pl |
+
+Styles and dimensions live in [voice_material.xml](../apps/mobile/android/app/src/main/res/values/voice_material.xml).
+Use 24sp headings, 16sp body and action text, 20–40sp timer, 48dp minimum targets, 56dp primary action,
+and 8/12/16/24dp icon, row, panel and section gaps. Preserve platform text metrics and reduced motion.
+The background, surface, primary, outline and error roles have paired day/night resources in
+`values{,-night}/voice_record_colors.xml`. Keep the white notification mask on the fixed green shortcut
+backdrop. Change roles there and state selectors in res/color and res/drawable. A new component needs
+a shared style, a working layout example, a mapping here and a VoiceMaterialTest rule with a failing
+example before feature use.
+
+## State and recovery
+
+The launcher and pinned shortcut share VoiceLauncherActivity. Authorization and the DUDU
+signature check decide which controls are available. Opening the panel alone never records.
+On microphone denial keep the existing choice and explain recovery. Unavailable notifications
+show a warning with the appropriate settings link. Return rechecks availability without restarting audio.
+VoiceRecordActivity also hosts HardwareVoiceToggleActivity. Keep the existing fresh-chat and
+hardware routing. While starting or saving, block repeat submission. Cancel opens one dialog.
+Keep recording or Back resumes the same item. Only Discard stops without saving. Save failure
+offers retry. Success opens the saved chat after three seconds or on explicit activation.
+Back cancels that navigation. Hardware success opens immediately.
+
+## Verify
+
+Use the [Android checks](../.github/workflows/android.yml) fixture environment and a clean, disposable
+checkout with JDK 21, the pinned Node and pnpm, and the Android SDK. Never sync a fixture over
+an installation build. From the repository root run
+
+```sh
+pnpm install --frozen-lockfile
+export CI=true MDC_APP_ORIGIN=https://context.example.com
+export MDC_MOBILE_CONFIG_FIXTURE="$PWD/apps/mobile/tests/fixtures/runtime-config.json"
+export MDC_ANDROID_SIGNING_CONFIG="$PWD/.local/android-ci-no-private-signing.json"
+test ! -e "$MDC_ANDROID_SIGNING_CONFIG" || exit 1
+pnpm --filter @mdc/mobile android:debug
+pnpm --filter @mdc/mobile android:test
+pnpm --filter @mdc/mobile android:lint
+```
+
+With only the dedicated test emulator attached, run
+
+```sh
+cd apps/mobile/android
+./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.multidevicecontext.mobile.RecordingWindowInstrumentedTest
+./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.multidevicecontext.mobile.VoiceCaptureTest
+```
+
+VoiceMaterialTest checks style ownership, rejected inline padding and theme parity.
+RecordingWindowInstrumentedTest checks installed activity themes, actual touch bounds and recreation.
+Verify both themes, large text, narrow landscape, keyboard and TalkBack separately. Capture only
+synthetic records. A successful emulator run does not verify physical microphones or hardware shortcuts.

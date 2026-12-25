@@ -11,15 +11,13 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.drawable.Icon
 import android.os.Bundle
-import android.view.Gravity
 import android.view.View
 import android.widget.Button
-import android.widget.CheckBox
-import android.widget.LinearLayout
-import android.widget.ScrollView
+import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 
@@ -29,10 +27,11 @@ open class VoiceLauncherActivity : AppCompatActivity() {
     private val runtime by lazy { VoiceRuntime.get(this) }
     private lateinit var record: Button
     private lateinit var discard: VoiceRecordingDiscard
+    private lateinit var meterFrame: FrameLayout
     private lateinit var meter: VoiceInputMeter
     private lateinit var status: TextView
-    private lateinit var handsFree: CheckBox
-    private lateinit var duduHandsFree: CheckBox
+    private lateinit var handsFree: SwitchCompat
+    private lateinit var duduHandsFree: SwitchCompat
     private lateinit var pin: Button
     private lateinit var notificationWarning: TextView
     private lateinit var notifications: Button
@@ -64,65 +63,31 @@ open class VoiceLauncherActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         unresolvedShortcut = pinnedAction && savedInstanceState == null
-        val padding = (resources.displayMetrics.density * 24).toInt()
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(padding, padding, padding, padding)
-        }
-        content.addView(TextView(this).apply {
-            setText(R.string.voice_title)
-            textSize = 26f
-            ViewCompat.setAccessibilityHeading(this, true)
-        })
-        status = TextView(this).apply {
-            textSize = 18f
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            setPadding(0, padding, 0, padding)
-        }
-        content.addView(status)
-        record = Button(this).apply { setOnClickListener { toggle(false) } }
-        meter = VoiceInputMeter(this, status.currentTextColor).apply {
-            id = R.id.voice_input_level
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-        val density = resources.displayMetrics.density
-        content.addView(LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(record, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            addView(meter, LinearLayout.LayoutParams((72 * density).toInt(), (28 * density).toInt()).apply {
-                marginStart = (12 * density).toInt()
-            })
-        })
-        val cancel = layoutInflater.inflate(R.layout.voice_record_cancel, content, false) as Button
-        discard = VoiceRecordingDiscard(this, cancel) { itemId ->
+        setContentView(R.layout.activity_voice_launcher)
+        fitVoiceWindow(findViewById(R.id.launcher_screen))
+        ViewCompat.setAccessibilityHeading(findViewById(R.id.launcher_title), true)
+        status = findViewById(R.id.launcher_status)
+        record = findViewById(R.id.launcher_record)
+        record.setOnClickListener { toggle(false) }
+        meterFrame = findViewById(R.id.launcher_meter)
+        meter = VoiceInputMeter(this).apply { id = R.id.voice_input_level }
+        meterFrame.addView(meter)
+        discard = VoiceRecordingDiscard(this, findViewById(R.id.record_cancel)) { itemId ->
             if (runtime.cancelFromLauncher(itemId)) operationError = null
             render()
         }
-        content.addView(cancel)
-        handsFree = handsFreeControl(R.string.voice_hands_free, R.string.voice_grant_before_shortcut,
+        handsFree = handsFreeControl(R.id.launcher_hands_free, R.string.voice_grant_before_shortcut,
             VoiceHandsFreeSource.PINNED_SHORTCUT)
-        content.addView(handsFree)
-        pin = Button(this).apply { setText(R.string.voice_pin_shortcut); setOnClickListener { pinShortcut() } }
-        content.addView(pin)
-        duduHandsFree = handsFreeControl(R.string.voice_dudu_hands_free, R.string.voice_grant_before_dudu,
+        pin = findViewById(R.id.launcher_pin)
+        pin.setOnClickListener { pinShortcut() }
+        duduHandsFree = handsFreeControl(R.id.launcher_dudu_hands_free, R.string.voice_grant_before_dudu,
             VoiceHandsFreeSource.DUDU_BUTTON)
-        content.addView(duduHandsFree)
-        notificationWarning = TextView(this).apply {
-            setText(R.string.voice_notification_hidden_warning)
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        notificationWarning = findViewById(R.id.launcher_notification_warning)
+        notifications = findViewById(R.id.launcher_notifications)
+        notifications.setOnClickListener { openNotificationSettings() }
+        findViewById<Button>(R.id.launcher_open).setOnClickListener {
+            startActivity(Intent(this, MainActivity::class.java))
         }
-        content.addView(notificationWarning)
-        notifications = Button(this).apply { setOnClickListener { openNotificationSettings() } }
-        content.addView(notifications)
-        content.addView(Button(this).apply {
-            setText(R.string.voice_open_mdc)
-            setOnClickListener { startActivity(Intent(this@VoiceLauncherActivity, MainActivity::class.java)) }
-        })
-        setContentView(ScrollView(this).apply {
-            isFillViewport = true
-            addView(content)
-        })
         render()
     }
 
@@ -178,8 +143,7 @@ open class VoiceLauncherActivity : AppCompatActivity() {
 
     private fun microphoneAllowed() = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
-    private fun handsFreeControl(label: Int, permissionMessage: Int, source: VoiceHandsFreeSource) = CheckBox(this).apply {
-        setText(label)
+    private fun handsFreeControl(id: Int, permissionMessage: Int, source: VoiceHandsFreeSource) = findViewById<SwitchCompat>(id).apply {
         setOnCheckedChangeListener { _, enabled ->
             if (!updatingControls) {
                 operationError = if (enabled && !microphoneAllowed()) {
@@ -258,6 +222,7 @@ open class VoiceLauncherActivity : AppCompatActivity() {
         val pending = snapshot.optJSONArray("pending")?.length() ?: 0
         val error = operationError ?: snapshot.optString("error").takeIf { it.isNotBlank() }
         val notice = snapshot.optString("notice").takeIf { it.isNotBlank() }
+        status.setTextColor(getColor(if (error == null) R.color.mdc_on_surface_variant else R.color.mdc_error))
         status.text = error ?: notice ?: when {
             starting -> getString(R.string.voice_starting)
             saving -> getString(R.string.voice_saving)
@@ -273,7 +238,7 @@ open class VoiceLauncherActivity : AppCompatActivity() {
         discard.update(activeMeter.takeUnless { pinnedAction })
         if (activeMeter != meterItemId) meter.update(0f)
         meterItemId = activeMeter
-        meter.visibility = if (activeMeter == null) View.GONE else View.VISIBLE
+        meterFrame.visibility = if (activeMeter == null) View.GONE else View.VISIBLE
         if (resumed && activeMeter != null) runtime.observeLevel(activeMeter, null, null, updateLevel)
         else runtime.unobserveLevel(updateLevel)
         updatingControls = true
@@ -295,8 +260,8 @@ class VoiceShortcutActivity : VoiceLauncherActivity() {
     override val pinnedAction = true
 }
 
-internal class VoiceInputMeter(context: Context, color: Int) : View(context) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+internal class VoiceInputMeter(context: Context) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.getColor(R.color.mdc_primary) }
     private var level = 0f
 
     fun update(next: Float) {

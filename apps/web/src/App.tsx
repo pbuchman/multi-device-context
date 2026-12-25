@@ -1,3 +1,4 @@
+import { Command, Field, SettingSwitch, Choice, Gate, DialogActions } from "./material.js";
 import { DeviceNameEditor } from "./device-name-editor.js";
 import { AccountDetails, defaultProfileState } from "./account-details.js";
 import { useWorkspaceCommands, type WorkspaceCommandRequest } from "./workspace-commands.js";
@@ -1598,7 +1599,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
     }
   };
   const panelTitle = panel?.kind === "context" ? "Chat options" : panel?.kind === "rename" ? "Rename chat" : panel?.kind === "delete-context" ? "Delete chat?" : panel?.kind === "item" ? "Message options" : panel?.kind === "delete-item" ? "Delete message?" : panel?.kind === "clipboard" ? (panel.snapshot.source === "drop" ? "Send dropped files?" : "Send pasted files?") : panel?.kind === "add" ? "Add to this chat" : panel?.kind === "signout" ? "Sign out?" : panel?.kind === "dictionary" ? "My voice dictionary" : panel?.kind === "voice-intro" ? "Record a voice note" : panel?.kind === "voice-cancel" ? "Discard this recording?" : "Settings";
-  const option = (icon: Parameters<typeof WorkspaceIcon>[0]["name"], label: string, action: () => void, disabled = false, description?: string) => <button type="button" className={`dialog-action ${icon === "trash" ? "danger" : ""}`} onClick={action} disabled={disabled || dialogBusy}><WorkspaceIcon name={icon} /><span>{label}{description ? <small>{description}</small> : null}</span></button>;
+  const option = (icon: Parameters<typeof WorkspaceIcon>[0]["name"], label: string, action: () => void, disabled = false, description?: string) => <Command intent={icon === "trash" ? "removeOption" : "option"} onClick={action} disabled={disabled || dialogBusy}><WorkspaceIcon name={icon} /><span>{label}{description ? <small>{description}</small> : null}</span></Command>;
   const confirmDelete = async () => {
     if (!panel || dialogBusy) return;
     setDialogBusy(true);
@@ -1615,10 +1616,10 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
   const visibleToast = lifecycleSaving ? undefined : toast;
   return <>
     {lifecycleSaving ? <div className="toast" role="status" aria-live="polite">Saving local work…</div> : null}
-    <div style={{ display: "contents" }} inert={lifecycleSaving} onClickCapture={blockLifecycleInput} onPointerDownCapture={blockLifecycleInput} onKeyDownCapture={blockLifecycleInput} onChangeCapture={blockLifecycleInput} onInputCapture={blockLifecycleInput} onPasteCapture={blockLifecycleInput} onContextMenuCapture={blockLifecycleInput}>
+    <div className="workspace-guard" inert={lifecycleSaving} onClickCapture={blockLifecycleInput} onPointerDownCapture={blockLifecycleInput} onKeyDownCapture={blockLifecycleInput} onChangeCapture={blockLifecycleInput} onInputCapture={blockLifecycleInput} onPasteCapture={blockLifecycleInput} onContextMenuCapture={blockLifecycleInput}>
     <div className={visibleToast ? "toast" : "voice-sr-only"} role={visibleToast ? "status" : undefined} aria-live="polite">{visibleToast}</div>
     <div ref={backgroundRef} className={`app-shell ${compact && drawerOpen ? "drawer-open" : ""}`}>
-      {compact && drawerOpen ? <button className="drawer-backdrop" type="button" tabIndex={-1} aria-label="Close chats menu backdrop" onClick={() => closeDrawer()} /> : null}
+      {compact && drawerOpen ? <Command intent="backdrop" tabIndex={-1} aria-label="Close chats menu backdrop" onClick={() => closeDrawer()} /> : null}
       <ChatSidebar elementRef={sidebarRef} compact={compact} open={drawerOpen} contexts={visibleContexts} origins={origins} selectedId={selectedId} search={search} onSearch={setSearch}
         onSelect={id => {
           if (accountBlocked) return;
@@ -1644,15 +1645,15 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
         {draggingFiles ? <div className="file-drop-hint" role="status">Drop files to review and send</div> : null}
         <ChatTopbar title={selected?.title} status={syncLabel} offline={!online || fromCache} drawerOpen={drawerOpen} menuRef={menuRef} onMenu={() => setDrawerOpen(true)} onRefresh={() => void refresh(true)}
           onOptions={() => openPanel({ kind: "context", context: selected ?? { id: selectedId, title: "New context", createdAt: Date.now(), updatedAt: Date.now(), syncState: "pending" } })} refreshing={refreshing} blocked={accountBlocked || lifecycleSaving} />
-        {error || navigation.issue ? <div className="error-banner" role="alert"><span>{error ?? navigation.issue}</span><button type="button" disabled={accountBlocked} onClick={() => void retry()}>Retry</button>{error ? <button type="button" className="icon-button" aria-label="Dismiss error" onClick={() => setError(undefined)}><WorkspaceIcon name="close" /></button> : null}</div> : null}
+        {error || navigation.issue ? <div className="error-banner" role="alert"><span>{error ?? navigation.issue}</span><Command disabled={accountBlocked} onClick={() => void retry()}>Retry</Command>{error ? <Command intent="icon" aria-label="Dismiss error" onClick={() => setError(undefined)}><WorkspaceIcon name="close" /></Command> : null}</div> : null}
         <div className="timeline-region">
-          <section ref={scroll.viewport} className="timeline" aria-label="Messages to yourself"><div ref={scroll.content} className="timeline-content">
+          <section ref={scroll.viewport} className="timeline" tabIndex={0} aria-label="Messages to yourself"><div ref={scroll.content} className="timeline-content">
             {visibleItems.length ? visibleItems.map((item, index) => <Fragment key={itemKey(item.contextId, item.id)}>{index === 0 || dayLabel(visibleItems[index - 1]!.createdAt) !== dayLabel(item.createdAt) ? <div className="day-label">{dayLabel(item.createdAt)}</div> : null}<ChatMessage item={item} cloud={services.cloud} blocked={accountBlocked || lifecycleSaving} playbackBlocked={!!busyRecording} voice={messageVoice(item)} sync={messageSync(item)} hour12={hour12}
               savedHighlight={highlightedSavedItem?.contextId === item.contextId && highlightedSavedItem.itemId === item.id}
               onCopy={copyItem} onDelete={item => openPanel({ kind: "delete-item", item })} onMore={item => openPanel({ kind: "item", item })} /></Fragment>)
               : <div className="empty"><WorkspaceIcon name="stack" /><strong>A place for your thoughts.</strong><span>Message yourself. Send it to pick it up on another device.</span></div>}
           </div></section>
-          {scroll.newMessages ? <button type="button" className="new-messages" onClick={() => scroll.scrollToBottom(selectedId)}>New messages <WorkspaceIcon name="save" /></button> : null}
+          {scroll.newMessages ? <Command intent="latest" onClick={() => scroll.scrollToBottom(selectedId)}>New messages <WorkspaceIcon name="save" /></Command> : null}
         </div>
         <HostedUpdateNotice updates={updateController} />
         <ChatComposer text={text} code={codeMode} android={services.platformKind === "android"} nativeClipboard={!!services.readClipboard} blocked={accountBlocked || lifecycleSaving} sending={sendsInFlight.current.has(`${selectedId}:${navigation.revisionRef.current}`)} textareaRef={textareaRef} voice={services.webVoice || services.nativeVoice ? { state: voiceStatus,
@@ -1666,7 +1667,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
           onText={value => { if (!accountBlocked && !lifecycleLocked.current) setText(value); }} onPaste={event => { trackLocalInput(receivePaste(event)); }} onKey={event => {
             if (keyboardSends({ key: event.key, shiftKey: event.shiftKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, altKey: event.altKey, isComposing: event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 }, services.platformKind === "android", codeMode)) { event.preventDefault(); sendText(); }
           }} onAdd={() => openPanel({ kind: "add", contextId: selectedId, title: displayTitle(selected?.title) })} onCodeOff={() => setCodeMode(() => false)} onFastPaste={() => trackLocalInput(fastPaste())} onSend={sendText} />
-        <input ref={fileInput} type="file" multiple hidden onChange={event => { const files = [...(event.target.files ?? [])]; event.target.value = ""; trackLocalInput(sharePickedFiles(files)); }} />
+        <Field ref={fileInput} kind="files" multiple hidden onChange={event => { const files = [...(event.target.files ?? [])]; event.target.value = ""; trackLocalInput(sharePickedFiles(files)); }} />
       </main>
     </div>
     {chatMenu && menuContext && chatMenu.owner === services && !panel && !accountBlocked && !lifecycleSaving ? <ChatContextMenu key={menuContext.id} sourceLabel={contextSourceLabel(menuContext, origins)} context={menuContext} anchor={chatMenu.anchor} opener={chatMenu.opener} onClose={() => setChatMenu(undefined)} onRename={renameChat} onPin={canPin(menuContext) ? context => void changePin(context) : undefined} pinned={menuContext.pinnedAt != null} pinDisabled={!!pinDescription(menuContext)} pinDescription={pinDescription(menuContext)} onDelete={context => openPanel({ kind: "delete-context", context })} onCopy={navigation.selectedRef.current.drafts[chatMenu.context.id]?.local ? undefined : copyChatLink} /> : null}
@@ -1682,60 +1683,60 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
         {!services.isDesktop && services.platformKind !== "android" && !navigation.selectedRef.current.drafts[panel.context.id]?.local ? <a className="dialog-action" href={`multi-device-context://context/${panel.context.id}`}><WorkspaceIcon name="share" /><span>Open in app</span></a> : null}
         <div className="dialog-divider" />{option("trash", "Delete chat…", () => setPanel({ kind: "delete-context", context: panel.context }))}
       </> : null}
-      {panel.kind === "rename" ? <form className="rename-form" onSubmit={event => { event.preventDefault(); void submitRename(); }}><label htmlFor="chat-name">Chat name</label><input id="chat-name" className="rename-input" aria-label="Chat name" maxLength={160} value={renameText} onChange={event => setRenameText(event.target.value)} disabled={dialogBusy} /><div className="dialog-buttons"><button type="button" disabled={dialogBusy} onClick={() => closePanel()}>Cancel</button><button type="submit" className="primary" disabled={dialogBusy || !renameText.trim()}>Save</button></div></form> : null}
+      {panel.kind === "rename" ? <form className="rename-form" onSubmit={event => { event.preventDefault(); void submitRename(); }}><label htmlFor="chat-name">Chat name</label><Field id="chat-name" aria-label="Chat name" maxLength={160} value={renameText} onChange={event => setRenameText(event.target.value)} disabled={dialogBusy} /><DialogActions><Command disabled={dialogBusy} onClick={() => closePanel()}>Cancel</Command><Command intent="submit" disabled={dialogBusy || !renameText.trim()}>Save</Command></DialogActions></form> : null}
       {panel.kind === "item" ? <>
         <p className="dialog-description">{panel.item.content.kind === "attachment" ? <>{panel.item.content.name}{panel.item.voiceNote ? <><br /><span>{formatFileSize(panel.item.content.size)}</span></> : null}</> : `${panel.item.device.name} · ${formatMessageTime(panel.item.createdAt, hour12)}`}</p>
         {!panel.item.voiceNote ? <DialogCopyAction key={panel.item.id} label={panel.item.content.kind === "attachment" ? "Copy file" : "Copy message"} onCopy={() => copyItem(panel.item)} disabled={dialogBusy || accountBlocked || (panel.item.content.kind === "attachment" && !panel.item.ready)} /> : null}
         {panel.item.content.kind === "attachment" ? <>{option("save", "Save to this device…", () => { void saveItem(panel.item); closePanel(); }, !panel.item.ready)}{services.shareFile ? option("share", "Share through Android…", () => { void shareItem(panel.item); closePanel(); }, !panel.item.ready) : null}</> : null}
         <div className="dialog-divider" />{option("trash", "Delete message…", () => setPanel({ kind: "delete-item", item: panel.item }))}
       </> : null}
-      {panel.kind === "delete-context" || panel.kind === "delete-item" ? <><p className="dialog-description">{panel.kind === "delete-context" ? `“${displayTitle(panel.context.title)}” and all its messages will be permanently deleted from your devices.` : `${panel.item.content.kind === "attachment" ? `“${panel.item.content.name}”` : "This message"} will be permanently deleted from this chat on your devices.`} There is no undo.</p><div className="dialog-buttons"><button type="button" disabled={dialogBusy} onClick={() => closePanel()}>Cancel</button><button type="button" className="destructive" disabled={dialogBusy} onClick={() => void confirmDelete()}>{panel.kind === "delete-context" ? "Delete chat" : "Delete message"}</button></div></> : null}
-      {cancellation ? <div className="dialog-buttons">
-        <button ref={keepRecordingRef} type="button" disabled={dialogBusy || accountBlocked} onClick={() => closePanel()}>Keep recording</button>
-        <button type="button" className="destructive" disabled={dialogBusy || nativeRecorder.busy || !cancellationIsCurrent} onClick={() => void confirmVoiceCancellation()}>Discard</button>
-      </div> : null}
+      {panel.kind === "delete-context" || panel.kind === "delete-item" ? <><p className="dialog-description">{panel.kind === "delete-context" ? `“${displayTitle(panel.context.title)}” and all its messages will be permanently deleted from your devices.` : `${panel.item.content.kind === "attachment" ? `“${panel.item.content.name}”` : "This message"} will be permanently deleted from this chat on your devices.`} There is no undo.</p><DialogActions><Command disabled={dialogBusy} onClick={() => closePanel()}>Cancel</Command><Command intent="destroy" disabled={dialogBusy} onClick={() => void confirmDelete()}>{panel.kind === "delete-context" ? "Delete chat" : "Delete message"}</Command></DialogActions></> : null}
+      {cancellation ? <DialogActions>
+        <Command ref={keepRecordingRef} disabled={dialogBusy || accountBlocked} onClick={() => closePanel()}>Keep recording</Command>
+        <Command intent="destroy" disabled={dialogBusy || nativeRecorder.busy || !cancellationIsCurrent} onClick={() => void confirmVoiceCancellation()}>Discard</Command>
+      </DialogActions> : null}
       {panel.kind === "clipboard" ? <>
         <p className="dialog-description">Send {panel.snapshot.source === "drop" ? "these dropped files" : "this captured clipboard content"} to <strong>{panel.snapshot.title}</strong>? Your typed draft stays unchanged.</p>
         <p className="dialog-description">Press Enter to send, or Escape to cancel.</p>
         <ul className="clipboard-files">{panel.snapshot.parts.map((part, index) => <li key={index}>{part.content.kind === "attachment" ? <><WorkspaceIcon name="file" /><span>{part.content.name}<small>{formatFileSize(part.content.size)}</small></span></> : <p className="clipboard-text">{part.content.text}</p>}</li>)}</ul>
-        <div className="dialog-buttons"><button type="button" disabled={dialogBusy} onClick={() => closePanel()}>Cancel</button><button type="button" className="primary" disabled={dialogBusy || deleted.current.has(panel.snapshot.target)} onClick={() => void confirmClipboard(panel.snapshot)}>Send files</button></div>
+        <DialogActions><Command disabled={dialogBusy} onClick={() => closePanel()}>Cancel</Command><Command intent="confirm" disabled={dialogBusy || deleted.current.has(panel.snapshot.target)} onClick={() => void confirmClipboard(panel.snapshot)}>Send files</Command></DialogActions>
       </> : null}
       {panel.kind === "add" ? <>
         <p className="dialog-description">{panel.title}</p>
         {option("file", "Choose and send files…", () => { fileTarget.current = { id: panel.contextId, owner: services }; closePanel(); fileInput.current?.click(); }, false, "Selected files are sent immediately to this chat.")}
-        <button type="button" className="dialog-action" aria-label="Code mode" aria-pressed={navigation.selectedRef.current.drafts[panel.contextId]?.code ?? false} onClick={() => { if (!deleted.current.has(panel.contextId)) navigation.patchFor(panel.contextId, { code: !navigation.selectedRef.current.drafts[panel.contextId]?.code }); closePanel(); }}><WorkspaceIcon name="code" /><span>Code mode<small>{navigation.selectedRef.current.drafts[panel.contextId]?.code ? "On" : "Off"} · Applies to typed and pasted text</small></span></button>
+        <Command intent="option" aria-label="Code mode" aria-pressed={navigation.selectedRef.current.drafts[panel.contextId]?.code ?? false} onClick={() => { if (!deleted.current.has(panel.contextId)) navigation.patchFor(panel.contextId, { code: !navigation.selectedRef.current.drafts[panel.contextId]?.code }); closePanel(); }}><WorkspaceIcon name="code" /><span>Code mode<small>{navigation.selectedRef.current.drafts[panel.contextId]?.code ? "On" : "Off"} · Applies to typed and pasted text</small></span></Command>
       </> : null}
       {panel.kind === "voice-intro" ? <>
         <p className="dialog-description">Record up to two hours. MDC saves the audio on this device first. After it syncs, the audio and your account’s dictionary hints are sent to Speechmatics for transcription.</p>
-        <div className="dialog-buttons"><button type="button" onClick={() => closePanel()}>Cancel</button><button type="button" className="primary" onClick={() => {
+        <DialogActions><Command onClick={() => closePanel()}>Cancel</Command><Command intent="confirm" onClick={() => {
           try { localStorage.setItem(voiceIntroKey, "1"); } catch { /* The browser may block preferences. */ }
           closePanel(); startVoiceNote(panel.target);
-        }}>Continue to microphone</button></div>
+        }}>Continue to microphone</Command></DialogActions>
       </> : null}
       {panel.kind === "dictionary" && services.voiceDictionary ? <VoiceDictionaryPanel service={services.voiceDictionary} online={online} allowed={services.accessMode !== "own"} /> : null}
       {panel.kind === "settings" ? <>
         <AccountDetails viewer={viewer} profile={services.profile} />
         {services.renameDevice ? <DeviceNameEditor name={deviceName} onSave={async name => { const current = await services.renameDevice!(name); setDeviceName(current.name); return current.name; }} /> : null}
         <UpdateSettings updates={updateController} platformKind={services.platformKind ?? "browser"} hasNativeHost={services.platformKind === "desktop" || services.platformKind === "android"} />
-        <label className="setting-row"><span>Theme<small>Choose how your chats look.</small></span><select value={theme} onChange={event => setTheme(event.target.value as Theme)}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
-        {services.platformKind !== "android" ? <label className="setting-row"><span>Launch at login<small>{services.setLaunchAtLogin ? "Start with this computer." : "Available in the desktop app."}</small></span><input type="checkbox" disabled={!services.setLaunchAtLogin || launchAtLogin === undefined} checked={launchAtLogin ?? false} onChange={event => { const enabled = event.target.checked; setLaunchAtLoginState(enabled); void services.setLaunchAtLogin?.(enabled).catch(() => { if (isLive()) setError("Could not change the startup setting"); }); }} /></label> : null}
-        {services.settings ? <label className="setting-row"><span>AI context titles<small>For a new chat, OpenRouter receives up to 8,000 characters of its first text, code or voice note transcript, or a supported first image up to 5 MiB. Other files share only their name and type. Turning this off prevents future title requests.</small></span><input aria-label="AI context titles" type="checkbox" disabled={aiEnabled === undefined || services.accessMode === "own"} checked={aiEnabled ?? false} onChange={event => { const enabled = event.target.checked; setAiEnabled(undefined); void services.settings!.setSettings(enabled).then(value => { if (isLive()) setAiEnabled(value.aiTitlesEnabled); }).catch(() => { if (isLive()) setError("Could not save AI setting. Reopen Settings to retry."); }); }} /></label> : null}
+        <label className="setting-row"><span>Theme<small>Choose how your chats look.</small></span><Choice value={theme} onChange={event => setTheme(event.target.value as Theme)}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></Choice></label>
+        {services.platformKind !== "android" ? <SettingSwitch label="Launch at login" description={services.setLaunchAtLogin ? "Start with this computer." : "Available in the desktop app."} disabled={!services.setLaunchAtLogin || launchAtLogin === undefined} checked={launchAtLogin ?? false} onChange={enabled => { setLaunchAtLoginState(enabled); void services.setLaunchAtLogin?.(enabled).catch(() => { if (isLive()) setError("Could not change the startup setting"); }); }} /> : null}
+        {services.settings ? <SettingSwitch label="AI context titles" description="For a new chat, OpenRouter receives up to 8,000 characters of its first text, code or voice note transcript, or a supported first image up to 5 MiB. Other files share only their name and type. Turning this off prevents future title requests." disabled={aiEnabled === undefined || services.accessMode === "own"} checked={aiEnabled ?? false} onChange={enabled => { setAiEnabled(undefined); void services.settings!.setSettings(enabled).then(value => { if (isLive()) setAiEnabled(value.aiTitlesEnabled); }).catch(() => { if (isLive()) setError("Could not save AI setting. Reopen Settings to retry."); }); }} /> : null}
         {services.voiceDictionary ? option("mic", "My voice dictionary", () => openPanel({ kind: "dictionary" }), false, "Spelling and pronunciation hints for voice notes.") : null}
         {services.nativeVoice?.openShortcutSettings ? option("settings", "Hands-free recording…", () => {
           void services.nativeVoice!.openShortcutSettings!().catch(() => setDialogError("Hands-free setup is unavailable on this device."));
         }, false, "Set up and test your steering wheel button while parked.") : null}
         <div className="privacy-note">Incoming items stay here until you explicitly choose Copy. Other accounts cannot access your contexts. Service operators process data; this is not end-to-end encryption.</div>
-        {services.openAccessPanel ? <><div className="setting-row"><span>Device access<small>{services.accessMode === "all" ? "All contexts" : "Only contexts created on this device"}</small></span></div><button type="button" className="dialog-action" onClick={() => void services.openAccessPanel!().catch(cause => setError(cause instanceof Error ? cause.message : "Could not open device access"))}>Manage device access…</button></> : null}
-        <button type="button" className="signout" onClick={() => void prepareSignOut()}>Sign out</button>
+        {services.openAccessPanel ? <><div className="setting-row"><span>Device access<small>{services.accessMode === "all" ? "All contexts" : "Only contexts created on this device"}</small></span></div><Command intent="option" onClick={() => void services.openAccessPanel!().catch(cause => setError(cause instanceof Error ? cause.message : "Could not open device access"))}>Manage device access…</Command></> : null}
+        <Command intent="signOut" onClick={() => void prepareSignOut()}>Sign out</Command>
       </> : null}
       {panel.kind === "signout" ? <>
         <p className="dialog-description">Signing out removes this account’s local drafts and pending work from this device. Messages already synchronized remain on your other devices.</p>
         {signOutSummary?.activeRecordings ? <p className="dialog-description">Confirming stops the microphone and discards unsaved voice recordings.</p> : null}
         {signOutSummary ? <SignOutCounts summary={signOutSummary} /> : <p>{dialogBusy ? "Checking local data…" : "Local data could not be checked. No cleanup was performed."}</p>}
-        <div className="dialog-buttons"><button type="button" disabled={dialogBusy || accountBlocked} onClick={() => closePanel()}>Cancel</button>
-          {signOutSummary ? <button type="button" className="destructive" disabled={dialogBusy} onClick={() => void completeSignOut()}>Confirm sign out</button> : <button type="button" disabled={dialogBusy} onClick={() => void prepareSignOut()}>Retry checking data</button>}
-          {accountBlocked && dialogError ? <button type="button" disabled={dialogBusy} onClick={() => void completeSignOut(true)}>Retry sign out</button> : null}
-        </div>
+        <DialogActions><Command disabled={dialogBusy || accountBlocked} onClick={() => closePanel()}>Cancel</Command>
+          {signOutSummary ? <Command intent="destroy" disabled={dialogBusy} onClick={() => void completeSignOut()}>Confirm sign out</Command> : <Command disabled={dialogBusy} onClick={() => void prepareSignOut()}>Retry checking data</Command>}
+          {accountBlocked && dialogError ? <Command disabled={dialogBusy} onClick={() => void completeSignOut(true)}>Retry sign out</Command> : null}
+        </DialogActions>
       </> : null}
       {dialogError ? <p className="dialog-error" role="alert">{dialogError}</p> : null}
     </WorkspaceDialog> : null}
@@ -2063,12 +2064,12 @@ function WorkspaceApp() {
   useEffect(() => () => workspace?.dispose(), [workspace]);
 
   if (state === "ready" && workspace) return <ContextWorkspace services={workspace.services} />;
-  return <><main className="gate"><div className="gate-card" ref={gateRef}><div className="brand gate-brand"><span className="brand-mark"><Icon>▦</Icon></span>Contexts</div>
+  return <><Gate cardRef={gateRef}><div className="brand gate-brand"><span className="brand-mark"><Icon>▦</Icon></span>Contexts</div>
     {state === "loading" ? <><div className="spinner" /><h1>Connecting your contexts</h1><p>Restoring your private, synchronized history.</p></> : null}
-    {state === "login" ? <><h1>Move a thought between your computers.</h1><p>Sign in with your Google account. Your contexts are isolated from other accounts. AI titles are optional; service operators process stored data.</p><button type="button" className="login-button" onClick={() => void manager.login().then((active) => { if (active) setSession(active); }).catch((cause: unknown) => { setError(cause instanceof Error ? cause.message : "Sign in failed"); setState("error"); })}>Continue with Google</button></> : null}
-    {state === "error" ? <><h1>Contexts is unavailable</h1><p role="alert">{error}</p><button type="button" className="login-button" onClick={() => void start()}>Retry</button></> : null}
+    {state === "login" ? <><h1>Move a thought between your computers.</h1><p>Sign in with your Google account. Your contexts are isolated from other accounts. AI titles are optional; service operators process stored data.</p><Command intent="enter" onClick={() => void manager.login().then((active) => { if (active) setSession(active); }).catch((cause: unknown) => { setError(cause instanceof Error ? cause.message : "Sign in failed"); setState("error"); })}>Continue with Google</Command></> : null}
+    {state === "error" ? <><h1>Contexts is unavailable</h1><p role="alert">{error}</p><Command intent="enter" onClick={() => void start()}>Retry</Command></> : null}
     {(state === "error" || state === "login") && revokedSignOut ? <RevokedLocalSignOut flow={revokedSignOut} backgroundRef={gateRef} onDone={() => window.location.replace("/")} /> : null}
-  </div></main></>;
+  </Gate></>;
 }
 
 const iosSessionPort: IosNativeSessionPort = { read: readIosNativeSession, signIn: signInIosNative, signOut: signOutIosNative };
