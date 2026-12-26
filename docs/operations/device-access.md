@@ -6,7 +6,36 @@ account-wide context operations. The browser `/access` panel requires an
 action-bound passkey confirmation for either change and for agent-key mutations.
 Ordinary Auth0 login alone cannot grant full context access.
 
+## Check a grant
+
+1. Use two authorized test installations on one synthetic account. Give the
+   second installation `all` so it can reply to a chat created by the first.
+   To change a grant, open **Settings → Manage device access…** from the
+   intended installation. Sign in and choose **Create passkey** if prompted.
+   Look for **Selected device** and check its platform and ID prefix. The
+   [panel](../../apps/web/src/AccessPage.tsx) shows only eight ID characters.
+   If the target is ambiguous, verify the full ID before proceeding.
+2. With the first installation in **Own contexts**, verify it can read the reply
+   but cannot open a chat started by the second or download that chat's files.
+3. Choose **Allow all contexts** on the first, confirm with the passkey,
+   return to the app and check the second chat. Sync outstanding work before
+   choosing **Limit to own contexts**. Confirm that Firestore and API requests
+   now respect the restriction.
+
+The panel warns that reducing access removes unsent work for other origins.
+This applies to the shared web outbox. The [iPad workspace](../privacy.md#ipad-workspace)
+keeps the previous mode's work in a separate partition. Do not treat a grant
+change as remote erasure or as revocation of [workspace approval](ipad-workspace.md).
+
+For a stale version (409) reload the device list and verify the target again.
+For a consumed or expired challenge (410) check the existing state before
+requesting a fresh confirmation. Respect [rate limits](../privacy.md#api-limits).
+If the grant changed despite a lost response, do not repeat it.
+
 ## Update an existing phone
+
+The procedure below applies to migration from a legacy Android identity.
+For an ordinary in-place update follow the [Android guide](../android.md).
 
 Do not uninstall the app, clear its data, delete account content or run a blanket
 migration. Record its actual installed version/signing certificate and original
@@ -38,8 +67,9 @@ node scripts/operations/remap-phone-origin.mjs \
 ```
 
 This requires `GOOGLE_APPLICATION_CREDENTIALS` to point to the approved explicit
-credential file. It creates a mode-0600 audit containing only IDs and counts, no
-context contents. Review it before applying exactly that inventory:
+credential file. The [mapper](../../scripts/operations/remap-phone-origin.mjs)
+creates a mode-0600 plan with project, IDs, state and timestamp, without
+context contents. Review it before applying exactly that inventory.
 
 ```sh
 node scripts/operations/remap-phone-origin.mjs --apply \
@@ -51,10 +81,13 @@ node scripts/operations/remap-phone-origin.mjs --verify \
 The bounded operation supports up to 400 contexts in one atomic transaction and
 refuses a changed/missing source or a non-Android target. A larger inventory needs
 separate review, not automatic batching. `--verify` performs no writes. Keep the
-private plan/audit with rollout evidence.
+private plan/audit with rollout evidence. The database commit precedes the
+local audit update. If the result is uncertain, run `--verify` first and
+reconcile the counts against the reviewed plan before any further write.
 
 Deploy the backend and Firestore/Storage rules in one controlled window
-using the existing deployment procedure. Confirm required indexes are ready.
+using the [deployment procedure](deployment.md#deploy-rules-and-indexes-first).
+Confirm required indexes are ready.
 Legacy user-only Firebase tokens and old direct Storage calls intentionally stop
 working; do not add a compatibility bypass to make an old APK work. A rollback to
 old rules would restore broad account access and therefore cannot be represented
@@ -64,8 +97,9 @@ as preserving the new restriction.
 
 Attachments now pass through authenticated server streams. The application cap
 remains 104,857,600 bytes. Check the deployed Caddy fragment and Cloudflare zone's
-Maximum Upload Size before declaring that boundary accepted. The checked-in host
-renderer and observed app fragment do not configure a `request_body` limit.
+Maximum Upload Size before declaring that boundary accepted. The
+[host renderer](../../scripts/runtime/host-config.mjs) does not configure a
+`request_body` limit.
 [Cloudflare documents plan-dependent upload limits](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/4xx-client-error/error-413/),
 including 100 MB on Free/Pro; do not infer the effective byte boundary or account
 plan from that label alone.
@@ -78,8 +112,6 @@ contexts/files and remove only those afterward. If the public ingress rejects a
 supported size, retain the failure evidence and fix the transfer path before
 claiming unchanged attachment limits; do not silently reduce the product limit.
 
-Revocation blocks new server access, resets app-owned views/previews and purges
-inaccessible local work according to the confirmation flow. It cannot recall
-already exported files, clipboard contents, screenshots or bytes already delivered
-to another application. Offline devices must reconfirm policy before showing
-cross-device history again.
+Reducing a grant blocks new access outside its scope. It cannot recall
+exported files, clipboard contents, screenshots or bytes already delivered
+to another application. See [local storage by platform](../privacy.md#local-storage-and-offline-use).

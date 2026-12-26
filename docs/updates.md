@@ -2,10 +2,11 @@
 
 Multi Device Context distributes installers through GitHub Releases and checks
 a public update catalog on GitHub Pages. Applications need no GitHub token.
-The channel is **Preview**. Stable releases are separate and are not selected
-automatically. Install the first version containing the updater manually.
+The [catalog](../scripts/updates/catalog.mjs) supports **Preview** only.
+Install the first version containing the updater manually. The [private iPad
+installation](ipad-development-install.md) has a separate update procedure.
 
-Native applications check at startup and every six hours while running. Android
+Desktop and Android check at startup and every six hours while running. Android
 also checks after returning to the foreground when that interval has elapsed.
 Use **Check for updates** in Settings, or in the desktop application menu, to
 check immediately. Checking does not download an installer. An available update
@@ -37,35 +38,9 @@ On macOS, replacing an ad-hoc signed build may also require approving the app's
 Keychain access again. Follow the [macOS installation instructions](installation.md#macos)
 to reopen the existing encrypted local data.
 
-Preview v0.7.4 preserves newer drafts when retrying, keeps pending chats visible,
-and removes an empty chat when its last message is deleted. Android code 26
-cleans up temporary file exports and continues past unreadable incoming files.
-On desktop, a clipboard share received during sign-out confirmation prompts a
-fresh review. See the [v0.7.4 release notes](https://github.com/pbuchman/multi-device-context/releases/tag/v0.7.4).
-
-Version 0.7.3 fixes desktop sign-in recovery when the service rejects an expired
-refresh credential with HTTP 400 or 403 and `invalid_grant`. Interactive sign-in
-continues into browser-based Google sign-in with PKCE in the same attempt;
-background restoration opens no browser. Transient errors retain the session.
-Recovery preserves the local account owner, device identity, installation proof
-and queued shares, and a late rejection cannot clear a newer sign-in generation.
-Android receives aligned version metadata only (0.7.3/code 25), with no behavior
-change. Physical installation and update acceptance require separate results.
-
-Version 0.7.2 added a compact native macOS menu bar icon with Retina
-representations and template rendering for light and dark menu bars. Android
-receives a version bump to keep the shared Preview update catalog aligned;
-its behavior is unchanged. Physical Mac appearance, installation and update
-acceptance remain pending.
-
-Version 0.7.1 added subtle pastel saved-chat row backgrounds based on the original
-source device. Colors are automatic, stable across the account and tailored to
-light and dark themes; unknown origins stay neutral. The origin name appears
-when hovering or focusing the row's options button and in the opened context
-options, including on touch devices. No extra labels are shown at rest and there
-are no manual color settings. Account-wide pins from 0.7.0 remain included.
-Source and CI checks do not establish successful installation or updates on
-physical devices; record those results separately.
+See the [changelog](../CHANGELOG.md) for changes by version and
+[desktop recovery](installation.md#troubleshoot-a-desktop-connection) for
+sign-in and connectivity diagnostics.
 
 ## Trust and validation
 
@@ -118,10 +93,9 @@ Multi-Device-Context-VERSION-win-x64.exe
 Multi-Device-Context-VERSION-android-vCODE-release.apk
 ```
 
-For 0.10.2, build both Android packages using the [DUDU build option](android.md#dudu-app1-package-mapping).
-Include `MDC-Voice-Toggle-1.1.0-android-v2-release.apk` in the release assets and
-the SHA-256 sums. Users install this optional companion manually. The update
-catalog continues to track the three main installers.
+The optional [DUDU companion](android.md#dudu-app1-package-mapping) is installed
+manually. Include its APK and checksum only when distributing that companion.
+The public catalog tracks the three main installers.
 
 After testing the exact bytes, generate the catalog:
 
@@ -147,72 +121,23 @@ against the exact candidate, readiness, and older client compatibility.
 Publish the complete release as a **prerelease** only after its additional
 acceptance gates below pass.
 
-For 0.11.0, use Android code 45 with the existing signing key. Test the exact
-APK over the published 0.10.5/code 44 on a disposable device and verify that
-queued work survives. Check the recorder and the bundled interface in both
-themes. The DUDU companion stays at 1.1.0/code 2. Exercise both exact desktop candidates
-in the isolated native A to B workflow and check offline recovery separately
-from the hosted interface. Keep the [iPad development install](ipad-development-install.md)
-private and out of the public update catalog.
+## Accept the candidate
 
-For 0.10.5, use Android code 44 and verify an in-place upgrade from the
-official 0.10.4/code 43 APK with the same signer and queued work preserved.
-Verify the macOS and Windows installers against 0.10.4. Keep the existing
-MDC Voice Toggle 1.1.0/code 2 installed. The [hands-free recording change](android.md#use-a-steering-wheel-button)
-ships in the main APK and requires no companion update.
-
-For 0.10.4, use Android code 43 only if the previous published and intended
-installed codes are lower; keep the application ID and existing signer.
-Verify an in-place upgrade from the official 0.10.3/code 42 APK with queued
-work preserved, and separately verify each desktop candidate against the
-previous 0.10.3 Preview installer. The optional DUDU companion is unchanged.
-The private Xcode development-signed iPad pilot is not a public release asset
-or catalog entry; keep its app, signing profile and private evidence out of
-GitHub. The iPad source and operator procedures are included, but iPad sign-in
-is not generally available.
-
-For 0.10.3, the release APK uses code 42. Verify an in-place upgrade from the
-official 0.10.2/code 41 APK, the same package identity and signer, and retained
-queued work. Use the existing signing procedure, not a new identity. Verify
-the macOS and Windows candidates against the previous published installers.
-The optional DUDU companion is unchanged; 0.10.3 does not ship a new companion
-or add telemetry to any client.
-
-The 0.10.3 hosted rollout also requires a working backend integration, not
-just passing CI and a Preview draft. Follow the
-[SentryBox deployment gate](operations/deployment.md#backend-error-reporting-to-sentrybox).
-Require both checks before publishing the public Preview or promoting the
-update feed. A private draft can be prepared while these checks are pending:
-
-1. Run the exact release-candidate backend sender in a disposable, approved
-   test process. Send a controlled synthetic event with a dedicated staging
-   key to the approved deployed ingest service. Match the exact event ID and
-   the sanitized download in the private operator interface.
-2. Separately verify the live MDC revision and readiness, the enabled intended
-   reporting configuration in its protected runtime package, and the approved
-   mixed profile without disturbing unrelated projects or destinations.
-   Record only redacted status and revision evidence. The staging sender does
-   not prove that the live service loaded its protected configuration.
-
-Do not switch the live MDC process to a staging key or induce a failure in a
-production user workflow. An isolated fixture, healthy endpoint, draft or SDK
-flush alone does not establish that the deployed integration is active.
-Both integration checks and the exact installer acceptance must pass before
-either publication or feed promotion.
-
-For the 0.10.2 candidate, verify that Android code 41 updates the official
-0.10.1/code 40 and earlier locally signed DUDU APKs (codes 38 and 39) in place.
-Check that queued work survives. Verify that the optional companion uses the
-same certificate and test APP1 on the intended head unit. Record the
-certificate digest and verify the exact APK bytes before publication. Verify
-the upgrade from the previous desktop installers.
-
-The 0.7.4 release used Android code 26 after 0.7.3/code 25. Earlier compatible
-signed codes 15–23 were also eligible for in-place updates. Affected 0.6.3
-installations bootstrap through Android's system installer. The corrected
-updater test for 0.7.4/code 26 starts on 0.6.4 and uses **Settings → Check
-for updates → Download and install**. Record any outstanding physical result separately
-from emulator and CI results.
+- Compare Android's package name, signer and increasing version code with
+  the last published and intended installed builds. Install the exact signed
+  APK over its predecessor on a disposable device. Verify queued work survives,
+  then test the bundled UI and recorder in both themes. For DUDU changes,
+  check the companion signer and test APP1 on the intended head unit.
+- Run the [native update harness](installation.md#test-a-desktop-upgrade)
+  with the exact macOS and Windows candidates. It creates a synthetic older
+  build. Record upgrades from the previous published installers separately,
+  and check offline recovery independently of the hosted UI.
+- For a release that introduces or changes backend reporting, follow the
+  [SentryBox deployment gate](operations/deployment.md#backend-error-reporting-to-sentrybox).
+  Require the isolated staging event and independent verification of the
+  deployed build, protected configuration and readiness before publication
+  or feed promotion. Never induce an error in a live user workflow.
+- Keep private iPad builds, profiles and evidence out of the public release.
 
 Report physical device tests separately from runner-based checks. If a real Mac,
 Windows computer, or Android device was unavailable, say that its physical
@@ -234,8 +159,9 @@ Promote the release only after its assets have been published:
 gh workflow run update-feed.yml --repo pbuchman/multi-device-context --ref main -f tag=vVERSION
 ```
 
-The workflow verifies the tag and source commit, the latest successful required
-main runs, every catalog asset, and anonymous downloads with both digests. Only
+The [publisher](../scripts/updates/publish.mjs) verifies the tag and source
+commit, the latest required `main` runs for that commit (push or manual),
+every catalog asset and anonymous downloads with both digests. Only
 then does it deploy the complete Pages catalog and Windows metadata together.
 A missing asset, private download, draft release, failed/newer unfinished check,
 or digest mismatch prevents promotion. This workflow is separate from builds

@@ -3,7 +3,7 @@
 The Android package reuses the React interface, account, contexts and attachment
 storage used by the web and desktop apps. Its application ID is
 `com.multidevicecontext.mobile`. It targets Android 17 (API 37) and supports
-Android 8.0 (API 26) or later. Builds use JDK 21 and Capacitor 9.1.0.
+Android 8.0 (API 26) or later. Builds use JDK 21 and [Capacitor 9](../apps/mobile/package.json).
 Preview APKs are distributed through GitHub
 and installed outside an app store. The signing key and local build configuration
 remain private.
@@ -18,7 +18,8 @@ manually.
 ## Install the Preview APK
 
 1. Download the signed `Multi-Device-Context-VERSION-android-vCODE-release.apk`
-   from the [Preview releases](https://github.com/pbuchman/multi-device-context/releases).
+   and `SHA256SUMS` from the same [Preview release](https://github.com/pbuchman/multi-device-context/releases).
+   Match the APK's SHA-256 digest to the line for its exact filename.
 2. Open the APK and confirm installation in Android’s installer. If prompted,
    allow **Install unknown apps** for the app opening the APK.
 3. Open **Multi Device Context** and choose **Continue with Google**. Use the same
@@ -28,13 +29,6 @@ manually.
 Update in place to keep your drafts and queued shares. Open **Settings → Check
 for updates**, then choose **Download and install** when an update is available.
 See [application updates](updates.md) for the verification and retry behavior.
-
-Preview v0.8.1 (code 28) resumes pending voice uploads after reconnect or
-foreground return, and keeps pending voice chats visible below pinned chats.
-
-Preview v0.7.4 (code 26) cleans up temporary exports after saving a file and
-continues processing readable files when an incoming share contains an unreadable
-attachment. See the [v0.7.4 release notes](https://github.com/pbuchman/multi-device-context/releases/tag/v0.7.4).
 
 ## Build tools
 
@@ -102,13 +96,13 @@ update a privately signed installation.
 
 Set an explicit positive `MDC_ANDROID_VERSION_CODE` for every device build and
 increase it for each update. It is not automatically incremented. Keep the
-application ID and signing key unchanged. The 0.11.0 build uses code 45. A
-higher code can update an older installation in place only when signed with the
-same key. Verify the 0.10.5/code 44 to 0.11.0/code 45 path on the exact accepted
-release APK. Reserve published codes for their original releases.
+application ID and signing key unchanged. Check the [Gradle version](../apps/mobile/android/app/build.gradle)
+against the latest published and installed versions. For example, 0.11.0
+uses code 45. Reserve published codes for their original releases. Set
+`NEXT_ANDROID_CODE` to the approved higher code before building a new release.
 
 ```sh
-export MDC_ANDROID_VERSION_CODE=45
+export MDC_ANDROID_VERSION_CODE="${NEXT_ANDROID_CODE:?Set the approved Android version code}"
 pnpm --filter @mdc/mobile android:release
 ```
 
@@ -209,10 +203,12 @@ acceptance.
 
 ## Recording a voice note
 
-The Android recorder and launcher shortcut are in the main branch. The published
-v0.7.4 APK predates them. A compatible build uses a microphone foreground service
-and can upload saved recordings in the background when connected, including
-after switching to navigation. Keep the account that made the recording signed in.
+Android records a [voice note](voice-notes.md) as an audio attachment.
+It uses a microphone foreground service and stops at two hours or the file size
+limit, whichever comes first. WorkManager retries saved uploads in the background
+when connected, including after switching to navigation. Pending voice chats
+appear below pinned chats. Keep the recording account signed in. Review pending
+audio before signing out because confirmation discards local recordings.
 
 ### Record a new note from the home screen
 
@@ -262,7 +258,7 @@ audio capture. MDC doesn't override those controls or restart a killed recording
 
 ### Use a steering-wheel button
 
-In Preview 0.10.5, the DUDU APP1 button and **Start or stop a voice note**
+Since Preview 0.10.5, the DUDU APP1 button and **Start or stop a voice note**
 use the chat open when recording starts. This also applies when you tap the
 pinned shortcut on the home screen.
 
@@ -294,18 +290,15 @@ To configure a steering-wheel button while parked:
 #### DUDU APP1 package mapping
 
 For a DUDU head unit with a privileged APP1 launcher and Android 13 or later,
-update **Multi Device Context** to 0.11.0 Preview in place. Keep your existing
+update **Multi Device Context** in place from the latest Preview. Keep your existing
 **MDC Voice Toggle** 1.1.0/code 2. If it is missing, install the companion APK
 from [0.10.2 Preview](https://github.com/pbuchman/multi-device-context/releases/tag/v0.10.2).
 Use the Android installer to replace an older local DUDU build in place.
-Both APKs must use the existing MDC signing key. This historical build example
-applies only to the 0.10.1 source. Do not reuse code 40 for a newer build:
-
-```sh
-MDC_ANDROID_DUDU_BRIDGE=true MDC_ANDROID_VERSION_CODE=40 pnpm --filter @mdc/mobile android:release
-```
-
-The main APK keeps its standard package ID and version with this option. The
+Both APKs must use the existing MDC signing key. For a release that also
+builds the companion, set `MDC_ANDROID_DUDU_BRIDGE=true` when running the
+[release build](#real-configuration-and-signing). This adds the
+[voice-toggle module](../apps/mobile/android/voice-toggle/build.gradle)
+without changing the main APK identity or version. The
 companion APK is `apps/mobile/android/voice-toggle/build/outputs/apk/release/voice-toggle-release.apk`.
 Its launcher package is `com.multidevicecontext.mobile.voicetoggle`.
 
@@ -352,7 +345,7 @@ applying; preserve unrelated resources and the desktop settings.
 3. Add `https://localhost` to the existing attachments bucket CORS origins,
    preserving the hosted origin and method/header restrictions.
 4. Deploy the server's narrow `/api/` CORS hook. It accepts only the configured
-   hosted origin and `https://localhost`, GET/POST/PATCH/DELETE preflights, and
+   hosted origin and `https://localhost`, GET/POST/PUT/PATCH/DELETE preflights, and
    the Authorization/Content-Type headers. It exposes Retry-After for rate-limit
    backoff, keeps preflights behind the existing request limits, and does not
    use CORS cookies or remove bearer authentication from actual requests.
@@ -374,18 +367,7 @@ test does not establish live readiness.
 
 ## Verification and CI
 
-```sh
-pnpm test
-pnpm typecheck
-pnpm build:web
-pnpm --filter @mdc/server build
-pnpm test:rules
-pnpm --filter @mdc/mobile android:debug
-pnpm --filter @mdc/mobile android:test
-pnpm --filter @mdc/mobile android:lint
-pnpm --filter @mdc/mobile android:guards
-```
-
+Run the [repository checks](../AGENTS.md) for your branch.
 `pnpm test` includes the mobile Node configuration tests. Android unit tests and
 lint need generated configuration/assets, so run `android:debug` first on a fresh
 checkout. Instrumentation execution requires a connected authorized phone or
@@ -400,25 +382,22 @@ builds reject private signing. For local reproduction of CI only, set
 `MDC_ANDROID_SIGNING_CONFIG` to a nonexistent file before running `android:debug`;
 unset those overrides for every personal-device build.
 
-The updater-specific fixture commands used by CI should set all three guards on
-the same invocation so Gradle cannot discover a private signing configuration:
+Use this fixture in a subshell on a development machine. Keep signing overrides
+unset and point Gradle at an absent file so it cannot load a private key:
 
 ```sh
-CI=true \
-MDC_APP_ORIGIN=https://context.example.com \
-MDC_MOBILE_CONFIG_FIXTURE="$PWD/apps/mobile/tests/fixtures/runtime-config.json" \
-MDC_ANDROID_SIGNING_CONFIG=/tmp/mdc-no-private-signing.json \
-pnpm --filter @mdc/mobile android:debug
-
-CI=true \
-MDC_MOBILE_CONFIG_FIXTURE="$PWD/apps/mobile/tests/fixtures/runtime-config.json" \
-MDC_ANDROID_SIGNING_CONFIG=/tmp/mdc-no-private-signing.json \
-pnpm --filter @mdc/mobile android:test
-
-CI=true \
-MDC_MOBILE_CONFIG_FIXTURE="$PWD/apps/mobile/tests/fixtures/runtime-config.json" \
-MDC_ANDROID_SIGNING_CONFIG=/tmp/mdc-no-private-signing.json \
-pnpm --filter @mdc/mobile android:lint
+(
+  set -e
+  unset MDC_ANDROID_KEYSTORE MDC_ANDROID_KEY_ALIAS MDC_ANDROID_STORE_PASSWORD MDC_ANDROID_KEY_PASSWORD
+  export CI=true MDC_APP_ORIGIN=https://context.example.com
+  export MDC_MOBILE_CONFIG_FIXTURE="$PWD/apps/mobile/tests/fixtures/runtime-config.json"
+  export MDC_ANDROID_SIGNING_CONFIG="$PWD/.local/android-ci-no-private-signing.json"
+  test ! -e "$MDC_ANDROID_SIGNING_CONFIG"
+  pnpm --filter @mdc/mobile android:debug
+  pnpm --filter @mdc/mobile android:test
+  pnpm --filter @mdc/mobile android:lint
+  pnpm --filter @mdc/mobile android:guards
+)
 ```
 
 On a clean API 37 emulator, updater instrumentation can be run with an explicit
@@ -427,7 +406,7 @@ serial after the fixture debug build:
 ```sh
 CI=true \
 MDC_MOBILE_CONFIG_FIXTURE="$PWD/apps/mobile/tests/fixtures/runtime-config.json" \
-MDC_ANDROID_SIGNING_CONFIG=/tmp/mdc-no-private-signing.json \
+MDC_ANDROID_SIGNING_CONFIG="$PWD/.local/android-ci-no-private-signing.json" \
 ANDROID_SERIAL=emulator-5580 \
 apps/mobile/android/gradlew -p apps/mobile/android connectedDebugAndroidTest \
   -Pandroid.testInstrumentationRunnerArguments.class=com.multidevicecontext.mobile.UpdateSecurityTest
@@ -444,7 +423,7 @@ to an API 37 emulator:
 ```sh
 CI=true \
 MDC_MOBILE_CONFIG_FIXTURE="$PWD/apps/mobile/tests/fixtures/runtime-config.json" \
-MDC_ANDROID_SIGNING_CONFIG=/tmp/mdc-no-private-signing.json \
+MDC_ANDROID_SIGNING_CONFIG="$PWD/.local/android-ci-no-private-signing.json" \
 ANDROID_SERIAL=emulator-5580 \
 JAVA_HOME=/absolute/path/to/jdk-21 \
 ANDROID_HOME=/absolute/path/to/android-sdk \
@@ -453,8 +432,10 @@ pnpm --filter @mdc/mobile android:update-acceptance
 
 The acceptance variant and its fixed loopback feed are compiled for this
 guarded command. Release task graphs reject the acceptance configuration. The
-test uses synthetic configuration and the generic debug key. Android CI also
-smoke-tests launch, sharing, and updater instrumentation on API 36.
+test uses synthetic configuration and the generic debug key. The [Android workflow](../.github/workflows/android.yml)
+checks recording windows and notification controls across APIs 26, 33, 34, 36
+and 37, including notification denial from API 33. API 36 exercises launch,
+sharing and the updater. API 37 also tests background voice upload.
 
 ## Device support boundaries
 

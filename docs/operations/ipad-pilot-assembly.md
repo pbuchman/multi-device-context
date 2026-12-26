@@ -1,7 +1,7 @@
 # Assemble an unsigned private iPad pilot
 
 This is an offline, local packaging step for the one-owner, own-only
-[read-only pilot](../superpowers/plans/2026-12-11-ipad-readonly-production-pilot.md).
+[read-only pilot](ipad-native-auth.md#read-only-pilot-boundary).
 It does not sign, export, install, register a device, contact a provider, operate
 on production records, or grant access. It is not part of `ios:sync --release`;
 normal builds remain unconfigured and cannot sign in. Use only separately
@@ -62,7 +62,10 @@ anything further; missing or ambiguous output is not approval. Keep the
 workspace and output private and outside Git. Do not use this as a comprehensive
 secret scan or a substitute for trusted build and provider provenance.
 
-Keep writes disabled. Signed packaging, device-profile eligibility, verifying
+Keep writes disabled. The assembler rejects preconfigured workspace inputs.
+The standalone verifier checks `MdcNativeIpadWritesEnabled` but does not check
+`MdcNativeIpadWorkspace`. Independently verify the workspace flag is absent
+before signing a read-only candidate. Signed packaging, device-profile eligibility, verifying
 the final signed artifact, physically installing it, the owner's personal
 Google sign-in, and publication are all separate gates. Do not edit the final
 signed app, use an unsigned build as an installer, or put private profiles or

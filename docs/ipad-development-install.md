@@ -13,13 +13,13 @@ signer, bundle ID and existing app data still needs physical verification.
    [project checks](../AGENTS.md); use the pinned Node and pnpm, frozen install,
    and Xcode 27.2 for this target. Record the exact source SHA separately from
    the iPad marketing version and build number.
-2. Run `pnpm --filter @mdc/mobile ios:sync` with the reviewed native configuration.
-   A fixture build is an inert install/launch test only. Use `ios:sync --release`
-   only with independently approved production inputs; the release command
-   rejects fixture config. Never substitute someone’s existing data, Apple
-   credentials, or old signed apps to test installation.
+2. Run `pnpm --filter @mdc/mobile ios:sync --release` with the Android fixture
+   variable unset. This builds the bundled renderer only and rejects fixture
+   configuration. Follow [native authentication](operations/ipad-native-auth.md)
+   to bind an approved installation separately. The unconfigured build can
+   test launch but cannot sign in.
 3. Pick the version present in `apps/mobile/package.json`, with three numeric
-   components. Assign an iPad-only integer build number strictly greater than
+   components. Assign an iPad-only integer build number (1–9999) greater than
    the last build actually issued for this bundle and signer, retaining the
    previous record; use zero as the previous number only for a proven first
    build. The checked-in Xcode `1.0 / 1` defaults are not release metadata.
@@ -66,8 +66,8 @@ signer, bundle ID and existing app data still needs physical verification.
    on the iPad, including any required restart and confirmation. No passwords,
    device identifiers, or passcodes in chat or Git.
 3. Select the physical iPad, not a simulator, and run from Xcode. Record the
-   installed version and build, launch it on the iPad and then reopen it. A
-   fixture intentionally has no real sign-in; do not count it as functional.
+   installed version and build, launch it on the iPad and then reopen it. An
+   unconfigured build cannot establish sign-in.
    Real acceptance requires the approved provider/backend configuration, the
    owner’s system-browser login, correct device/owner access and the intended
    feature acceptance on iPadOS 18.5. Verify an in-place update with the same
@@ -95,13 +95,19 @@ verified team, device, approved native auth and Firebase binding, source SHA,
 issued build counter and an observed matching signed install. The private
 record is intentionally absent from the source distribution.
 
-The first workspace build requires green Quality, Android and iPad workflows
-on main plus the workspace API. With no compatible candidate the previous
-accepted revision is rebuilt. A legacy candidate stays read-only. An upgrade
+The [selection script](../.agents/skills/mdc-ipad-reinstall/scripts/reinstall.py)
+checks up to 30 first-parent commits on `origin/main` for a newer candidate
+with successful **push** runs of Quality, Android checks and iPad checks.
+It also requires the workspace API. A main commit that skipped Android can
+pass the PR checks and still be ineligible for automatic selection.
+Without a compatible candidate it rebuilds the previous accepted revision
+or stops if none is recorded. A legacy candidate stays read-only. An upgrade
 requires a higher build number. The actual profile expiry may stay unchanged.
 A still-pending installation must pass verification before another revision
 is tried. If that profile expires, renew its exact source and preserve the
 original checks. Diagnostics report counts and readiness, never message bodies.
+
+## Work with drafts and files
 
 Follow [workspace activation](operations/ipad-workspace.md) to enable the full
 client separately. A verified native session is required before offline data
@@ -116,9 +122,25 @@ The inspected Personal Team app profile has no App Groups entitlement.
 The app does not ship a receiving Share extension. The app profile alone
 does not establish the team's eligibility for a separate extension profile.
 
+## Record and review on iPad
+
 Stopping a recording opens a local review. Play uses the protected recording
 directly. Send enqueues it, including offline. Discard before sending removes
 the take. After a restart only recoverable, fully decodable AAC recordings
 from the same account, installation and access policy are offered. A damaged
 or unfinalized container may be lost. Once a recording is queued, deletion
 from its message menu is unavailable until synchronization completes.
+
+## Verify the workspace on a device
+
+Use synthetic chats and files on authorized test installations. Record the
+source SHA, app version, build, model and OS separately from CI evidence.
+
+| Task | Expected result |
+| --- | --- |
+| Open **Settings → iPad diagnostics** after login and relaunch | The same installation returns. Check editing status and pending counts. Keep identifiers private. |
+| Check access before and after a passkey-confirmed grant | An own-only installation cannot see another device's chat. Declining a grant leaves the scope unchanged. Switching accounts exposes no prior drafts. |
+| Send a marker and a file with known digest, then reply from a peer | One message per send, identical downloaded bytes and a reply in the same context. Repeat after reconnect and relaunch with a queued send. |
+| Rotate the iPad, use touch and a keyboard, cancel an import and reopen a draft | Controls remain reachable, Cancel sends nothing and the draft survives. |
+| Record a recognizable synthetic sound, stop, play and send | Check audible playback, a single upload and a transcript if enabled. Check denied microphone access and interruption separately. Do not infer locked-screen continuity from foreground capture. |
+| Upgrade in place with a saved draft | Preserve the installation, draft and queued work under the same identity and access policy. |

@@ -1,12 +1,11 @@
 # Voice notes
 
-Voice notes are in the main branch. The published v0.7.4 installers predate
-recording support. Browser recording requires the updated web interface.
-Desktop recording also needs a shell with microphone permission support.
-Android needs an APK with the recorder bundled. Uploading and transcription
-require the updated server. To find a compatible build, choose a published
-[Preview release](https://github.com/pbuchman/multi-device-context/releases)
-whose notes include voice recording.
+Record audio as a message in a chat. When transcription is enabled, the
+transcript appears below the saved recording. Recording leaves your typed
+draft intact. Use a current [Preview installer](installation.md) for the
+desktop microphone permission or Android recorder. The browser uses the
+hosted interface. For iPad's local review before sending, see
+[private iPad recording](ipad-development-install.md#record-and-review-on-ipad).
 
 ## Record and sync
 
@@ -16,11 +15,11 @@ whose notes include voice recording.
    While recording, the microphone glow and bars follow your input. During silence
    the bars settle to dots while the recording timer continues.
 2. Select the red square (**Stop and save recording**) to save an audio message in that
-   chat. Your text draft stays in place. The app stops and saves automatically at
+   chat. The app stops and saves automatically at
    two hours. To leave without saving the audio, select **Cancel recording**,
    then **Discard**. The microphone stays on while you decide. Choose **Keep
-   recording** to continue. Your typed draft stays in the composer.
-3. Use **Play recording** to listen. A saved recording is playable on the device
+   recording** to continue.
+3. Select the play button to listen. A saved recording is playable on the device
    that made it while it is waiting to upload. On Android, a pending voice chat
    is listed below pinned chats. When online, select **Retry upload** on the
    recording to request another upload attempt.
@@ -49,6 +48,10 @@ language. If AI titles are off or generation fails, the fallback stays visible.
 A name you choose takes precedence, including one set while offline. Later voice
 notes in the same chat keep the existing title.
 
+Use **Copy → Copy transcript** for the text. Once the audio has synced,
+desktop and Android also offer **Copy voice note**. In the browser, choose
+**Save audio file** for the recording.
+
 If **Retry transcription** is available, it reuses the saved audio and updates
 the same recording. The CLI exposes the completed text in
 `items[].transcription.text` in the output of `get` and `latest`. The recording remains playable if
@@ -57,7 +60,7 @@ transcription fails. See [how audio and dictionary hints are handled](privacy.md
 ## Dictionary
 
 While online on a device with access to all contexts, open **Settings → My voice
-dictionary**. Choose **Add entry**, enter how a word or phrase should be spelled,
+dictionary** (**Voice dictionary** on iPad). Choose **Add entry**, enter how a word or phrase should be spelled,
 and add optional pronunciation hints one per line. You can edit, search, or
 remove entries here. The dictionary applies to future transcription submissions
 from every installation on your account, including devices limited to their own
@@ -65,8 +68,13 @@ contexts.
 
 ## Operator-assisted dictionary import
 
-For an operator-assisted initial import, supply the absolute path of an
-owner-only JSON handoff in a private directory outside Git. Dry-run first:
+For an operator-assisted initial import, set `MDC_VOICE_HANDOFF` to the absolute
+path of a mode `0600` JSON handoff in an owned mode `0700` directory outside
+Git. Use a canonical path without symlinks. The
+[importer](../scripts/operations/voice-dictionary.mjs) expects `schemaVersion`
+1, `speechmatics.apiKey`, `dictionary.format` set to `json` and
+`dictionary.payloadBase64` encoding a UTF-8 array of entries with `phrase` and
+optional `replacement`. Protect the handoff as a credential. Dry-run first.
 
 ```sh
 node --experimental-strip-types scripts/operations/voice-dictionary.mjs --handoff "$MDC_VOICE_HANDOFF"

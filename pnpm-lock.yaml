@@ -60,6 +60,9 @@ importers:
       jsdom:
         specifier: 31.3.0
         version: 31.3.0(@noble/hashes@2.5.1)
+      marked:
+        specifier: 13.0.3
+        version: 13.0.3
       typescript:
         specifier: 5.9.3
         version: 5.9.3

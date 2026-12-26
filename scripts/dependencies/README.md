@@ -2,7 +2,7 @@
 
 Quality runs the existing application, migration, security, secret-scan and
 packaging checks in `quality`, with an independent `audit` job. The required
-`ci` job always runs and passes only when both jobs succeed. A failed, cancelled
+`ci` job always runs and passes only when both jobs and the desktop meter matrix succeed. A failed, cancelled
 or skipped job therefore blocks merging.
 
 `pnpm security:audit` runs `pnpm audit --audit-level low --json` for the whole
@@ -20,6 +20,11 @@ The npm version-update PR limit is ten. Each ecosystem groups security updates;
 GitHub's separate security-update mechanism can open them before the weekly
 version-update check. Repository Dependabot alerts/security updates must be
 enabled for that mechanism.
+
+Quality also requires [Documentation impact](../../docs/maintenance.md#documentation-impact)
+on Dependabot PRs. A maintainer needs to review the matched areas and add the
+assessment to the description if missing. The edit triggers Quality again.
+Automatic merging can proceed only after the required checks pass.
 
 The Dependabot merge workflow runs from the default branch after Quality,
 Native installers, or Android checks completes. It finds the current open,

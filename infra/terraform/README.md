@@ -1,8 +1,8 @@
 # Infrastructure
 
 These stacks provision a dedicated Firebase project and app-specific Auth0
-clients. They do not own the shared Home Dev Cloudflare tunnel; that stack lives
-in `pbuchman-dev/terraform/cloudflare-home-dev`.
+clients. Ingress and tunnel configuration are managed separately. See the
+[self-hosting checklist](../../docs/self-hosting.md) for deployment order.
 
 Keep real inputs, state, plans, credentials and command logs outside the checkout
 in a mode-0700 directory. Terraform state can contain provider credentials and
@@ -14,9 +14,9 @@ artifact. No service-account key or Secret Manager payload is a Terraform resour
 
 Private inputs are `project_id`, `organization_id`, `billing_account_id`,
 `app_origin`, `bootstrap_service_account_email`, and optionally `region`
-(default `europe-central2`). Use a **new dedicated project**: the Storage rules
-consult its `(default)` Firestore database. Reusing another app's project could
-replace its rules or mix IAM boundaries.
+(default `europe-central2`). Use a **new dedicated project** with the
+`(default)` Firestore database. Reusing another app's project could replace
+its rules or mix IAM boundaries.
 
 The provisioning account needs project creation, billing association and the
 resource/IAM permissions used by the stack. Authenticate it without changing the
@@ -41,21 +41,21 @@ app resources and the new app secret's reader binding; no unrelated resource
 update or deletion is expected. Reruns should converge without changes.
 
 The runtime identity has Firestore data access, object access on the app bucket,
-read-only bucket metadata, and self-signing permission. The Firebase Storage
-service agent gets the cross-service `datastore.entities.get` role required by
-Storage rules. The existing Home Dev bootstrap identity can read **only the app's
-configuration secret**. It does not run the application. Generate the runtime
-identity's key outside Terraform and store it in the versioned private runtime
-package; never put the bootstrap key in that package.
+read-only bucket metadata and self-signing permission. The [GCP stack](gcp/main.tf)
+also assigns `roles/firebaserules.firestoreServiceAgent` to the Storage service
+agent. Despite the historical comment in the stack, the [current Storage rules](../storage.rules)
+deny every direct client read and write and perform no Firestore lookup.
+Review any IAM change separately.
 
-The bootstrap key can retrieve that runtime key. Rotate a compromised bootstrap
-key and runtime key, publish a new package version, verify the replacement, and
-then revoke the old runtime key and disable obsolete package versions. Retain a
-known-good version only as long as its credentials remain valid for recovery.
+The bootstrap identity receives access to the application configuration secret.
+It does not run the application. Keep bootstrap credentials out of the runtime
+package. Use the existing approved private provisioning process for runtime
+credentials. For rotation and compromise, see [operator recovery](../../docs/operations/deployment.md#update-rollback-and-credential-rotation).
 
-The browser Firebase key is restricted to the exact hosted origin and Firebase
-APIs. Both ordinary browsers and Electron's hosted renderer make Firebase calls
-from that origin. Electron's native main process does not call Firebase directly.
+The browser Firebase key permits the hosted origin and `https://localhost/*`
+for the Android WebView. Its API targets are Identity Toolkit, Secure Token,
+Firestore and Firebase Storage. Browser and Electron renderer requests use the
+hosted origin. The Electron main process does not call Firebase directly.
 
 Leave `enable_ipad_firebase_app` unset or false on existing environments.
 Only in the specifically approved staging project, opting in adds a distinct
@@ -78,8 +78,7 @@ Firebase Storage credentials.
 Provisioning does not deploy Security Rules. Deploy the app's reviewed Firestore
 and Storage rules and indexes, and verify deny/allow behavior, before serving the
 application. Bucket public-access prevention is not a replacement for Firebase
-rules. The application uses authenticated SDK byte downloads and never issues
-permanent download-token links.
+rules. Attachments stream through the authenticated application API.
 
 ## Auth0
 
@@ -133,8 +132,17 @@ is required before claiming Google-only login.
 
 ## Recovery
 
-Preserve the private state files and provider lockfiles. After a partial apply,
-refresh and review a new plan from the same state; do not create a replacement
-project. Keep deletion protection enabled. Infrastructure changes do not replace
+Verify point-in-time recovery and scheduled Firestore backups are off, and
+that object versioning and bucket soft delete are disabled. The stack explicitly
+sets the soft-delete duration to zero. A plan alone cannot confirm the live
+retention settings. Resource deletion protection guards against dropping the
+database or bucket. It does not undo individual message or attachment deletion.
+
+Keep protected recovery copies of private state separate from the checkout.
+Record the matching source revision and committed provider lockfiles. Restore
+only the intended stack's state and inspect a fresh plan before applying.
+After a partial apply, refresh and review a new plan from the same state.
+Do not create a replacement project. Keep deletion protection enabled.
+Infrastructure changes do not replace
 the application deployment procedure or target-device checks described in the
 [operator guide](../../docs/operations/deployment.md).

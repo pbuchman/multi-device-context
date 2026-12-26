@@ -1,8 +1,17 @@
 # iPad native authentication rollout
 
-Follow the [implementation plan](../superpowers/plans/2026-12-11-ipad-native-auth.md) for the application boundaries and parity checks. This runbook is a checklist, not evidence that the iPad is ready to sign in.
+Choose the installation type before configuring the app. A normal unsigned
+[simulator build](../../apps/mobile/README.md#ipados-simulator-development)
+can test the unavailable gate without identity metadata. The
+[read-only pilot](#read-only-pilot-boundary) binds one enrollment to its owner
+and epoch. A [workspace build](ipad-workspace.md) uses a separate enrollment
+and a revocable editing approval. Neither installation is a public Preview.
 
-- Keep iPad authorization off in existing environments. Prepare and independently review local commits against the latest `origin/main`; open one pull request only after the combined local implementation/review loop passes. Treat CI, merge, publishing, staged provider qualification, and private physical installation as distinct gates. Do not publish an unsigned simulator product as an installer.
+## Native session prerequisites
+
+- Keep iPad authorization off until the corresponding environment and identity
+  are approved. CI, provider qualification and a [private device installation](../ipad-development-install.md)
+  require separate evidence.
 - Reuse the existing identity scheme, Google connection and audience, not the existing web or Desktop/Android client IDs. Use one iPad-specific public native Auth0 client with exact iPad redirect, authorization-code S256 and no client secret. Do not change any existing clients or grant scopes. Keep provider creation and enablement in the explicitly approved environment only.
 - After local tests, provision the app-specific configuration in an isolated staging deployment through its existing protected runtime package workflow. `MDC_IOS_AUTH_ENABLED` defaults off; `MDC_AUTH0_IOS_CLIENT_ID` and `MDC_AUTH0_IOS_REDIRECT_URI` have to match the native iPad build exactly; `MDC_IOS_TEST_OWNER_UIDS` is a private allowlist of approved opaque synthetic owner IDs, not emails. Never put allowlists, credentials, proofs or tokens in the bundle or test evidence. Start only with an approved synthetic identity and a suitably restricted native Firebase configuration; the regular web and Android public config schema is unchanged.
 - Build shippable renderer assets with `pnpm --filter @mdc/mobile ios:sync --release` before an Xcode archive. This refuses fixture configuration and the renderer contains no `mobile-config.json`; its network and subframes are disabled. The native `MdcNativeIpadAuth` bundle dictionary is the only control-plane source (`origin`, `issuer`, `clientID`, `audience`, `redirect`). Add the app-specific `MdcNativeFirebaseProjectID`, `MdcNativeFirebaseAppID` and matching `MdcNativeFirebase-Info.plist` only via the approved staging/signing workflow. Never substitute web configuration, a private key, a test fixture or a user's credentials.
@@ -14,12 +23,13 @@ Follow the [implementation plan](../superpowers/plans/2026-12-11-ipad-native-aut
 
 - The server's installation platform is authoritative, not the bundle flags,
   token hints, or a test write-admission receipt. App-layer device mutations
-  and direct Firestore context/item mutations are unavailable for every iPad
-  installation during this pilot. Existing browser/Desktop/Android device
+  and direct Firestore context/item mutations are unavailable to the pilot
+  installation, including after a client-side flag change. Existing browser/Desktop/Android device
   routes and scoped reads remain unchanged. The separate operator/agent
   credentials and lifecycle actions are not iPad write permissions. The legacy
-  context-origins lookup is also unavailable to iPads: it can allocate palette
-  records, and the native iPad UI does not call it.
+  context-origins lookup can allocate palette records. The
+  [mutation guard](../../apps/server/src/device-access.ts) rejects a pilot
+  session on that route. The native iPad UI does not call it.
 - Before a separately authorized rollout, use the trusted deployment operator
   to audit device metadata as counts only: total trusted device records and
   counts for each supported platform (browser, desktop, android, ios). Report
@@ -36,8 +46,8 @@ Follow the [implementation plan](../superpowers/plans/2026-12-11-ipad-native-aut
   and content behavior separately.
 - A change or loss of the server-side device grant takes effect for Firestore
   on the next authenticated operation regardless of token age. Route disabling
-  alone is not a Firebase revocation. An editor grant and its independently
-  tested runtime revocation remain distinct future work.
+  alone is not a Firebase revocation. Follow [workspace revocation](ipad-workspace.md#revoke-or-roll-back)
+  for installations separately approved for editing.
 
 ### Own-only read-only pilot selector
 
@@ -79,7 +89,8 @@ Follow the [implementation plan](../superpowers/plans/2026-12-11-ipad-native-aut
   Stop on a nonzero count. Old direct Firebase grants cannot be retired simply
   by selecting this owner. Do not silently downgrade, migrate, or copy a
   previous grant or remove existing data to pass this preflight.
-- Keep both iPad flags absent/off while applying reviewed Firestore Rules, then
+- Keep `MDC_IOS_AUTH_ENABLED` off and `MDC_IOS_READONLY_PILOT_OWNER_UID`
+  unset while applying reviewed Firestore Rules for the initial pilot, then
   verify the deployed Rules release ID/source, compatible Storage rules and
   unaffected browser/Desktop/Android behavior. Deploy the matching API and
   verify the actual service build separately from the UI build. Only then may
@@ -93,11 +104,18 @@ Follow the [implementation plan](../superpowers/plans/2026-12-11-ipad-native-aut
   bound exact marker can still be retired while the slot is unavailable, and
   restoring the slot must not restore retired authority.
 
-## Increment acceptance
+## Verify the boundary
 
-- Native attachment export uses the existing scoped download endpoint at the bundle-configured HTTPS origin. Test a known file from a displayed iPad context and compare its checksum with the source after saving through the system share sheet. Test not-ready and newly unauthorized attachments, changing context, sign-out, cancellation before handoff, and removal of private temporary bytes. A file already handed to a selected destination is outside the app's control.
-- Do not set `MdcNativeIpadWritesEnabled` yet. Before write enablement, qualify initial provisioning of the this-device-only write receipt state, distinct from a missing or corrupted prior state. Only explicit read-back may reconcile an uncertain write; neither restarting nor repeating a normal submit may resubmit it. Exercise create/reply/rename and lost-response/restart with the actual staged provider before exposing editing.
-
-## What a successful local build proves
-
-Local tests are intended to prove fail-closed startup, native session handling, and legacy compatibility, not real provider entry, signed installation or Mac parity. Check off the parity ledger using the actual UI actions: live sync, editing and deletion, durable offline work, upload/download/share, and audio/transcription. For any unfinished row report the exact limitation rather than shipping a read or text-only preview as a complete iPad version.
+1. Run the [native session tests](../../apps/mobile/ios/SessionCore/Tests/MdcSessionCoreTests/)
+   with `swift test --package-path apps/mobile/ios/SessionCore`. Exercise the
+   server's [approval and revocation tests](../../apps/server/src/ios-workspace.rules.test.ts)
+   with `pnpm test:rules`. Check one authorized installation and an unaffected peer.
+2. For the pilot, follow [unsigned assembly](ipad-pilot-assembly.md) and
+   [preflight and retirement](ipad-pilot-operator.md). Keep both
+   `MdcNativeIpadWritesEnabled` and `MdcNativeIpadWorkspace` absent or false.
+   Never convert a pilot proof into a workspace proof.
+3. For an approved workspace, verify the [device acceptance cases](../ipad-development-install.md#verify-the-workspace-on-a-device).
+   Authentication alone does not grant writes. Test known synthetic attachment
+   export, cancellation before handoff, denial after loss of access and cleanup
+   of temporary bytes. A file already handed to a destination is outside the
+   application's control.
