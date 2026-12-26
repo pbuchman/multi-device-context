@@ -1,3 +1,18 @@
+# Maintain the documentation
+
+The lead agent owns documentation in the same PR through the final review fix.
+Start with the [map](docs/README.md) and [contributor workflow](CONTRIBUTING.md).
+Check every affected area in the [matrix](docs/maintenance.md#change-matrix),
+including both sides of renames. Update the canonical guide, working examples,
+decision record and synthetic captures where applicable. Keep private data out.
+
+Run `node scripts/ci/documentation.mjs` after setup. Follow the
+[impact format](docs/maintenance.md#documentation-impact) and check the PR body
+with `--base origin/main --body /path/to/pr.md`. Under **Documentation impact**
+give each area a change or a concrete reason the description remains accurate.
+“No impact” alone fails. Repeat after review or a base change. Inspect rendered
+pages and images yourself and check the latest Quality run after PR edits.
+
 # Before changing any user interface
 
 Start with [the Material 3 guide](docs/material.md) and its owner inventory.

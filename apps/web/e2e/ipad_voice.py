@@ -12,14 +12,15 @@ window.webkit = {messageHandlers: {bridge: {postMessage() {}}, mdcIosBootstrap: 
     const base = {protocolVersion: 1};
     if (request.operation === 'status') return {...base, phase:'ready', workspace:true};
     if (request.action === 'snapshot') return {...base, phase:'ready', online:true,
-      writesEnabled:true, pendingCount:0, account:{name:'Example Person'},
+      writesEnabled:true, pendingCount:0, account:{name:'Alex Demo'},
       device:{id:chat, name:'Tablet', access:'all', version:3},
-      contexts:[{id:chat, title:'Test chat', createdAt:1, updatedAt:2}]};
+      contexts:[{id:chat, title:'Weekend trip', createdAt:Date.now()-960000, updatedAt:Date.now()-120000}]};
     if (request.action === 'items') return {...base, items:[{
-      id:'30252a0e-bbfb-4b9e-9887-0b6479c9b057', contextId:chat, createdAt:2,
+      id:'30252a0e-bbfb-4b9e-9887-0b6479c9b057', contextId:chat, createdAt:Date.now()-120000,
+      device:{id:chat, name:"Tablet"},
       content:{kind:'attachment', name:'Voice note.m4a', contentType:'audio/mp4', size:12034},
       voiceNote:true, ready:true, durationMs:12220,
-      transcription:{state:'completed', text:'Test nagrania z długą transkrypcją. '.repeat(5)}
+      transcription:{state:'completed', text:'Pociąg odjeżdża w sobotę o ósmej dwanaście. Spotkajmy się o siódmej pięćdziesiąt pięć przy głównym wejściu na dworzec. Wezmę mapę szlaku i listę rzeczy do spakowania.'}
     }]};
     if (request.action === 'voice') {
       if (request.kind === 'start') window.take = {phase:'recording', createdAt:Date.now(),
@@ -38,7 +39,7 @@ def check(browser, width, height, motion):
     page.goto(os.getenv("MDC_E2E_URL", "http://127.0.0.1:4173/"))
     if width < 840:
         page.get_by_role("button", name="Open chats menu").click()
-    page.get_by_role("button", name="Test chat", exact=True).click()
+    page.get_by_role("button", name="Weekend trip", exact=True).click()
     text = page.locator(".transcription-text")
     expect(text).to_be_visible()
     card = page.locator(".file-card").bounding_box()
@@ -62,9 +63,10 @@ def check(browser, width, height, motion):
     page.close()
 
 
-with sync_playwright() as pw:
-    browser = pw.webkit.launch() if os.getenv("MDC_METER_BROWSER") == "webkit" else pw.chromium.launch(channel="chrome")
-    for size in [(1080, 810), (810, 1080), (375, 810), (320, 640)]:
-        for mode in ("no-preference", "reduce"):
-            check(browser, *size, mode)
-    browser.close()
+if __name__ == '__main__':
+    with sync_playwright() as pw:
+        browser = pw.webkit.launch() if os.getenv("MDC_METER_BROWSER") == "webkit" else pw.chromium.launch(channel="chrome")
+        for size in [(1080, 810), (810, 1080), (375, 810), (320, 640)]:
+            for mode in ("no-preference", "reduce"):
+                check(browser, *size, mode)
+        browser.close()

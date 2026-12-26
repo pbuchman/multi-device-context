@@ -20,11 +20,20 @@ Copy `skills/multi-device-context` to the agent's skill directory, for example
 Node.js 22 or newer runs the bundled `scripts/mdc.mjs`. The API exposes online
 saved contexts; local Drafts are not available through this CLI. The same folder
 works on Windows, macOS and Linux. To update an existing copy, replace the whole
-skill directory with the one from the relevant release. The v0.7.4 CLI can retry
-an interrupted download to the same destination and preserves existing files.
-See the [v0.7.4 release](https://github.com/pbuchman/multi-device-context/releases/tag/v0.7.4).
+skill directory from a [published Preview](https://github.com/pbuchman/multi-device-context/releases)
+compatible with the server. Keep private configuration separate.
 
-The CLI supports the following commands.
+From the repository root, verify the CLI without connecting to a deployment.
+
+```sh
+node skills/multi-device-context/scripts/mdc.mjs help
+```
+
+Expect `MDC agent CLI (Node.js 22+)` and the command list. For a synthetic
+end-to-end CLI test with a simulated network, use `pnpm test:agent`.
+The following examples run **inside** `skills/multi-device-context` with
+a configured key. Replace each placeholder before use. The last command
+permanently deletes a chat. Run mutations only with explicit authorization.
 
 ```sh
 node scripts/mdc.mjs list
@@ -45,47 +54,26 @@ node scripts/mdc.mjs unpin CONTEXT_UUID
 node scripts/mdc.mjs delete CONTEXT_UUID
 ```
 
-Przykład: „Podejmij najnowszą rozmowę z MacBooka” → `devices`, a następnie
-`latest --device 'Łódź MacBook'`. `latest` wybiera najnowszy kontekst według
-czasu **utworzenia** i urządzenia źródłowego, po czym pobiera wszystkie strony
-wiadomości. Dopisanie wiadomości do starszej rozmowy nie przesuwa jej na początek.
-Bez filtra `latest` wybiera najnowszy kontekst na koncie. Brak wyników zwraca
-`{"context":null,"items":[],"message":"No contexts found"}`.
+### Find a chat and reply once
 
-`list` zawsze wysyła `sort=pinned`: przypięte konteksty pojawiają się najpierw,
-od najnowszego przypięcia, a pozostałe według czasu utworzenia rosnąco.
-„Przypięte czaty” oznacza `list --pinned` z filtrem urządzenia, jeśli użytkownik go
-wskazał. Przy `hasMore` pobieraj kolejne strony przez `--after CURSOR`, zachowując
-`--pinned` i filtr urządzenia. Jeśli użytkownik prosi o wszystkie przypięte czaty,
-uwzględnij wszystkie; wybieraj tylko związane z zadaniem, gdy o to prosi. Użyj
-`get CONTEXT_UUID`, aby pobrać wszystkie wiadomości z wybranych rozmów. Pusta
-lista przypiętych pozostaje pusta; nie zastępuj jej zwykłymi rozmowami ani nie
-usuwaj filtra urządzenia. `--pinned` jest flagą logiczną dostępną tylko dla `list`;
-nieznane lub nieobsługiwane flagi kończą polecenie przed wysłaniem zapytania.
+1. Run `devices` and use `latest --device 'Łódź MacBook'` to read the newest
+   creation from that origin, including every page of messages. Names match
+   exactly after trimming and ignoring case. Resolve duplicates with
+   `--device-id UUID`. A renamed device keeps its ID. Never drop a failed
+   filter to broaden the search.
+2. Expect `{"context":null,"items":[],"message":"No contexts found"}` if
+   the query matches nothing. An append to an older chat does not make it
+   the latest creation.
+3. For pinned chats use `list --pinned`. When `hasMore` is true, pass the
+   returned cursor with `--after` and retain all filters. Use `get` to read
+   each chosen chat. Only `list` accepts `--pinned`. The `pin` and `unpin`
+   commands set account-wide state. Repeating `pin` preserves the pin time.
+4. Save the reply in a text file and choose a new item UUID. After a lost
+   response, inspect the chat with `get` before retrying `append` with the
+   **same** UUID and content. For a retried `create` also retain the context
+   UUID. A new ID can create a duplicate.
 
-`pin` i `unpin` wykonuj tylko na wyraźną prośbę użytkownika. Stan przypięcia jest
-wspólny dla konta. Polecenia ustawiają go jawnie i zwracają metadane serwera;
-ponowienie `pin` zachowuje czas przypięcia, a `unpin` usuwa ten czas.
-
-Nazwy są porównywane dokładnie po usunięciu skrajnych spacji, bez rozróżniania
-wielkości liter; częściowe dopasowania nie wystarczą. Przy powtórzonej nazwie
-CLI wypisuje identyfikatory i wymaga `--device-id UUID`. Brak nazwy lub konflikt
-nie uruchamia wyszukiwania bez filtra. `--device` i `--device-id` wzajemnie się
-wykluczają. Nazwa jest edytowalną etykietą; UUID identyfikuje instalację i pozostaje
-stały po zmianie nazwy.
-
-Aby zainstalować lub odświeżyć skill na innym komputerze, skopiuj cały katalog
-`skills/multi-device-context` z aktualnego, zweryfikowanego źródła do katalogu
-skilli używanego przez tamtego agenta (np. `~/.agents/skills/multi-device-context`).
-Zastąp zarówno `SKILL.md`, jak i `scripts/mdc.mjs`; konfiguracja z kluczem zostaje
-w prywatnym katalogu. Uruchom `node scripts/mdc.mjs help` z nowej kopii i sprawdź,
-że zawiera `devices`, `latest`, `list [--pinned]`, `pin CONTEXT_ID` oraz
-`unpin CONTEXT_ID`, a następnie ponownie odczytaj nowy `SKILL.md`.
-
-Wynik dopisz przez `append CONTEXT_UUID --file ./result.txt --item-id ITEM_UUID`.
-Zachowaj ten sam UUID wiadomości i identyczną treść przy ponowieniu po utracie
-odpowiedzi; nowe UUID utworzyłyby duplikaty. Odczytaj kontekst, aby potwierdzić
-obecność wiadomości. Dla `create` zachowaj także ten sam `--id CONTEXT_UUID`.
+### Watch new chats
 
 `watch` without `--once` polls every five seconds. Each JSON line contains a page
 of new contexts and a cursor. Checkpoint the cursor **after** processing the page;
@@ -150,7 +138,7 @@ the audio attachment. Its top-level `transcription.state` is `queued`,
 `processing`, `completed` or `failed`. Completed items include
 `transcription.text`; failed items include `transcription.error` and
 `transcription.retryable`. After processing, read a conversation's transcripts
-with `mdc get CONTEXT_ID | jq -r '.items[] | select(.voiceNote and .transcription.state == "completed") | .transcription.text'`.
+with `node scripts/mdc.mjs get CONTEXT_ID | jq -r '.items[] | select(.voiceNote and .transcription.state == "completed") | .transcription.text'`.
 Use `download CONTEXT_ID ITEM_ID OUTPUT` with that item's ID to retrieve its audio.
 
 Pagination limits are 1–100. Cursors preserve Firestore's full timestamp precision
@@ -167,35 +155,18 @@ Invalid input is `400`, missing auth `401`, absent or deleting data
 errors indefinitely. A failed deletion may already be hidden and undergoing
 server cleanup; repeating the same deletion safely completes it.
 
-## Title generation and deletion semantics
+## Limits and account settings
 
-AI-generated titles require the owner's account-level setting. When it is disabled,
-the server makes no title-provider request and keeps the fallback title. When it
-is enabled, titles use up to 8,000 characters of the first text or completed
-transcript of an opening voice note. A supported first image up to 5 MiB lets
-the model follow meaningful visible text. Other attachments send only filename and MIME type. If the image language is unclear,
-the title is English. The server requires OpenRouter ZDR, uses a separate
-inference key with a USD 1 monthly cap, and keeps the initial title on failure.
-Prompts, outputs and credentials are not logged. Existing contexts are not
-backfilled.
+Follow the [shared API limits](privacy.md#api-limits). Honor `Retry-After` on
+429 responses. Creating a key requires passkey confirmation and consumes
+access-panel requests.
 
-Deletion has no application trash or backup. Server-managed markers contain only
-deleted context and item IDs and prevent offline replay from resurrecting data.
-Current clients can read their owner's markers to purge local drafts and outboxes,
-but clients cannot create or modify markers directly. Firestore's unavoidable
-one-hour technical versions remain despite PITR being disabled. Storage soft
-delete is disabled. External copies saved by users or agents are independent
-files.
+Agent keys cannot change AI preferences. The [settings routes](../apps/server/src/server.ts)
+use device authentication. GET `/api/settings` excludes read-only pilot sessions.
+PATCH requires a write-capable device with `all` access and exactly
+`{ "aiTitlesEnabled": boolean }`. The [account preference](privacy.md#optional-ai-titles)
+also covers agent-created chats. A manual title takes precedence.
 
-## Limits and AI preference
-
-Requests are bounded before authentication (60/minute per IP and 600/minute
-globally) and after authentication (120/minute per owner across keys). HTTP 429
-includes `Retry-After`; stop or pause until that interval expires. Key creation is
-limited to 5/minute and 10 active keys per owner. Existing excess keys are not
-revoked automatically.
-
-Google-only GET/PATCH `/api/settings` manages `{ "aiTitlesEnabled": boolean }`;
-unknown fields are rejected. Agent keys cannot change this preference. New
-accounts default off; the explicitly opted-in existing owner retains AI. Contexts
-created by agents use the same preference. See [data handling](privacy.md).
+See [permanent deletion](privacy.md#permanent-deletion) for the retained markers
+that prevent offline replay, including the origin device ID when available.
+Copies downloaded by an agent are independent files.

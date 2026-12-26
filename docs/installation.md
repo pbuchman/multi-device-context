@@ -4,13 +4,14 @@
 
 | Platform | Preview installer | Requirements |
 | --- | --- | --- |
-| Windows | `Multi-Device-Context-VERSION-win-x64.exe` | x64 |
+| Windows | `Multi-Device-Context-VERSION-win-x64.exe` | Windows 10+ x64 |
 | macOS | `Multi-Device-Context-VERSION-mac-arm64.dmg` | Apple Silicon, macOS 13+ |
 
 Download the installer and `SHA256SUMS` from the same versioned
 [Preview release](https://github.com/pbuchman/multi-device-context/releases).
 Check an installer copied between computers against that checksum. See the
-[Android guide](android.md) for the APK.
+[Android guide](android.md) for the APK. The [private iPad installation](ipad-development-install.md)
+uses Xcode and has no Preview installer.
 
 The Windows installer has no code-signing identity. The macOS application has an
 ad-hoc signature required for its Apple Silicon package; it is not Developer ID
@@ -49,8 +50,8 @@ permission prompt](https://www.electronjs.org/docs/latest/api/safe-storage) for
 builds without a consistent signing identity.
 
 The app remains in the menu bar when the window closes. Check **Launch at login**
-in the app's tray menu or settings, and verify the actual login launch on your
-Mac. Confirm login launch on the target Mac after a real logout/login cycle.
+in the app's tray menu or settings, then verify the app starts after a real
+logout/login cycle.
 
 ## Sign in and share
 
@@ -74,8 +75,8 @@ Mac. Confirm login launch on the target Mac after a real logout/login cycle.
 it into a new context. The app does not monitor every clipboard change. Closing
 its window keeps it running; **Quit** ends it.
 
-The main branch also adds recorded audio and a separate transcript in the chat.
-See the [voice notes guide](voice-notes.md) for recording and build requirements.
+See [voice notes](voice-notes.md) to record audio, play it back and copy
+a transcript when transcription is enabled.
 
 Text is limited to 262,144 UTF-8 bytes. Each file may be up to 100 MiB; a native
 clipboard capture may contain at most 32 files totaling 100 MiB. Local queued
@@ -92,9 +93,8 @@ elsewhere and returning to the field places the cursor at the end again.
 Below 840 CSS pixels, **Open chats menu** reveals the searchable chat list,
 **New chat**, refresh, and Settings. Wider windows keep that same sidebar open.
 An empty new chat stays out of the list until it has content or a name. Search
-shows a single clear control only while a query is present. Each message has
-Copy, Delete, and More controls; deleting the final message also deletes the
-empty context after confirmation.
+shows a single clear control only while a query is present. On compact screens, open the message options to find **Delete message…**.
+Deleting the last message also deletes its empty context after confirmation.
 Click an image message to open a full-window preview inside the application.
 Right-click or Control-click the thumbnail or enlarged image and choose **Copy
 image**. PNG images keep their bytes; other browser-renderable image formats are
@@ -189,7 +189,8 @@ chats, including replies sent from other devices. To open chats created elsewher
 3. Under **Your devices**, select **Allow all contexts** for that device. Confirm
    with your passkey, then return to the app and choose **Refresh**.
 
-Choose **Use own contexts** on that page to restrict an installation again. The app
+Choose **Limit to own contexts** to restrict an installation again. Sync or
+save any work in other devices’ chats before confirming. The app
 clears pending local work for other devices’ chats when it receives the change.
 Saved chats remain available to installations with access. If the hosted workspace
 requires account approval, downloading an installer leaves that requirement in place.
@@ -236,6 +237,20 @@ message, code, time, app version, and optional HTTP status. It does not store th
 failed URL, tokens, paths, or raw error text. Share those bounded fields when
 asking for help, never credentials or diagnostic credential objects.
 
+If sign-in does not return from the browser, reopen the installed app and retry.
+If the callback handler is missing, reinstall the current release. If the app
+reports unavailable secure encryption, unlock the system keychain and restart.
+Never paste Google codes, access tokens, service-account files or diagnostic
+credential objects into an issue or chat.
+
+An expired refresh credential rejected with HTTP 400 or 403 and `invalid_grant`
+requires a new browser sign-in. Background recovery does not open the browser.
+Choose **Continue with Google**. A transient failure leaves the stored session
+available for retry. Keep the existing installation and queued shares. See the
+[desktop session tests](../apps/desktop/src/auth.test.ts).
+
+### Update the desktop app
+
 The desktop app checks the fixed Preview release catalog when it starts and every
 six hours while it is running. **File → Check for updates…** checks immediately.
 Checks do not download or install anything. Availability, download progress and
@@ -265,6 +280,8 @@ at the top of this page. Older releases cannot discover the new catalog. A manua
 download from the versioned release remains the recovery path on either platform.
 Compare `SHA256SUMS` before installing it. Updating preserves app data.
 
+### Test a desktop upgrade
+
 Maintainers run the native A→B updater acceptance only on ephemeral Windows x64
 and Apple Silicon macOS CI runners with an interactive desktop and OS secure
 storage available; `openssl` must be on `PATH`. First build the normal B
@@ -292,6 +309,8 @@ Before a later normal B installation, the Windows run disables the test login
 item, runs the isolated NSIS uninstaller, and verifies that the executable and
 non-default uninstall-registry reference are gone.
 
+### Remove the app
+
 Before uninstalling, finish or deliberately discard pending shares, sign out,
 turn off **Launch at login**, and quit. Use Windows Installed Apps to uninstall,
 or move the macOS application from Applications to Trash. Uninstalling the app
@@ -307,9 +326,3 @@ Copied files use a private local export directory so other applications can past
 them. Old exports are removed on later launches/copies, preserving the current
 clipboard's file while it is still selected; sign-out clears those exports. Files
 saved explicitly to a location you choose remain there.
-
-If sign-in does not return from the browser, reopen the installed app and retry.
-If the callback handler is missing, reinstall the current release. If the app
-reports unavailable secure encryption, unlock the system keychain and restart.
-Never paste Google codes, access tokens, service-account files or diagnostic
-credential objects into an issue or chat.

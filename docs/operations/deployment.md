@@ -8,9 +8,29 @@ project. Keep any shared tunnel, unrelated Caddy sites, and other services outsi
 this deployment's ownership.
 
 Agents should also follow the [Multi Device Context deployment skill](../../.agents/skills/mdc-deployment/SKILL.md).
-A hosted rollout is deployed only when its live `uiBuild` and asset bytes match
-the reviewed commit; acceptance also checks the reported behavior after reload
-when that browser check is available. A native installer version alone is not proof.
+For a hosted UI rollout, match the live `uiBuild` and asset bytes to the
+reviewed commit. Check the reported behavior after reload when possible.
+A native installer version alone is not proof.
+
+## Choose the changed layers
+
+Compare the reviewed SHA to the installed revision and the served UI build.
+Require green [Quality](../../.github/workflows/quality.yml) and applicable platform
+checks on the exact candidate. A merge does not deploy this service. A docs-only
+change needs no application rollout.
+
+| Changed inputs | Procedure |
+| --- | --- |
+| Rules or indexes | [Deploy the reviewed changes](#deploy-rules-and-indexes-first) before relying on them. Verify old clients remain compatible. |
+| Server or shared runtime dependencies | [Build separately](#build-and-preflight) and test the server with the retained UI. Check whether lockfile changes affect both bundles. |
+| Hosted UI | [Switch web bundles](#roll-out-the-server-before-the-interface). Skip server installation if its inputs are unchanged. |
+| Launcher only | Use [runtime qualification](#runtime-only-hotfix-qualification) with the existing outputs. |
+| Desktop shell or Android bundle | Follow [native distribution](../updates.md). For private iPad builds see [installation](../ipad-development-install.md) and [workspace authorization](ipad-workspace.md). |
+
+For mixed changes apply every relevant row. Preserve the existing revision,
+locked dependencies, complete build outputs and app-specific host files outside
+the checkout **before** any switch. Record which runtime pin goes with them.
+Use private storage for these copies.
 
 ## Prepare private configuration
 
@@ -18,6 +38,7 @@ Provision the cloud resources with the [infrastructure guide](../../infra/terraf
 Keep Terraform state, plans, provisioning tokens, service-account credentials,
 runtime packages, and command logs outside the repository in private directories.
 
+Use the [runtime validator](../../scripts/runtime/config.mjs) as the schema.
 The Secret Manager secret contains one JSON object with exactly the top-level
 fields `schemaVersion`, `environment`, and `serviceAccount`.
 `schemaVersion` is `1`; `serviceAccount` contains the runtime identity credential
@@ -41,6 +62,9 @@ MDC_PORT
 `MDC_OPENROUTER_API_KEY`, `MDC_TITLE_MODEL`, and `MDC_AI_EXISTING_OWNER_UID`.
 Voice transcription accepts `MDC_SPEECHMATICS_API_KEY` and the optional
 `MDC_TRANSCRIPTION_PAUSED` switch. See [Voice transcription rollout](#voice-transcription-rollout).
+Additional settings are optional for [iPad authentication](ipad-native-auth.md)
+and [backend error reporting](#backend-error-reporting-to-sentrybox). Keep
+these disabled unless separately configured and verified.
 Provision `MDC_OPENROUTER_API_KEY` as a dedicated inference key rather than an
 OpenRouter management key, with `limit: 1`, `limit_reset: monthly`, and
 `include_byok_in_limit: true`. The title worker limits attempts but does not
@@ -60,13 +84,9 @@ at most 80 output tokens, and times out after 8 seconds. Transient failures rece
 at most three total attempts; exhausted attempts or rejected output retain the
 fallback title.
 
-AI titles use up to 8,000 characters of the opening text or the completed
-transcript of a voice note that starts a chat. Supported PNG, JPEG, WebP,
-and GIF attachments up to 5 MiB also send their private image bytes after upload
-completion; other attachments use only their name and content-type metadata.
-The prompt uses the content's language, or English when unclear, and requires a
-plain title of 2–6 words and at most 60 characters. Consent checks, manual title
-protection, and deletion checks remain in force throughout the worker job.
+See [AI title data flow](../privacy.md#optional-ai-titles) for the disclosure.
+The [title worker](../../apps/server/src/titles.ts) requests a plain title of
+2–6 words and at most 60 characters. Confirm manual titles survive delayed jobs.
 
 Create a mode-0600 bootstrap file in a mode-0700 directory:
 
@@ -87,9 +107,13 @@ in the approved current bootstrap rather than restoring a historical example.
 The bootstrap identity may read only this secret. Its owned mode-0600 credential
 file does not enter the server environment.
 
-Provisioning and startup are separate operations. As the application user, use
-the reviewed candidate's explicit provisioning command before switching the
-deployed source to a launcher that requires a local package:
+Provisioning and startup are separate operations. Set the paths and build the
+[separate candidate](#build-and-preflight) first. Provision as the application
+user on initial setup, migration to local packages or an approved configuration
+change. Reuse an existing valid local package on ordinary source updates. For a
+change of pin, preserve the current bootstrap and package pair first and prepare
+the replacement in an isolated runtime directory. A preflight writes the
+runtime credential in the selected directory.
 
 ```sh
 node "$MDC_CANDIDATE/scripts/runtime/provision.mjs" "$MDC_BOOTSTRAP" --from-cloud
@@ -106,8 +130,8 @@ existing local package and runtime key unchanged; stop that provisioning step
 and report the bounded error. Do not switch source, use another identity, select
 an older version, or fall back to a cached package after a failed retrieval.
 
-An explicitly owner-selected protected package can instead be imported without
-cloud access. This input has the original Secret Manager payload shape, not the
+An explicitly owner-selected protected package can be imported without cloud
+access. This input has the original Secret Manager payload shape, not the
 local envelope:
 
 ```sh
@@ -139,11 +163,9 @@ Ordinary restarts and retained-child recovery therefore use the selected local
 runtime source even while cloud retrieval is unavailable. Cloud capture,
 publishing, IAM and network access are not runtime-configuration startup
 prerequisites. Application operations and readiness still depend on their
-network services, including Firestore, Storage and Auth0.
-For rotation, explicitly select the reviewed numeric version, provision and
-validate it, then restart only this service and verify local/public health.
-Preserve the prior protected package and bootstrap together for an authorized
-rollback; do not restore one without its matching pin.
+network services. Readiness covers Firestore, bucket metadata and cleanup.
+Test Auth0 login and any enabled provider separately.
+Keep the package and matching bootstrap together during [rotation and rollback](#update-rollback-and-credential-rotation).
 
 ## Stalled dependency recovery
 
@@ -180,46 +202,53 @@ unchanged.
 
 Use the Node.js 24 release pinned in [`.node-version`](../../.node-version),
 pnpm 10.29.3, Java 21 for rules tests, and the Google Cloud CLI for explicit
-cloud provisioning. Build from a clean deployment checkout.
-Record the currently deployed source revision and pinned secret version before
-an update. Do not reset, overwrite, or
-deploy from a dirty checkout.
-
-Set non-secret shell variables to the intended absolute paths and reviewed source
-revision:
+cloud provisioning. Select a separate clean checkout at the reviewed full SHA.
+Never run a web build in the currently served directory. Set these non-secret
+variables to canonical absolute paths and the reviewed revision.
 
 ```sh
-MDC_DEPLOY=/absolute/deploy/multi-device-context
+MDC_CANDIDATE=/absolute/new-release/multi-device-context
 MDC_BOOTSTRAP=/absolute/private/bootstrap.json
 MDC_HOST_FILES=/absolute/private/new-host-files
-MDC_REVISION=reviewed-commit-sha
+MDC_REVISION=reviewed-full-commit-sha
 ```
 
-For first migration to the local-package launcher, also set `MDC_CANDIDATE` to
-the separate clean, built candidate checkout. Provision and run its local
-preflight as described above before changing the deployed checkout. A retained
-`runtime-key.json` alone is not a complete runtime package.
+For a complete build, stop on any failure. A clean status includes no untracked
+files. Run missing qualification checks from the [development guide](../development.md)
+and reproduce the intended change using the synthetic fixture.
 
 ```sh
-git -C "$MDC_DEPLOY" status --porcelain
-git -C "$MDC_DEPLOY" fetch origin
-git -C "$MDC_DEPLOY" checkout --detach "$MDC_REVISION"
-cd "$MDC_DEPLOY"
-pnpm install --frozen-lockfile
-pnpm test
-pnpm typecheck
-pnpm test:rules
-pnpm --filter @mdc/web build
-pnpm --filter @mdc/server build
-MDC_BOOTSTRAP_FILE="$MDC_BOOTSTRAP" node scripts/runtime/start.mjs --check-config
-node scripts/runtime/render-host.mjs "$MDC_BOOTSTRAP" "$MDC_DEPLOY" "$MDC_HOST_FILES"
+(
+  set -eu
+  cd "$MDC_CANDIDATE"
+  test -z "$(git status --porcelain)"
+  test "$(git rev-parse HEAD)" = "$MDC_REVISION"
+  pnpm install --frozen-lockfile
+  pnpm --filter @mdc/web build
+  pnpm --filter @mdc/server build
+)
 ```
 
-The renderer writes a new private output directory and does not install or reload
-anything. Review the generated systemd unit and Caddy fragment. Confirm the unit
-uses the dedicated runtime directory and PM2 home, the server binds only to
-loopback, and Caddy forwards `CF-Connecting-IP` only from the local tunnel
-connector. The production web and desktop builds must contain no source maps.
+[Provision if needed](#prepare-private-configuration), then run the
+`--check-config` command there against the candidate. It checks the local
+package and required build files, without starting the server or proving provider
+access. A retained `runtime-key.json` alone is insufficient.
+
+For a new installation or a path, runtime directory, origin or port change,
+set `MDC_DEPLOY` to the final built release directory. For an update, prepare the retained bundle
+[before starting the new service](#roll-out-the-server-before-the-interface).
+Render the unit with the intended service user's Node binary.
+
+```sh
+MDC_DEPLOY="$MDC_CANDIDATE"
+node "$MDC_DEPLOY/scripts/runtime/render-host.mjs" "$MDC_BOOTSTRAP" "$MDC_DEPLOY" "$MDC_HOST_FILES"
+```
+
+The [renderer](../../scripts/runtime/render-host.mjs) writes to a new private
+directory without changing the running service. Check the deployment path,
+dedicated PM2 home, loopback binding and proxy. Trust `CF-Connecting-IP` only
+from the local tunnel connector. Production web and desktop bundles must
+contain no source maps.
 
 ### Runtime-only hotfix qualification
 
@@ -231,7 +260,7 @@ scope. Qualify the exact candidate SHA with the Quality workflow and runtime
 regressions, including real PM2 fork/IPC startup failure, ordinary child exit,
 and local startup/restart without the cloud CLI or bootstrap credential.
 
-Provision and preflight from the clean candidate before promoting its source.
+Preflight the clean candidate against the selected local package before promotion.
 For the preflight, retain complete copies of the deployed server/web outputs
 at the candidate's expected build paths; runtime-only changes do not require
 rebuilding those outputs. Preserve the previous launcher source and current
@@ -241,60 +270,20 @@ documentation changes onto the recorded deployed source, then restart only
 The UI build remains the retained deployed UI SHA; unchanged UI bytes do not
 need a new `uiBuild`.
 
-### 12 November 2026 server and hosted interface prerelease
-
-The separate prerelease `runtime-2026.11.12.1` includes the local-configuration
-runtime fix and reviewed dependency/lockfile updates. Those updates affect server
-dependencies and the web bundle, including `fast-xml-parser` and bundled `re2js`.
-It therefore requires new server and hosted interface builds from the exact
-candidate; the retained-output runtime-only procedure above does not apply to
-this release. Desktop and Android installer artifacts, native versions and update
-feed metadata remain unchanged.
-
-Require the complete [Quality workflow](../../.github/workflows/quality.yml) to
-pass for the exact release SHA, including dependency audits, tests, typechecks,
-rules/emulator checks, builds, secret scanning and browser checks. Fix dependency
-findings in the reviewed inputs rather than weakening audit or test gates. Also
-verify the runtime regressions above and run the exact-source synthetic browser
-fixture against the candidate. CI evidence for an earlier SHA does not qualify
-the updated lockfile or release candidate.
-
-Build the candidate server and web outputs, provision and preflight before source
-promotion, then follow **Roll out the server before the interface** below. Verify
-the new server against the retained old UI first. After switching to the new web
-build, require `/api/version` to report the candidate's full `uiBuild` and verify
-that the public entry document and fetched asset SHA-256 hashes match the
-candidate outputs. Retain the old hashed assets in the served new directory for
-the rollout window so already open clients can finish imports; also keep a
-complete old bundle outside the checkout for rollback. The old `uiBuild` is only
-an intermediate server compatibility check, not this release's final state.
-
-Acceptance requires local/public readiness and security checks plus a fresh
-browser load with the expected UI build and no relevant console or page errors.
-Record synthetic browser results separately from public asset verification and
-physical-device checks. Missing applicable browser evidence leaves verification
-incomplete; successful builds alone do not establish deployment.
-
-Rollback restores the prior compatible server, locked dependencies, launcher and
-complete web bundle, then restarts only this application's service. Do not delete
-or restore secret files merely to roll back source. If the previous launcher
-requires cloud retrieval, verify that separately before selecting it as a
-recovery path; a provisioned local package does not remove that older launcher's
-cloud dependency.
-
 ## Deploy rules and indexes first
 
-Deploy `infra/firestore.rules`, `infra/firestore.indexes.json`, and
-`infra/storage.rules` with an authorized provisioning identity before installing
-the new server or UI. This order ensures current clients can read their own
-server-managed context and item deletion markers, settings remain server-only,
-and the cleanup worker's indexes are ready before it starts. Do not use the
-runtime service-account key for provisioning.
+On first setup deploy [Firestore rules](../../infra/firestore.rules),
+[indexes](../../infra/firestore.indexes.json) and [Storage rules](../../infra/storage.rules)
+with an authorized provisioning identity. For updates deploy only the changed
+inputs, narrowing the example's `--only` list accordingly. Wait for index
+readiness. Verify scoped deletion marker reads, denied client settings writes
+and denial of all direct Storage access. Preserve the [iPad revocation rules](ipad-workspace.md#revoke-or-roll-back).
+Do not use the runtime service-account key for provisioning.
 
 The bucket may have a custom name, so generate a private Firebase configuration
-that names it explicitly. Set `MDC_PROJECT`, `MDC_BUCKET`, `MDC_GOOGLE_ACCOUNT`,
-and a new absolute `MDC_RULES_WORK` directory outside Git, then run from the
-deployment checkout:
+that names it explicitly. Export `MDC_PROJECT`, `MDC_BUCKET`, `MDC_GOOGLE_ACCOUNT`
+and a new absolute `MDC_RULES_WORK` directory outside Git. Run from the
+candidate checkout with the pinned Firebase CLI installed.
 
 ```sh
 python3 - <<'PY'
@@ -340,7 +329,10 @@ index readiness.
 
 ## Install the service and route
 
-After the build, configuration, rules, and indexes pass preflight:
+Use this only for reviewed host file changes after preflight. For an upgrade
+stage the old UI at the new service path first. Check that the host's Caddyfile
+already imports the app fragment directory. The [installer](../../scripts/runtime/install-host.sh)
+expects Linux, systemd, Caddy, curl and an authorized administrator.
 
 ```sh
 sudo bash "$MDC_DEPLOY/scripts/runtime/install-host.sh" "$MDC_HOST_FILES"
@@ -360,11 +352,15 @@ policies.
 
 ## Roll out the server before the interface
 
-The desktop loads the hosted interface; replacing its installer alone does not
-update the chat UI. Android bundles the interface into its APK.
+Desktop loads the hosted interface. Android and iPad bundle their interfaces.
+On first installation there is no earlier bundle to retain. Start the reviewed
+build and proceed directly to [verification](#verify-the-deployment).
 
-Prepare server and web outputs from the same reviewed commit. Before changing
-the service, retain a complete copy of the currently served `apps/web/dist`
+For server-only updates retain the current UI throughout. For UI-only updates
+skip the new server steps and verify compatibility with the current API.
+For combined changes build both outputs from the same reviewed commit.
+
+Before changing the service, retain a complete copy of the served `apps/web/dist`
 outside the checkout, including its hashed assets. Keep the new web build
 separately as well. Serve the retained old web build while installing and
 restarting the new server. The runtime launcher fixes this web path; changing
@@ -378,8 +374,10 @@ Older bundles may not contain `version.json`; the new server reports the clear
 `dev` fallback until the new bundle is installed. Do not treat that fallback as
 a production source revision.
 
-Only after the old UI passes against the new server, switch the served web
-directory to the prepared new build and restart this application's service so
+Copy the previous hashed assets into the staged candidate without overwriting
+new files. Keep them available during the rollout so existing tabs can still
+load deferred modules. After the compatibility check, atomically switch the
+served web directory to the prepared build and restart this application's service so
 static routes are registered for the new hashed assets. Verify `/api/version`
 now matches the full commit in `apps/web/dist/version.json`. Open both a browser
 and the desktop interface, confirm Settings shows the UI build separately from
@@ -388,41 +386,58 @@ bundle available for rollback and retain server endpoints required by both web
 versions. Android continues using its bundled UI and needs no hosted UI rollout.
 
 Preparation and successful CI do not authorize production deployment or release
-publication. A physical Mac install/upgrade check is separate from CI's runner
-installation check and must be reported as unverified if it has not been done.
+publication. Record untested physical installations separately from CI results.
 
 ## Verify the deployment
 
-Set verification variables to the private configured hostname and port. Any `.map`
-path is denied; use a path from a previously deployed bundle when checking an
-intermediary cache.
+Use curl with `%header{name}` support. Set the hostname and port to the
+configured values. Pick a current entry asset from the served HTML and a known
+old map path to check intermediary caches.
 
 ```sh
 MDC_VERIFY_PORT=3000
 MDC_VERIFY_HOSTNAME=context.example.com
 MDC_OLD_MAP_PATH=/assets/known-old-bundle.js.map
+MDC_CURRENT_ASSET=/assets/current-entry.js
 systemctl is-active multi-device-context.service
 systemctl is-enabled multi-device-context.service
-curl --fail "http://127.0.0.1:$MDC_VERIFY_PORT/health/live"
-curl --fail "http://127.0.0.1:$MDC_VERIFY_PORT/health/ready"
-curl --fail "https://$MDC_VERIFY_HOSTNAME/health/ready"
-curl --fail -D - "https://$MDC_VERIFY_HOSTNAME/api/version"
-curl -i -X POST "https://$MDC_VERIFY_HOSTNAME/api/session"
-curl -i "http://127.0.0.1:$MDC_VERIFY_PORT$MDC_OLD_MAP_PATH"
-curl -i "https://$MDC_VERIFY_HOSTNAME$MDC_OLD_MAP_PATH"
+for base in "http://127.0.0.1:$MDC_VERIFY_PORT" "https://$MDC_VERIFY_HOSTNAME"; do
+  curl -fsS --max-time 10 -w ' %{http_code}\n' "$base/health/live"
+  curl -fsS --max-time 10 -w ' %{http_code}\n' "$base/health/ready"
+  curl -fsS --max-time 10 -w ' %{http_code} %header{cache-control}\n' "$base/api/version"
+  curl -sS --max-time 10 -o /dev/null -w '%{http_code}\n' -X POST "$base/api/session"
+  for map_path in "$MDC_OLD_MAP_PATH" "$MDC_CURRENT_ASSET.map"; do
+    curl -sS --max-time 10 -o /dev/null -w '%{http_code}\n' "$base$map_path"
+  done
+done
 ```
 
-The unit must be active and enabled, health endpoints must return HTTP 200 with
-`status: ok`, an unauthenticated session request must return HTTP 401, and known
-old `.map` paths must return HTTP 404 through loopback and the public route. Purge
-only application-specific cached map URLs if an intermediary still serves them.
-The version response must be public, use `Cache-Control: no-store`, and match the
-deployed web bundle's `version.json`.
-Confirm the public runtime configuration, Google login, owner isolation, context
-and item deletion, attachment upload/download, agent-key revocation, and the
-60/minute per-IP pre-authentication, 600/minute global, and 120/minute per-owner
-authenticated limits. Agent key creation is limited to five per minute and ten
-active keys; preserve `Retry-After` through Caddy.
+The unit must be active and enabled. Require both health responses to return
+200 and `{"status":"ok"}`, the anonymous session request to return 401 and
+both map checks to return 404 on each route. Purge only affected map URLs if cached.
+Require 200 and `Cache-Control: no-store` on the version response and match
+`uiBuild` to the intended bundle's `version.json`.
+
+Compare entry asset names and SHA-256 digests of fetched, decompressed bytes
+with the clean build on both routes. For example, with `MDC_DIST` pointing to
+the preserved candidate web output, run this in Bash for each entry asset.
+Require successful pipelines and three identical digests.
+
+```bash
+(
+  set -euo pipefail
+  sha256sum "$MDC_DIST$MDC_CURRENT_ASSET"
+  for base in "http://127.0.0.1:$MDC_VERIFY_PORT" "https://$MDC_VERIFY_HOSTNAME"; do
+    curl -fsS --compressed --max-time 30 "$base$MDC_CURRENT_ASSET" | sha256sum
+  done
+)
+```
+
+Reload in a fresh browser and check the UI build, page and console errors.
+Record unavailable browser checks as incomplete. On approved synthetic
+accounts verify Google login, isolation, deletion, [attachment transfer](device-access.md#attachment-ingress-acceptance)
+and agent-key revocation. Check [rate limits](../privacy.md#api-limits) in a
+controlled test and preserve `Retry-After` through Caddy.
 
 Existing clients migrating away from persistent synchronized history must
 reconnect and close older tabs. Wait for the migration to acknowledge existing
@@ -430,28 +445,44 @@ SDK writes before the old cache is removed. Do not interpret a blocked or
 incomplete migration as success, and do not roll back to a client that recreates
 the persistent history cache after migration.
 
+## Monitor and recover
+
+| Observation | Next check |
+| --- | --- |
+| Public route fails, loopback passes | Check this app's hostname, Caddy route and connector. Leave unrelated routes and services untouched. |
+| Live returns 200, ready returns 503 | Check [background readiness](../../apps/server/src/limits.ts), Firestore, bucket metadata and [cleanup](../../apps/server/src/firebase.ts). Look for repeated failures or [child recovery](#stalled-dependency-recovery). Never remove tombstones to clear an alarm. |
+| Version or hashes differ | Check the active unit path, retained bundle and intermediary caches. Treat the UI rollout as incomplete. |
+| Voice queue grows despite healthy HTTP | Inspect the [worker's](../../apps/server/src/voice-worker.ts) queue count, oldest age, paused flag and reason categories. Resolve configuration or provider trouble before retrying. Preserve job IDs for reconciliation. |
+
+Monitor both routes. Keep raw logs private. Share only bounded operation,
+outcome, reason, timing and count fields. A healthy service can still have an
+unavailable sign-in provider or paused transcription.
+
 ## Update, rollback, and credential rotation
 
-For an update, repeat the clean build and preflight, deploy rules and indexes
-before server/UI changes, render fresh host files when paths, origin, or port
-change, and restart only the application service. Recheck local and public
-readiness, source-map denial, login, synchronization, and deletion behavior.
+Use the [changed layers](#choose-the-changed-layers) table on every update.
+If a rollout fails, pause further promotion. The installer can restore its own
+unit and proxy fragment but does not restore application files. Restore only
+the affected compatible revision, locked dependencies, launcher, complete web
+bundle and app-owned host files. Recheck both routes and asset digests. Preserve
+settings, scoped deletion markers and iPad revocation records. Prefer a forward
+fix if older software would reopen access or recreate persistent history.
+Never restore deleted user data or overwrite unrelated routes.
 
-Prefer a forward fix after current clients have used owner-readable item markers
-or account settings. Any server or rules rollback must retain those marker reads
-and existing settings documents. Never restore deleted context or attachment data
-as a deployment rollback. Restore only the recorded clean application revision,
-its locked dependencies, the known-good pinned runtime package, and the
-application-specific host files. Do not overwrite newer unrelated Caddy or tunnel
-changes. A disabled secret version or revoked credential is not a usable rollback
-artifact.
+Deployment backups cover software and private configuration. They do not
+recover user content, pending local work, provider sessions or signing keys.
+Keep provider state separately as described in [infrastructure recovery](../../infra/terraform/README.md#recovery).
+For a lost host, establish the authorized runtime identity and approved
+bootstrap first. Rebuild the recorded revision, provision the exact approved
+package, preflight, then install and verify as for a new host against the
+existing data services. Stop on mismatched provenance or denied access.
 
-To rotate credentials, create the replacement runtime identity key or inference
-key, publish a new pinned runtime-package version, restart and verify the service,
-then revoke the old key and disable obsolete secret versions according to the
-chosen rollback window. If the bootstrap credential is compromised, replace it
-as well because it can retrieve the runtime package. Never print credentials or
-place them in source, diagnostics, shell arguments, or deployment reports.
+For authorized rotation, publish the reviewed replacement as a new numeric
+version, provision and preflight it before switching the service, then repeat
+verification. Revoke credentials or disable old versions only with explicit
+authorization after considering rollback. A disabled version or revoked key
+cannot support recovery. A compromised bootstrap credential can expose the
+runtime package too. Escalate both to the owner.
 
 ## Voice transcription rollout
 
@@ -460,12 +491,13 @@ The worker ships with the MDC server. Add the optional private field
 `MDC_TRANSCRIPTION_PAUSED=true` to suspend new processing while retaining
 recordings and jobs. Omitting the provider key leaves the rest of MDC usable.
 Use the numeric provisioning and local preflight procedure above. Keep the
-rotated provider key in the MDC-specific secret. Keep dictionary contents in
+provider key in the MDC-specific secret. Keep dictionary contents in
 the owner's private database, outside the secret and outside source control.
 
 Deploy changed indexes before the backend. Verify existing attachment and
-message clients, then deploy hosted assets and matching native Preview builds.
-Check one synthetic recording on a test account. Observe upload completion,
+message clients. Deploy hosted assets and publish matching native Preview
+builds only for separately authorized changes to those layers.
+Check one synthetic recording on an authorized test account. Observe upload completion,
 then queued, processing and completed transcription on the original audio item.
 Check the same item on a second authorized installation and through the agent CLI.
 While receiving a result, delete a synthetic source and check that cleanup

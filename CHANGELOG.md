@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+[Published releases and assets](https://github.com/pbuchman/multi-device-context/releases)
 
-### 0.11.0 — Material 3
+## 0.11.0 — Material 3
 
 - Chats, settings and access screens share the same controls, typography and
   green palette in light and dark themes.
@@ -10,7 +10,7 @@
   desktop installer for offline recovery and the Android app for its bundled
   interface and voice recorder. Keep the existing MDC Voice Toggle companion.
 
-### 0.10.5 — Android hands-free recording
+## 0.10.5 — Android hands-free recording
 
 - The DUDU APP1 button and the pinned **Start or stop a voice note** shortcut
   start a new chat when MDC is closed or no chat is open. If you leave a chat
@@ -18,7 +18,7 @@
   leave it or Android ends the MDC process.
 - Update the main Android app. The existing MDC Voice Toggle companion still works.
 
-### 0.10.4 — Native iPad sign-in pilot and desktop updater maintenance
+## 0.10.4 — Native iPad sign-in pilot and desktop updater maintenance
 
 - Includes the native iPad sign-in implementation and the operator procedure
   for a one-owner, read-only pilot. The completed private pilot was installed,
@@ -27,66 +27,66 @@
 - The public Preview continues to distribute Mac, Windows and Android
   installers. The optional DUDU companion is unchanged.
 
-### 0.10.3 — Optional backend error reporting
+## 0.10.3 — Optional backend error reporting
 
 - Self-hosted operators can opt in to SentryBox error reporting for unexpected API failures using the [deployment guide](docs/operations/deployment.md#backend-error-reporting-to-sentrybox). Reporting is off by default and does not include request bodies, account identifiers, files or recordings.
 - The Android, desktop and browser applications do not gain telemetry in this release. The optional DUDU companion is unchanged.
 
-### 0.10.2 — Android recording in the foreground and background
+## 0.10.2 — Android recording in the foreground and background
 
 - While a voice note is recording and MDC is on screen, the screen stays awake. Locking the phone or switching apps does not stop the recording. The ongoing Android notification shows elapsed time and lets you stop the same recording without reopening the chat.
 - If Android hides recording notifications, **Settings → Hands-free recording** links to the relevant system setting. Lock-screen controls still follow your privacy settings. The optional DUDU companion is unchanged.
 
-### 0.10.1 — DUDU voice shortcut and chat access
+## 0.10.1 — DUDU voice shortcut and chat access
 
 - On compatible DUDU head units, the optional **MDC Voice Toggle** companion lets APP1 start and stop a voice note in the selected chat. After saving, the main app immediately opens that chat.
 - Devices limited to their own chats can edit chats created by the native voice recorder as soon as the server confirms ownership.
 
-### 0.10.0 — Desktop, Android and server runtime update
+## 0.10.0 — Desktop, Android and server runtime update
 
 - Desktop uses Electron 45.6.1. Android uses Capacitor 9 and targets Android 17. Existing Android 8 and newer devices can update in place.
 - Self-hosted servers and build environments require Node.js 24.23.0 in the 24.x line. Install the new runtime and update the service interpreter before upgrading.
 
-### 0.9.7 — Cancel a voice recording
+## 0.9.7 — Cancel a voice recording
 
 - In a chat or the Android shortcut recorder, choose **Cancel recording**, then **Discard** to drop the current take. **Keep recording** returns to the running microphone.
 
-### 0.9.6 — Two-hour voice notes
+## 0.9.6 — Two-hour voice notes
 
 - Record a single voice note for up to two hours on Android, desktop and web. The recorder saves automatically at the limit.
 
-### 0.9.5 — Recording duration and a clearer voice recorder
+## 0.9.5 — Recording duration and a clearer voice recorder
 
 - The Android recorder shows a recording heading, a live level meter and a rounded Stop and save button.
 - Opening the saved chat briefly highlights the recording. New voice notes show their duration before playback and retain it after sync. Older recordings without a saved duration can read it during playback.
 - On compact screens the message menu contains Delete. Chat timestamps omit seconds, and voice file size is available in message details.
 
-### 0.9.4 — Open the saved recording and show feedback in the chat
+## 0.9.4 — Open the saved recording and show feedback in the chat
 
 - After saving a recording from the Android launcher, the recorder shows a three-second countdown and opens the chat containing that recording. Open the chat immediately or press Back to stay out of the chat.
 - Copy confirmation appears at the copied message. Pending sends and upload failures show their status in the message, with retry available when appropriate.
 
-### 0.9.3 — Record a new note from the Android launcher
+## 0.9.3 — Record a new note from the Android launcher
 
 - Touch and hold the Multi Device Context app icon and choose **Record note**, or drag the shortcut to your home screen. It starts recording in a new chat. Opening it again during a recording returns to the recorder.
 
-### 0.9.2 — AI titles for voice conversations
+## 0.9.2 — AI titles for voice conversations
 
 - Chats started with a voice note can use its completed transcript for a short AI title. Manual names take precedence. When AI titles are off or generation fails, the opening line of the transcript remains visible.
 
-### 0.9.1 — Voice note playback and copying
+## 0.9.1 — Voice note playback and copying
 
 - Play, pause, replay, and seek within the voice note card.
 - Once a transcript is ready, use **Copy** beside the delete button to choose the transcript or recording. Desktop and Android can copy the audio file. The browser offers **Save audio file**.
 
-### 0.9.0 — Live microphone level and inline transcripts
+## 0.9.0 — Live microphone level and inline transcripts
 
 - See the microphone input level while recording in the browser, desktop apps,
   Android chat and Android recorder controls.
 - Read the transcript below its recording. The agent CLI returns completed text
   in `items[].transcription.text`; the same item ID downloads the original audio.
 
-### 0.8.1 — Voice note recovery
+## 0.8.1 — Voice note recovery
 
 - Resume queued Android voice uploads when the app returns to the foreground or
   reconnects. Validate the account and device from the Firebase ID token after
@@ -99,7 +99,7 @@
 - Add padding to the audio card and show a red square in the microphone button
   while recording. Its accessible name is **Stop recording**.
 
-### 0.8.0 — Voice notes
+## 0.8.0 — Voice notes
 
 - Save recorded audio in the conversation, including offline. After upload, a
   separate text note shows transcription progress, then the result or error.
@@ -107,7 +107,7 @@
   recordings for background upload, and the desktop shell supports microphone
   permission for the trusted application window.
 
-### 0.7.4 — Draft, synchronization and attachment recovery
+## 0.7.4 — Draft, synchronization and attachment recovery
 
 - Preserve newer drafts during retries and keep queued chats accessible during realtime updates.
 - Scope message deletion to its conversation, remove empty chats after confirmation, and recover interrupted first-message deletion.
@@ -115,7 +115,7 @@
 - Accept mixed-case attachment media types, schedule ready title jobs fairly, and preserve title attempts during uploads.
 - CLI downloads finish transferring before publishing the file, preserve existing files, and support retrying the same path after interruption. Update the portable CLI by copying the released `skills/multi-device-context` directory.
 
-### 0.7.3 — Desktop sign-in recovery
+## 0.7.3 — Desktop sign-in recovery
 
 - macOS and Windows clear an expired refresh credential when the sign-in
   service rejects it with HTTP 400 or 403 and `invalid_grant`. This fixes the
@@ -129,7 +129,7 @@
   to align the shared Preview catalog. Android behavior is unchanged. Source
   and CI checks do not establish physical installation or update acceptance.
 
-### 0.7.2 — Compact macOS menu bar icon
+## 0.7.2 — Compact macOS menu bar icon
 
 - macOS uses a compact native menu bar icon with Retina representations and
   template rendering for light and dark menu bars.
@@ -138,7 +138,7 @@
 - Source and CI checks are separate from physical macOS appearance,
   installation and update acceptance; physical Mac validation remains pending.
 
-### 0.7.1 — Context origin colors
+## 0.7.1 — Context origin colors
 
 - Saved-chat rows use subtle pastel backgrounds based on the original source
   device, with colors tailored to light and dark themes. Device colors are
@@ -151,7 +151,7 @@
   update corrections remain included. Source and CI checks are
   separate from physical installation, update and radio acceptance.
 
-### 0.7.0 — Pinned saved chats
+## 0.7.0 — Pinned saved chats
 
 - Pin saved chats across the account, show the most recently pinned first, and
   filter the list to pinned chats while preserving search and device access.
@@ -165,7 +165,7 @@
   corrections remain included. Physical installation, update and radio behavior
   require separate acceptance; source and CI checks do not establish those results.
 
-### 0.6.4 — OEM Android APK signing metadata compatibility
+## 0.6.4 — OEM Android APK signing metadata compatibility
 
 - Some OEM frameworks parse an update APK but omit its modern `SigningInfo`.
   The updater now requeries that same canonical file through `GET_SIGNATURES`
@@ -179,7 +179,7 @@
   affected installers need an in-place system-installer bootstrap; a real OEM
   update from the corrected version remains a separate acceptance check.
 
-### 0.6.3 — Android update retries
+## 0.6.3 — Android update retries
 
 - Update checks and downloads release their busy controls when they finish while
   Android is inactive, so a failed download can be retried after returning to the app.

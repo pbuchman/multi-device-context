@@ -1,146 +1,138 @@
+"""Capture the synthetic gallery. See docs/showcase/README.md for the iPad flag."""
+import argparse
 import os
 from pathlib import Path
 from urllib.parse import urlparse
 
 from playwright.sync_api import Route, expect, sync_playwright
 
-
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--ipad", action="store_true", help="Include the iPad view on VITE_MDC_MOBILE=true")
+args = parser.parse_args()
 BASE_URL = os.environ.get(
     "MDC_SHOWCASE_URL", "http://127.0.0.1:4173/e2e.html?showcase=1"
 )
-OUTPUT = Path(
-    os.environ.get(
-        "MDC_SHOWCASE_DIR",
-        Path(__file__).resolve().parents[3] / "docs" / "showcase",
-    )
-)
+base = urlparse(BASE_URL)
+if (base.scheme != "http" or base.hostname not in ("127.0.0.1", "localhost")
+        or base.username is not None or base.path != "/e2e.html"
+        or base.query not in ("showcase", "showcase=1") or base.fragment):
+    raise ValueError("Use the local Vite e2e.html?showcase fixture")
+ORIGIN = f"http://{base.netloc}"
+OUTPUT = Path(os.environ.get("MDC_SHOWCASE_DIR", Path(__file__).resolve().parents[3] / "docs" / "showcase"))
 OUTPUT.mkdir(parents=True, exist_ok=True)
+errors: list[str] = []
 
 
-def add_demo_label(page) -> None:
-    page.add_style_tag(
-        content="""
-        [data-showcase-demo] {
-          position: fixed;
-          right: 18px;
-          bottom: 16px;
-          z-index: 10000;
-          padding: 7px 11px;
-          border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
-          border-radius: 999px;
-          background: color-mix(in srgb, var(--surface) 90%, transparent);
-          box-shadow: 0 6px 24px var(--shadow);
-          color: var(--muted);
-          font: 650 11px/1 system-ui, sans-serif;
-          letter-spacing: .08em;
-          text-transform: uppercase;
-          backdrop-filter: blur(8px);
-        }
-        """
+def local_only(route: Route) -> None:
+    url = route.request.url
+    if url.startswith((ORIGIN + "/", "data:", "blob:")):
+        route.continue_()
+    else:
+        errors.append("Unexpected non-fixture request")
+        route.abort()
+
+
+def check_console(message) -> None:
+    # The dev middleware serves the legacy devices list after a v2 capability probe.
+    if message.location["url"] == ORIGIN + "/__e2e/api/access/v2/devices" and "404" in message.text:
+        return
+    if message.type in ("error", "warning"):
+        errors.append(message.text)
+
+
+def new_page(browser, width, height, *, touch=False, scheme="light"):
+    page = browser.new_page(
+        viewport={"width": width, "height": height},
+        color_scheme=scheme, has_touch=touch, is_mobile=touch,
+        locale="en-US", timezone_id="Europe/Warsaw", reduced_motion="reduce",
+        service_workers="block",
     )
-    page.locator("body").evaluate(
-        "body => { const badge = document.createElement('div'); "
-        "badge.dataset.showcaseDemo = ''; badge.textContent = 'Demo data'; "
-        "body.appendChild(badge); }"
-    )
+    page.route("**/*", local_only)
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("console", check_console)
+    page.clock.set_fixed_time("2026-09-24T18:07:00+02:00")
+    return page
+
+
+def capture(page, name, *, full_page=False):
+    expect(page.locator("vite-error-overlay")).to_have_count(0)
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    page.evaluate("document.fonts.ready")
+    page.mouse.move(0, 0)
+    assert not errors, errors
+    page.screenshot(path=OUTPUT / f"{name}.png", full_page=full_page, animations="disabled", caret="hide")
 
 
 with sync_playwright() as playwright:
-    browser = playwright.chromium.launch(headless=True)
-    context = browser.new_context(
-        viewport={"width": 1440, "height": 900},
-        color_scheme="light",
-        locale="en-US",
-        timezone_id="Europe/Warsaw",
-    )
-    blocked_requests: list[str] = []
-
-    def local_only(route: Route) -> None:
-        parsed = urlparse(route.request.url)
-        if parsed.scheme in ("data", "blob") or parsed.hostname in (
-            "127.0.0.1",
-            "localhost",
-        ):
-            route.continue_()
-        else:
-            blocked_requests.append(route.request.url)
-            route.abort()
-
-    context.route("**/*", local_only)
-    page = context.new_page()
-    errors: list[str] = []
-    page.on("pageerror", lambda error: errors.append(str(error)))
-    page.on(
-        "console",
-        lambda message: errors.append(message.text)
-        if message.type in ("error", "warning")
-        else None,
-    )
-    page.goto(BASE_URL, wait_until="networkidle")
-    assert page.title() == "Contexts · UI test"
-    page.get_by_role("heading", name="New chat").wait_for()
+    browser = playwright.chromium.launch(channel=os.getenv("MDC_SHOWCASE_CHANNEL"))
+    page = new_page(browser, 1200, 900)
+    page.goto(BASE_URL + "&deviceColors&voice", wait_until="networkidle")
+    expect(page).to_have_title("Contexts · UI test")
     expect(page.get_by_text("Alex Demo", exact=True)).to_be_visible()
     expect(page.get_by_text("alex@example.com", exact=True)).to_be_visible()
-    assert not page.locator("vite-error-overlay").count()
-    add_demo_label(page)
-
     page.get_by_role("button", name="Project notes", exact=True).click()
-    page.get_by_role("heading", name="Project notes", exact=True).wait_for()
+    expect(page.get_by_role("heading", name="Project notes", exact=True)).to_be_visible()
     expect(page.get_by_text("Synced", exact=True)).to_be_visible()
-    expect(page.get_by_text("Handoff checklist", exact=False)).to_be_visible()
-    expect(page.get_by_text("https://docs.example.com/project-brief", exact=True)).to_be_visible()
-    page.screenshot(
-        path=str(OUTPUT / "hero-desktop.png"),
-        full_page=False,
-        animations="disabled",
-    )
+    expect(page.get_by_text("Handoff checklist")).to_be_in_viewport(ratio=1)
+    expect(page.get_by_title("project-brief.pdf", exact=True)).to_be_in_viewport(ratio=1)
+    capture(page, "hero-desktop")
 
-    page.set_viewport_size({"width": 390, "height": 844})
-    page.get_by_role("button", name="Open chats menu").click()
-    page.get_by_role("button", name="Weekend trip", exact=True).click()
-    page.get_by_role("heading", name="Weekend trip", exact=True).wait_for()
-    expect(page.get_by_text("Train leaves", exact=False)).to_be_visible()
-    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-    page.screenshot(
-        path=str(OUTPUT / "mobile-weekend-trip.png"),
-        full_page=False,
-        animations="disabled",
-    )
-
-    page.set_viewport_size({"width": 1440, "height": 900})
     page.get_by_role("button", name="Design references", exact=True).click()
-    image = page.get_by_role("button", name="Open image calm-workspace-board.png")
-    image.wait_for()
-    image.click()
-    preview = page.get_by_role(
-        "dialog", name="Image preview: calm-workspace-board.png"
-    )
+    page.get_by_role("button", name="Open image calm-workspace-board.png").click()
+    preview = page.get_by_role("dialog", name="Image preview: calm-workspace-board.png")
     expect(preview).to_be_visible()
-    expect(preview.get_by_role("img", name="calm-workspace-board.png")).to_be_visible()
-    page.screenshot(
-        path=str(OUTPUT / "image-preview.png"),
-        full_page=False,
-        animations="disabled",
-    )
+    preview.get_by_role("img", name="calm-workspace-board.png").evaluate("img => img.decode()")
+    capture(page, "image-preview")
     page.keyboard.press("Escape")
 
     page.get_by_role("button", name="Open settings").click()
     page.get_by_role("combobox", name="Theme").select_option("dark")
     page.get_by_role("button", name="Close dialog").click()
-    search = page.get_by_label("Search chat titles")
-    search.fill("design")
+    page.get_by_label("Search chat titles").fill("design")
     expect(page.get_by_role("button", name="Design references", exact=True)).to_be_visible()
     expect(page.get_by_role("button", name="Project notes", exact=True)).to_have_count(0)
-    assert page.locator("html").get_attribute("data-theme") == "dark"
-    page.screenshot(
-        path=str(OUTPUT / "dark-search.png"),
-        full_page=False,
-        animations="disabled",
-    )
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+    capture(page, "dark-search")
 
-    assert not blocked_requests, blocked_requests
+    page = new_page(browser, 390, 844, touch=True)
+    page.goto(BASE_URL + "&voice&android", wait_until="networkidle")
+    page.get_by_role("button", name="Open chats menu").tap()
+    page.get_by_role("button", name="Weekend trip", exact=True).tap()
+    expect(page.get_by_role("heading", name="Weekend trip", exact=True)).to_be_visible()
+    expect(page.get_by_text("Train leaves")).to_be_in_viewport(ratio=1)
+    expect(page.get_by_title("weekend-packing-list.txt", exact=True)).to_be_in_viewport(ratio=1)
+    capture(page, "mobile-weekend-trip")
+
+    page = new_page(browser, 390, 844, touch=True, scheme="dark")
+    page.goto(BASE_URL + "&voice&android&shortcut", wait_until="networkidle")
+    page.context.set_offline(True)
+    page.evaluate("window.mdcVoiceTest.savedShortcut()")
+    expect(page.get_by_text("Offline", exact=True)).to_be_visible()
+    expect(page.locator("[data-saved-highlight] .voice-player-time")).to_have_text("0:18")
+    capture(page, "mobile-offline")
+
+    # device_names.py can leave renamed devices in the shared dev middleware.
+    page = new_page(browser, 960, 900)
+    page.goto(ORIGIN + "/e2e.html?deviceNames", wait_until="networkidle")
+    page.evaluate("window.mdcDeviceTest.reset()")
+    page.goto(ORIGIN + "/e2e.html?deviceNames&access", wait_until="networkidle")
+    expect(page.get_by_text("Synthetic fixture · no real account")).to_be_visible()
+    for device in ("Dell Pro", "MacBook Pro", "Chrome on Android"):
+        expect(page.get_by_role("heading", name=device, exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Create key")).to_be_disabled()
+    capture(page, "device-access", full_page=True)
+
+    if args.ipad:
+        from ipad_voice import BRIDGE
+
+        page = new_page(browser, 1080, 810, touch=True)
+        page.add_init_script(BRIDGE)
+        page.goto(ORIGIN + "/", wait_until="networkidle")
+        page.get_by_role("button", name="Weekend trip", exact=True).click()
+        expect(page.locator(".transcription-text")).to_be_in_viewport(ratio=1)
+        capture(page, "voice-notes")
+
     assert not errors, errors
-    context.close()
     browser.close()
 
 print(f"PASS {BASE_URL}; showcase screenshots={OUTPUT}")
