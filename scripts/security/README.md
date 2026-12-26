@@ -9,12 +9,12 @@ checked-in pnpm patches. Tests verify every affected lockfile snapshot and
 reference uses its pinned patch. Frozen installs verify patch integrity.
 
 When updating an existing checkout to this patch with pnpm 10.29.3, a normal
-incremental install can link a Picomatch directory before applying the patch.
+incremental install can link a dependency directory before applying the patch.
 Use a clean checkout or run `pnpm install --force --frozen-lockfile`, then run
 `pnpm test:security` to verify the code loaded by PM2 and the build tools.
 
 - [GHSA-ch52-4w7c-c8xp](https://github.com/advisories/GHSA-ch52-4w7c-c8xp):
-  `http-cache-semantics@4.2.0` comes through Electron build tooling. The patch
+  `http-cache-semantics@4.3.0` comes through Electron build tooling. The patch
   requires revalidation for zero-lifetime entries before considering `max-stale`,
   preventing security restrictions on cached cookies/private responses from
   being bypassed. This conservatively also revalidates ordinary zero-lifetime

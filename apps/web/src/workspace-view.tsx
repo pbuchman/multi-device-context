@@ -99,7 +99,7 @@ export function ChatSidebar({ elementRef, compact, open, contexts, origins = EMP
         <ContextOptionsButton context={context} sourceLabel={contextSourceLabel(context, origins)} blocked={blocked} onOptions={onOptions} />
       </div>) : <p className="no-results">No chats match this title. Clear your search to see all chats.</p>}</nav>
     </div>
-    <div className="sidebar-footer"><Command intent="account" onClick={onSettings} disabled={blocked}><AccountAvatar name={name} avatarUrl={avatarUrl} /><span className="account-details"><span className="voice-sr-only">Open settings</span><span title={name}>{name}</span>{email === null ? null : <small title={email}>{email ?? "Account details unavailable"}</small>}</span><WorkspaceIcon name="settings" /></Command></div>
+    <div className="sidebar-footer"><Command intent="account" onClick={onSettings} disabled={blocked}><AccountAvatar name={name} avatarUrl={avatarUrl} /><span className="account-details"><span className="voice-sr-only">Open settings</span>{" "}<span title={name}>{name}</span>{" "}{email === null ? null : <small title={email}>{email ?? "Account details unavailable"}</small>}</span><WorkspaceIcon name="settings" /></Command></div>
   </aside>;
 }
 

@@ -84,7 +84,7 @@ test('PM2 file watching and Vitest glob discovery use the installed matchers', (
 test('every audit exception has exact reviewed versions and patched lockfile references', () => {
   const cwd = fileURLToPath(new URL('../../', import.meta.url));
   assert.deepEqual(verifyPatchedAdvisories(cwd), new Map([
-    ['GHSA-ch52-4w7c-c8xp', new Set(['4.2.0'])],
+    ['GHSA-ch52-4w7c-c8xp', new Set(['4.3.0'])],
     ['GHSA-fc5q-39xc-vjpf', new Set(['2.3.2', '4.0.7'])],
   ]));
 });

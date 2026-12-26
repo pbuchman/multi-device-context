@@ -5,7 +5,7 @@ import path from 'node:path';
 import { parse } from 'yaml';
 
 export const patchedAdvisories = {
-  'GHSA-ch52-4w7c-c8xp': { name: 'http-cache-semantics', overrides: { 'http-cache-semantics': '4.2.0' } },
+  'GHSA-ch52-4w7c-c8xp': { name: 'http-cache-semantics', overrides: { 'http-cache-semantics': '4.3.0' } },
   'GHSA-fc5q-39xc-vjpf': { name: 'picomatch', overrides: { 'picomatch@2': '2.3.2', 'picomatch@4': '4.0.7' } },
 };
 
