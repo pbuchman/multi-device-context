@@ -1,3 +1,4 @@
+import { Command } from "./material.js";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { Id } from "@mdc/contracts";
 import { itemKey, type ItemRecord } from "./model.js";
@@ -71,12 +72,12 @@ export function VoiceRecorderStatus({ state, onRetry, onDiscard, cancel, target,
       <span role="status">{label}</span>
       {state.phase === "recording" && state.itemId && meter ? <VoiceRecorderMeter key={state.itemId} itemId={state.itemId} {...meter} /> : null}
       {state.phase === "recording" && state.createdAt ? <time aria-hidden="true">{formatAudioTime(elapsed)}</time> : null}
-      {state.phase === "recording" && cancel ? <button className="voice-action" type="button" aria-haspopup="dialog" disabled={cancel.disabled} onClick={event => cancel.open(event.currentTarget)}>Cancel recording</button> : null}
-      {target ? <button className="voice-action" type="button" onClick={target.open}>Go to {target.title}</button> : null}
+      {state.phase === "recording" && cancel ? <Command intent="inline" aria-haspopup="dialog" disabled={cancel.disabled} onClick={event => cancel.open(event.currentTarget)}>Cancel recording</Command> : null}
+      {target ? <Command intent="inline" onClick={target.open}>Go to {target.title}</Command> : null}
     </div>
     {state.error ? <div className="voice-recorder-error">
       <span role="alert">{state.error}</span>
-      {state.phase === "failed" ? <><button type="button" onClick={onRetry}>Retry saving</button>{onDiscard ? <button type="button" onClick={onDiscard}>Discard recording</button> : null}</> : null}
+      {state.phase === "failed" ? <><Command onClick={onRetry}>Retry saving</Command>{onDiscard ? <Command onClick={onDiscard}>Discard recording</Command> : null}</> : null}
     </div> : null}
   </>;
 }
@@ -229,13 +230,13 @@ function VoicePlayer({ label, load, disabled, type, savedDuration }: PlaybackPro
         setPosition(emptyPosition);
         setPhase("error");
       }} />
-    <button className="voice-player-toggle" type="button" aria-label={controlLabel} aria-describedby={showDurationOnly ? durationDescription : undefined}
+    <Command intent="play" aria-label={controlLabel} aria-describedby={showDurationOnly ? durationDescription : undefined}
       aria-disabled={loading || undefined} disabled={disabled}
       onClick={() => { if (!loading) void togglePlayback(); }}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         {playbackIcons[failed ? "ended" : phase]}
       </svg>
-    </button>
+    </Command>
     <div className="voice-player-rail">
       <input type="range" min={0} max={duration || 1} step="any" value={playhead} style={progressStyle}
         aria-label="Playback position" aria-valuetext={duration && !failed ? positionLabel : "Duration unavailable"}

@@ -1,11 +1,11 @@
 .voice-item .voice-item-actions {
-  gap: 4px;
+  gap: var(--related);
   padding-inline-start: 4px;
 }
 
 .voice-item-actions .item-meta {
   display: flex;
-  gap: 4px;
+  gap: var(--related);
 }
 
 .voice-item-device {
@@ -26,23 +26,23 @@
 }
 
 .voice-item-tools .icon-button {
-  min-width: 44px;
-  width: 44px;
-  min-height: 44px;
-  height: 44px;
-  border-radius: 9px;
+  min-width: var(--target);
+  width: 48px;
+  min-height: var(--target);
+  height: 48px;
+  border-radius: var(--field);
 }
 
 .voice-copy-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 44px;
-  min-width: 44px;
+  min-height: var(--target);
+  min-width: var(--target);
   gap: 7px;
   padding: 0 10px;
-  border-radius: 9px;
-  font-size: 13px;
+  border-radius: var(--field);
+  font-size: var(--size-small);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -59,7 +59,9 @@
 }
 
 @media (max-width: 839px), (pointer: coarse) {
-  .voice-item-tools .voice-item-delete { display: none; }
+  .voice-item-tools .voice-item-delete {
+    display: none;
+  }
 }
 
 .voice-copy-menu {
@@ -70,7 +72,7 @@
   overscroll-behavior: contain;
   padding: 5px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--field);
   background: var(--surface);
   color: var(--ink);
   box-shadow: 0 8px 24px var(--shadow);
@@ -81,17 +83,31 @@
   align-items: center;
   gap: 11px;
   width: 100%;
-  min-height: 44px;
+  min-height: var(--target);
   padding: 8px 11px;
-  border-radius: 7px;
+  border-radius: var(--field);
   text-align: left;
-  font-size: 14px;
+  font-size: var(--size-small);
   overflow-wrap: anywhere;
 }
 
 .voice-copy-menu button:not([aria-disabled="true"]):hover,
-.voice-copy-menu button:focus-visible { background: var(--hover); }
-.voice-copy-menu button:focus-visible { outline-offset: -2px; }
-.voice-copy-menu button[aria-disabled="true"] { color: var(--muted); cursor: default; }
-.voice-copy-menu small { display: block; margin-top: 2px; font-size: 11px; }
-.voice-copy-menu .workspace-icon { width: 17px; height: 17px; }
+.voice-copy-menu button:focus-visible {
+  background: var(--hover);
+}
+.voice-copy-menu button:focus-visible {
+  outline-offset: -2px;
+}
+.voice-copy-menu button[aria-disabled="true"] {
+  color: var(--muted);
+  cursor: default;
+}
+.voice-copy-menu small {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--size-support);
+}
+.voice-copy-menu .workspace-icon {
+  width: 17px;
+  height: 17px;
+}

@@ -1,3 +1,4 @@
+import { Command } from "./material.js";
 import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import "./voice-copy-menu.css";
@@ -97,7 +98,7 @@ export function VoiceCopyMenu({ id, trigger, initialFocus, options, onClose }: {
     }}>
     {options.map(({ label, icon, action, disabledReason }, index) => {
       const descriptionId = `${id}-description-${index}`;
-      return <button key={label} type="button" role="menuitem" tabIndex={-1} aria-label={label}
+      return <Command intent="menu" key={label} role="menuitem" tabIndex={-1} aria-label={label}
         aria-disabled={!action || undefined} aria-describedby={disabledReason ? descriptionId : undefined}
         onClick={() => {
           if (!action) return;
@@ -105,7 +106,7 @@ export function VoiceCopyMenu({ id, trigger, initialFocus, options, onClose }: {
           action();
         }}>
         {icon}<span>{label}{disabledReason ? <small id={descriptionId}>{disabledReason}</small> : null}</span>
-      </button>;
+      </Command>;
     })}
   </div>, document.body);
 }

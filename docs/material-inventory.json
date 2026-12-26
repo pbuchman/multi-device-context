@@ -1,0 +1,922 @@
+{
+  "scope": "Paths are relative to apps/. Shared React owners serve browser, Electron and Capacitor clients as enabled by their platform. Ios* owners are iPad only. Native system dialogs, pickers and provider pages retain platform controls.",
+  "evidence": "Each journey names a regression test for the interaction or its boundary. This map does not assert device or visual acceptance.",
+  "sources": {
+    "web/src/main.tsx": [
+      {
+        "id": "entry",
+        "template": "App",
+        "entry": "/ or /access in hosted index, Electron or a bundled WebView",
+        "states": "Workspace, administration or native iPad gate",
+        "recovery": "Route native iPad before consulting hosted identity.",
+        "test": "web/src/ios-app-routing.ui.test.tsx",
+        "journey": "uses the credential-free native gate even if an iPad WebView reaches the hosted access path"
+      }
+    ],
+    "web/src/App.tsx": [
+      {
+        "id": "gate",
+        "template": "WorkspaceApp",
+        "entry": "/ or an incoming context link",
+        "states": "Connecting, Google login, failed configuration or sign-in, ready",
+        "recovery": "Retry startup. Preserve only a validated return target.",
+        "test": "web/src/auth-navigation.ui.test.ts",
+        "journey": "preserves a context link through Google redirect"
+      },
+      {
+        "id": "workspace",
+        "template": "AccountWorkspace",
+        "entry": "Sign in or resume with a valid installation",
+        "states": "New, selected or missing chat, incoming shares, stale or offline timeline, sync or access failure",
+        "recovery": "Retry the failed stream. Fence writes during policy changes. Restore drafts by ID.",
+        "test": "web/src/App.sync.test.tsx",
+        "journey": "retries Android cloud catch-up from the banner before allowing queued publishing"
+      },
+      {
+        "id": "drop",
+        "template": "AccountWorkspace",
+        "entry": "Drop files onto an open chat",
+        "states": "Hover, invalid type, target changed, confirmation",
+        "recovery": "Reject a stale destination. Cancel without publishing.",
+        "test": "web/src/compact.ui.test.tsx",
+        "journey": "discards files if the chat changes while the drop is being read"
+      },
+      {
+        "id": "panel:context",
+        "template": "WorkspaceDialog",
+        "entry": "Chat options or touch row menu",
+        "states": "Saved or local title, source, pin state, copy link, desktop handoff, delete",
+        "recovery": "Hide unsupported links and pin actions. Close to the same selection.",
+        "test": "web/src/pinning.ui.test.tsx",
+        "journey": "hides pin for local and unacknowledged chats and offers current pin/unpin in the touch dialog"
+      },
+      {
+        "id": "panel:rename",
+        "template": "WorkspaceDialog",
+        "entry": "Chat menu → Rename",
+        "states": "Unchanged, blank, edited, saving, rejected",
+        "recovery": "Keep the target ID. Cancel the form or retry a valid title.",
+        "test": "web/src/App.ui.test.tsx",
+        "journey": "does not apply an interrupted rename to an incoming context"
+      },
+      {
+        "id": "panel:delete-context",
+        "template": "WorkspaceDialog",
+        "entry": "Chat menu or desktop Delete chat",
+        "states": "Local or saved, confirming, pending, denied, failed, removed",
+        "recovery": "Cancel without writing. Retry the failed deletion. Return to a fresh chat after removal of the selection.",
+        "test": "web/src/App.ui.test.tsx",
+        "journey": "R4: Retry repeats the failed deletion instead of only draining shares"
+      },
+      {
+        "id": "panel:item",
+        "template": "WorkspaceDialog",
+        "entry": "Message options",
+        "states": "Text, code, file, voice, blocked actions",
+        "recovery": "Copy, save or share only where supported. Close back to the timeline.",
+        "test": "web/src/App.ui.test.tsx",
+        "journey": "shows explicit Android paste, send, settings, and attachment share controls"
+      },
+      {
+        "id": "panel:delete-item",
+        "template": "WorkspaceDialog",
+        "entry": "Delete beside a message or in Message options",
+        "states": "Confirm, queue, fail, final message removed",
+        "recovery": "Keep other items intact. Retry the original deletion.",
+        "test": "web/src/App.ui.test.tsx",
+        "journey": "requests empty-context cleanup only when deleting the final visible message"
+      },
+      {
+        "id": "panel:clipboard",
+        "template": "WorkspaceDialog",
+        "entry": "Paste binary content or drop files",
+        "states": "Captured contents and destination, submitting, target lost",
+        "recovery": "Cancel preserves typed draft. Suppress repeated or composing Enter.",
+        "test": "web/src/compact.ui.test.tsx",
+        "journey": "ignores composing/repeated Enter and prevents duplicate file confirmation"
+      },
+      {
+        "id": "panel:add",
+        "template": "WorkspaceDialog",
+        "entry": "Add files or code",
+        "states": "File picker, cancelled selection, code toggle",
+        "recovery": "Return to the captured chat. The file picker sends the chosen files directly.",
+        "test": "web/src/compact.ui.test.tsx",
+        "journey": "retains a picker result delivered before Android resume and sends it once to the captured chat"
+      },
+      {
+        "id": "panel:voice-intro",
+        "template": "WorkspaceDialog",
+        "entry": "First use of Record voice note",
+        "states": "Privacy notice, cancel, continue, microphone denied",
+        "recovery": "Request permission only on Continue. Leave the draft untouched on refusal.",
+        "test": "web/e2e/voice_notes.py",
+        "journey": "check_compact_voice_layout"
+      },
+      {
+        "id": "panel:voice-cancel",
+        "template": "WorkspaceDialog",
+        "entry": "Cancel recording",
+        "states": "Keep, discard, concurrent native stop",
+        "recovery": "Dismiss continues capture. Discard only the active recording.",
+        "test": "web/src/voice-workspace.ui.test.tsx",
+        "journey": "dismisses the discard confirmation when an external Android stop saves the take first"
+      },
+      {
+        "id": "panel:dictionary",
+        "template": "WorkspaceDialog",
+        "entry": "Settings → My voice dictionary",
+        "states": "Own access, offline, editing, removing",
+        "recovery": "Close to the workspace. Do not fetch private entries without permission.",
+        "test": "web/src/voice-dictionary.ui.test.tsx",
+        "journey": "shows the access explanation without asking for private words in own-context mode"
+      },
+      {
+        "id": "panel:settings",
+        "template": "WorkspaceDialog",
+        "entry": "Account footer → Settings",
+        "states": "Profile, device name, updates, theme, startup, AI titles, hands-free setup, access management, sign out",
+        "recovery": "Reopen to reload a failed setting. Android Back closes the surface and preserves the draft.",
+        "test": "web/src/App.sync.test.tsx",
+        "journey": "consumes native Back only while Settings is open and preserves the draft"
+      },
+      {
+        "id": "panel:signout",
+        "template": "WorkspaceDialog",
+        "entry": "Settings → Sign out",
+        "states": "Counting, changed inventory, retry, confirm, cleanup",
+        "recovery": "Cancel before commitment. Review changed counts. Resume incomplete sign-out without repeating cleanup.",
+        "test": "web/src/compact.ui.test.tsx",
+        "journey": "shows updated counts and lets the user cancel when the native sign-out review changes"
+      }
+    ],
+    "web/src/workspace-view.tsx": [
+      {
+        "id": "chat-list",
+        "template": "ChatSidebar",
+        "entry": "Persistent sidebar or Open chats menu",
+        "states": "Search, empty, local, unread, pinned, refreshing, offline",
+        "recovery": "Clear search or refresh. Preserve selected ID and unsent drafts on reorder.",
+        "test": "web/src/pinning.ui.test.tsx",
+        "journey": "uses current remote state in open keyboard menus and preserves active chat, composer cursor and unread state on remote reorders"
+      },
+      {
+        "id": "origin",
+        "template": "ContextOptionsButton",
+        "entry": "Chat ellipsis hover or keyboard focus",
+        "states": "Known origin, unavailable metadata",
+        "recovery": "Keep unknown origins neutral. Leave or dismiss the tooltip.",
+        "test": "web/src/context-colors.ui.test.tsx",
+        "journey": "shows only titles and existing indicators at rest and identifies a source only through the ellipsis"
+      },
+      {
+        "id": "top-bar",
+        "template": "ChatTopbar",
+        "entry": "Active workspace header",
+        "states": "New or selected chat, refreshing, cached, syncing, offline",
+        "recovery": "Keep selection on manual refresh. Report failures in the banner.",
+        "test": "web/src/App.sync.test.tsx",
+        "journey": "manual refresh suppresses realtime new-context auto selection"
+      },
+      {
+        "id": "message",
+        "template": "ChatMessage",
+        "entry": "Select chat and scroll timeline",
+        "states": "Text, link, code, attachment, voice, pending or failed publish",
+        "recovery": "Return to the saved anchor. Retry just the failed message.",
+        "test": "web/src/message-feedback.ui.test.tsx",
+        "journey": "keeps independent text and file failures across reload and retries only the chosen message"
+      },
+      {
+        "id": "composer",
+        "template": "ChatComposer",
+        "entry": "Message to yourself",
+        "states": "Text, code, paste, voice, waiting for durable write",
+        "recovery": "Keep per-chat drafts and suppress duplicate sends. Preserve IME input.",
+        "test": "web/src/compact.ui.test.tsx",
+        "journey": "does not enqueue the same typed draft twice while its durable write is pending"
+      }
+    ],
+    "web/src/workspace-overlay.tsx": [
+      {
+        "id": "dialog",
+        "template": "WorkspaceDialog",
+        "entry": "Workspace command opens a panel",
+        "states": "Desktop dialog, compact sheet, busy, inline error",
+        "recovery": "Trap Tab in the top layer. Dismiss when allowed and restore the trigger.",
+        "test": "web/src/compact.ui.test.tsx",
+        "journey": "keeps Enter on Cancel as cancellation instead of sending attachments"
+      }
+    ],
+    "web/src/sidebar-resize.tsx": [
+      {
+        "id": "resize",
+        "template": "SidebarResize",
+        "entry": "Wide sidebar separator",
+        "states": "Pointer drag, keyboard bounds, compact mode, storage denied",
+        "recovery": "Restore the last completed width on cancellation.",
+        "test": "web/src/sidebar-resize.test.tsx",
+        "journey": "persists only completed drags and restores the preference on cancellation"
+      }
+    ],
+    "web/src/chat-context-menu.tsx": [
+      {
+        "id": "chat-menu",
+        "template": "ChatContextMenu",
+        "entry": "Right click, keyboard or row options",
+        "states": "Rename, pin, copy link, delete, offline or local restrictions",
+        "recovery": "Escape restores focus. Close on target loss. Forward to the selected command.",
+        "test": "web/src/chat-context-menu.test.tsx",
+        "journey": "hides copy for unsent chats and restores focus on Escape or outside pointer down"
+      }
+    ],
+    "web/src/media.tsx": [
+      {
+        "id": "attachment",
+        "template": "AttachmentPreview",
+        "entry": "Incoming attachment in a message",
+        "states": "Loading, audio or image preview, unsupported file, failure",
+        "recovery": "Keep file metadata. Do not expose bytes after access changes.",
+        "test": "web/src/media-regression.ui.test.tsx",
+        "journey": "does not copy an image when access changes during image decoding"
+      },
+      {
+        "id": "image",
+        "template": "ImageOverlay",
+        "entry": "Open image thumbnail",
+        "states": "Enlarged image, copy, error",
+        "recovery": "Escape closes the preview after the image menu. Return to the opener.",
+        "test": "web/src/image-preview.ui.test.tsx",
+        "journey": "opens an image inside the application and closes it with Escape"
+      },
+      {
+        "id": "image-menu",
+        "template": "ImageContextMenu",
+        "entry": "Right-click image in card or preview",
+        "states": "Copy, dismiss",
+        "recovery": "Close the menu before the preview.",
+        "test": "web/src/image-preview.ui.test.tsx",
+        "journey": "closes the image menu before closing the enlarged image with Escape"
+      }
+    ],
+    "web/src/copy-feedback.tsx": [
+      {
+        "id": "copy-status",
+        "template": "CopyError",
+        "entry": "Copy message, transcript, file or image",
+        "states": "Success announcement or inline failure",
+        "recovery": "Keep the initiating control available for retry.",
+        "test": "web/src/message-feedback.ui.test.tsx",
+        "journey": "reports clipboard failure and success by the initiating control and leaves it usable"
+      }
+    ],
+    "web/src/voice-view.tsx": [
+      {
+        "id": "recorder",
+        "template": "VoiceRecorderStatus",
+        "entry": "Start microphone from composer",
+        "states": "Starting, recording, live or reduced-motion levels, blocked notification, saving, failed",
+        "recovery": "Open notification settings when available. Retry saving or discard the current take.",
+        "test": "web/src/voice-workspace.ui.test.tsx",
+        "journey": "updates the inline waveform only for the active Android recording"
+      },
+      {
+        "id": "player",
+        "template": "VoicePlayback",
+        "entry": "Play a voice attachment",
+        "states": "Unloaded, loading, playing, paused, seeking, ended, error",
+        "recovery": "Retry failed media. Stop playback when recording starts or the user leaves.",
+        "test": "web/src/voice-player.ui.test.tsx",
+        "journey": "retries a failed download and uses the existing source when play is rejected"
+      }
+    ],
+    "web/src/voice-copy-menu.tsx": [
+      {
+        "id": "voice-copy",
+        "template": "VoiceCopyMenu",
+        "entry": "Copy on a transcribed voice note",
+        "states": "Audio, transcript, platform restriction",
+        "recovery": "Explain an unavailable copy action. Offer Save when supported. Escape returns to trigger.",
+        "test": "web/src/voice-copy.ui.test.tsx",
+        "journey": "keeps the web copy reason in keyboard navigation and lets users save the original audio"
+      }
+    ],
+    "web/src/voice-dictionary.tsx": [
+      {
+        "id": "entries",
+        "template": "VoiceDictionaryPanel",
+        "entry": "Dictionary panel on any supported client",
+        "states": "Loading, empty, no match, paging, denied, offline, read failure",
+        "recovery": "Reconnect or reload. Clear search for the full list.",
+        "test": "web/src/voice-dictionary.ui.test.tsx",
+        "journey": "shows the access explanation without asking for private words in own-context mode"
+      },
+      {
+        "id": "entry-edit",
+        "template": "VoiceDictionaryPanel",
+        "entry": "Add, Edit or Remove dictionary entry",
+        "states": "Validation, duplicate, confirmation, saving, revision conflict, success",
+        "recovery": "Preserve edits on conflict. Review fresh entries before retrying. Cancel returns to search.",
+        "test": "web/src/voice-dictionary.ui.test.tsx",
+        "journey": "finds an entry beyond the initial page and preserves the edit through a stale revision"
+      }
+    ],
+    "web/src/account-avatar.tsx": [
+      {
+        "id": "avatar",
+        "template": "AccountAvatar",
+        "entry": "Account footer or profile",
+        "states": "Image, missing image, load error",
+        "recovery": "Fall back to the account initial. Keep the visible name separate.",
+        "test": "web/src/App.ui.test.tsx",
+        "journey": "updates account details in the footer and settings when the session profile arrives"
+      }
+    ],
+    "web/src/account-details.tsx": [
+      {
+        "id": "profile",
+        "template": "AccountDetails",
+        "entry": "Settings profile",
+        "states": "Loading, ready, unavailable, diagnostic, cooldown",
+        "recovery": "Refresh account details without signing out.",
+        "test": "web/src/account-details.test.tsx",
+        "journey": "shows the failure and retries without a logout or a page reload"
+      }
+    ],
+    "web/src/device-name-editor.tsx": [
+      {
+        "id": "name",
+        "template": "DeviceNameEditor",
+        "entry": "Settings or /access → Rename device",
+        "states": "Read, edit, invalid, saving, failed, persisted",
+        "recovery": "Cancel without saving or retry. Display the returned name.",
+        "test": "web/src/device-name.ui.test.tsx",
+        "journey": "validates names, cancels without saving, and retries a failed save"
+      }
+    ],
+    "web/src/signout-view.tsx": [
+      {
+        "id": "revoked",
+        "template": "RevokedLocalSignOut",
+        "entry": "Sign out on this device after revoked access",
+        "states": "Checking, pending counts, obsolete summary, locked failure",
+        "recovery": "Reconfirm changed work. Retry incomplete sign-out under the existing lock.",
+        "test": "web/src/account-signout.test.ts",
+        "journey": "keeps web drafts and outbox on auth failure without resuming an invalid session, then retries",
+        "coverage": "Coordinator test. Exercise revoked gate separately."
+      }
+    ],
+    "web/src/update-ui.tsx": [
+      {
+        "id": "notice",
+        "template": "HostedUpdateNotice",
+        "entry": "New hosted build or native update",
+        "states": "Available, downloading, ready, reload or install error",
+        "recovery": "Keep retry visible. Flush drafts before hosted reload.",
+        "test": "web/src/App.ui.test.tsx",
+        "journey": "flushes the active draft before reloading a newer hosted UI"
+      },
+      {
+        "id": "updates",
+        "template": "UpdateSettings",
+        "entry": "Settings → Updates",
+        "states": "Checking, current, available, downloading, ready, error",
+        "recovery": "Retry the failed step. Require foreground action after background download.",
+        "test": "web/src/update-ui.test.tsx",
+        "journey": "requires a new foreground action to install an Android download completed in the background"
+      }
+    ],
+    "web/src/AccessPage.tsx": [
+      {
+        "id": "access-login",
+        "template": "AccessPage",
+        "entry": "/access or marked browser callback with optional device query",
+        "states": "Connecting, sign in, failure, ready",
+        "recovery": "Retry identity setup without enrolling a workspace. Return to / for chats.",
+        "test": "web/src/access-routing.test.tsx",
+        "journey": "opens administration without constructing a workspace session or installation"
+      },
+      {
+        "id": "register",
+        "template": "AccessPanel",
+        "entry": "First administration sign-in",
+        "states": "Loading, passkey not configured, registering, failed, registered",
+        "recovery": "Retry loading or registration. Refresh before exposing privileged changes.",
+        "test": "web/src/AccessPage.ui.test.tsx",
+        "journey": "offers first registration before it exposes permission-changing controls"
+      },
+      {
+        "id": "devices",
+        "template": "AccessPanel",
+        "entry": "/access?device=<id> with registered passkey",
+        "states": "Empty, selected, own or all contexts, rename, downgrade warning, passkey cancellation",
+        "recovery": "Refresh displayed grants. Cancel downgrade before the challenge. Reconcile by ID and policy version.",
+        "test": "web/src/AccessPage.ui.test.tsx",
+        "journey": "warns about the target device's unsent foreign-context data before downgrade and cancels without requesting a challenge"
+      }
+    ],
+    "web/src/AgentKeys.tsx": [
+      {
+        "id": "keys",
+        "template": "AgentKeys",
+        "entry": "Device access → Agent access",
+        "states": "List, create, one-time copy, Done, revoke confirmation, failure",
+        "recovery": "Cancel revocation without changing keys. Dismiss the secret after copying.",
+        "test": "web/src/AgentKeys.ui.test.tsx",
+        "journey": "shows a created key once and lets the owner revoke it"
+      }
+    ],
+    "web/src/material.tsx": [
+      {
+        "id": "setting",
+        "template": "SettingSwitch",
+        "entry": "Settings → Immediate preference",
+        "states": "On, off, disabled",
+        "recovery": "The owner persists changes or restores the previous value. One named hit area.",
+        "test": "web/src/material.ui.test.tsx",
+        "journey": "applies one immediate change and resets on recreation"
+      }
+    ],
+    "web/src/IosNativeGate.tsx": [
+      {
+        "id": "ipad-entry",
+        "template": "IosNativeGate",
+        "entry": "Bundled iPad launch or foreground recheck",
+        "states": "Working, waiting, unavailable, error, signed out, account switch, reader or workspace ready",
+        "recovery": "Bound session rechecks. Offer Retry without falling back to hosted login.",
+        "test": "web/src/IosNativeGate.ui.test.tsx",
+        "journey": "offers Retry after bounded read-only checks when native sign-in remains in flight"
+      }
+    ],
+    "web/src/IosNativeContextReader.tsx": [
+      {
+        "id": "reader",
+        "template": "IosNativeContextReader",
+        "entry": "Native ready session without workspace capability",
+        "states": "Context list, item list, live refresh, stale, sharing unavailable",
+        "recovery": "Reload via the typed read port. Clear on authority loss. Return to contexts.",
+        "test": "web/src/IosNativeContextReader.ui.test.tsx",
+        "journey": "reloads an invalidated live view only through its typed read and clears on authority loss"
+      }
+    ],
+    "web/src/IosWorkspace.tsx": [
+      {
+        "id": "ipad-shell",
+        "template": "IosWorkspace",
+        "entry": "Ready native workspace",
+        "states": "Loading, account unavailable, connection error, stale, read-only or editable",
+        "recovery": "Reverify the account. Gate editing until the native snapshot admits writes.",
+        "test": "web/src/IosWorkspace.ui.test.tsx",
+        "journey": "keeps editing controls gated until the refreshed native snapshot admits writes"
+      },
+      {
+        "id": "ipad-history",
+        "template": "HistoryControls",
+        "entry": "Older chats or messages",
+        "states": "Bounded history, cursor pages, loading, page error",
+        "recovery": "Return to the latest page. Invalidate old cursors on policy change.",
+        "test": "web/src/IosWorkspace.ui.test.tsx",
+        "journey": "keeps only the selected chat page visible and lets you return to newer pages without leaving an open chat"
+      },
+      {
+        "id": "ipad-composer",
+        "template": "ChatComposer",
+        "entry": "Editable chat",
+        "states": "Local draft, code, uncertain send, recording, interrupted take",
+        "recovery": "Retry an uncertain send using its original identity. Restore drafts by chat.",
+        "test": "web/src/IosWorkspace.ui.test.tsx",
+        "journey": "keeps a native-restored code draft bound to its chat and reuses a send identity after an uncertain acknowledgment"
+      },
+      {
+        "id": "panel:add",
+        "template": "WorkspaceDialog",
+        "entry": "Add files or code",
+        "states": "Files, Photos, drop, paste image, code mode",
+        "recovery": "Stage with a native handle. Discard if cancelled.",
+        "test": "web/src/IosWorkspace.ui.test.tsx",
+        "journey": "stages %s explicitly and discards it if confirmation is cancelled"
+      },
+      {
+        "id": "panel:rename",
+        "template": "WorkspaceDialog",
+        "entry": "Chat menu → Rename",
+        "states": "Original title, changed, busy, stale, failed",
+        "recovery": "Send the expected title and ID. Keep the dialog on failure.",
+        "test": "web/src/chat-menu.ui.test.tsx",
+        "journey": "routes rename and confirmed delete to the menu target",
+        "coverage": "Shared menu test. Verify iPad expected-title handling separately."
+      },
+      {
+        "id": "panel:deleteChat",
+        "template": "WorkspaceDialog",
+        "entry": "Chat menu → Delete chat",
+        "states": "Confirmation, blocked, error, removed",
+        "recovery": "Flush drafts first. Forget the deleted chat only on success.",
+        "test": "web/src/IosWorkspace.ui.test.tsx",
+        "journey": "scopes search to titles and requires explicit confirmation before deleting or leaving the account"
+      },
+      {
+        "id": "panel:deleteItem",
+        "template": "WorkspaceDialog",
+        "entry": "Message options → Delete message",
+        "states": "Confirmation, disabled for a local recording, busy, failed",
+        "recovery": "Cancel returns to the timeline. Refresh after removal.",
+        "test": "web/src/IosWorkspace.ui.test.tsx",
+        "journey": "allows playing local pending audio while holding copy and export until sync",
+        "coverage": "Covers gated item actions. Check deletion on a synced item separately."
+      },
+      {
+        "id": "panel:cancelRecording",
+        "template": "WorkspaceDialog",
+        "entry": "Cancel or discard a recording",
+        "states": "Confirmation, blocked, native cancellation",
+        "recovery": "Keep recording on dismissal. Do not retain a discarded take.",
+        "test": "mobile/ios/SessionCore/Tests/MdcSessionCoreTests/NativeIpadAVFoundationVoiceTests.swift",
+        "journey": "testExplicitDiscardDoesNotOfferRecovery",
+        "coverage": "Native recovery contract."
+      },
+      {
+        "id": "panel:file",
+        "template": "WorkspaceDialog",
+        "entry": "Stage a file, photo, drop or pasted image",
+        "states": "Preview name, size, destination, confirm, failed",
+        "recovery": "Cancel drops staged data. Submit only the captured handle and destination.",
+        "test": "web/src/IosWorkspace.ui.test.tsx",
+        "journey": "requires a destination-bound confirmation for Files and opens native attachment preview"
+      },
+      {
+        "id": "panel:paste",
+        "template": "WorkspaceDialog",
+        "entry": "Paste and send with clipboard text",
+        "states": "Captured text, new chat, uncertain send",
+        "recovery": "Preserve the current draft. Cancel before creating the chat.",
+        "test": "web/src/IosWorkspace.ui.test.tsx",
+        "journey": "keeps Paste and send bound to a new chat for an image and leaves the current draft intact",
+        "coverage": "Image branch covers the destination. Also check plain text."
+      },
+      {
+        "id": "panel:message",
+        "template": "WorkspaceDialog",
+        "entry": "Message options",
+        "states": "Copy content or transcript, preview, export, share, delete, pending audio",
+        "recovery": "Require available native capabilities. Close to the same timeline.",
+        "test": "web/src/IosWorkspace.ui.test.tsx",
+        "journey": "allows playing local pending audio while holding copy and export until sync"
+      },
+      {
+        "id": "panel:dictionary",
+        "template": "WorkspaceDialog",
+        "entry": "Settings → Voice dictionary",
+        "states": "Online editable, own-only, stale or offline",
+        "recovery": "Gate reads and writes by device scope. Reconnect for editing.",
+        "test": "web/src/voice-dictionary.ui.test.tsx",
+        "journey": "shows the access explanation without asking for private words in own-context mode"
+      },
+      {
+        "id": "panel:diagnostics",
+        "template": "WorkspaceDialog",
+        "entry": "Settings → iPad diagnostics",
+        "states": "Build, signing, installation, access, sync, local counts",
+        "recovery": "Close to workspace. Refresh for current state.",
+        "test": "web/src/IosWorkspace.ui.test.tsx",
+        "journey": "reports bounded history and shows the release and installation details in diagnostics"
+      },
+      {
+        "id": "panel:signOut",
+        "template": "WorkspaceDialog",
+        "entry": "Settings → Sign out",
+        "states": "Local counts, blocked during capture, confirm",
+        "recovery": "Cancel or return to native login. Retain local work under this account.",
+        "test": "web/src/IosWorkspace.ui.test.tsx",
+        "journey": "scopes search to titles and requires explicit confirmation before deleting or leaving the account"
+      },
+      {
+        "id": "panel:switchAccount",
+        "template": "WorkspaceDialog",
+        "entry": "Settings → Switch account",
+        "states": "Local counts, blocked during capture, confirm",
+        "recovery": "Clear prior workspace before the native account chooser returns.",
+        "test": "web/src/IosWorkspace.ui.test.tsx",
+        "journey": "clears the workspace immediately on %s and keeps it cleared through a pending session read"
+      },
+      {
+        "id": "panel:settings",
+        "template": "WorkspaceDialog",
+        "entry": "Open settings in iPad sidebar",
+        "states": "Account, device, theme, AI titles, editing access, pending data, diagnostics",
+        "recovery": "Retry pending changes when allowed. Close with selection intact.",
+        "test": "web/src/IosWorkspace.ui.test.tsx",
+        "journey": "shows the Google account in the sidebar and settings and labels the iPad separately"
+      }
+    ],
+    "desktop/resources/recovery.html": [
+      {
+        "id": "recovery",
+        "template": "retry",
+        "entry": "Electron fails to reach the hosted client",
+        "states": "Offline, optional bounded diagnostic, reconnecting, failed",
+        "recovery": "Retry in the same window. Keep queued shares.",
+        "test": "desktop/src/recovery-ui.test.ts",
+        "journey": "keeps a single retry in flight and restores keyboard focus after failure"
+      }
+    ],
+    "desktop/src/main.ts": [
+      {
+        "id": "window",
+        "template": "BrowserWindow",
+        "entry": "Desktop launch or protocol handoff",
+        "states": "Hosted renderer, trusted navigation, offline, retry",
+        "recovery": "Fall back to local recovery on failure. Reject untrusted frames.",
+        "test": "desktop/src/security.test.ts",
+        "journey": "accepts only the trusted top-level HTTPS frame"
+      },
+      {
+        "id": "commands",
+        "template": "refreshApplicationMenu",
+        "entry": "System application menu and keyboard shortcuts",
+        "states": "No subscriber, workspace ready, reload or quit waiting",
+        "recovery": "Wait for renderer acknowledgement before lifecycle completion.",
+        "test": "desktop/src/commands.test.ts",
+        "journey": "routes workspace actions and waits for matching acknowledgement before reload or quit"
+      },
+      {
+        "id": "tray",
+        "template": "refreshTray",
+        "entry": "System tray",
+        "states": "Open, share clipboard, startup, updates, quit, sign-out fence",
+        "recovery": "Do not admit new shares during revocation. Review changed work.",
+        "test": "desktop/src/reviewed-signout.test.ts",
+        "journey": "keeps a late tray share and the old session until reconfirmation, then fences clipboard intake during revocation"
+      },
+      {
+        "id": "microphone",
+        "template": "showMessageBox",
+        "entry": "First desktop microphone use",
+        "states": "OS prompt, allow, cancel, denied",
+        "recovery": "Reject untrusted or unfocused frames. Return to the composer.",
+        "test": "desktop/src/microphone.test.ts",
+        "journey": "allows only the trusted top-level application page"
+      },
+      {
+        "id": "error",
+        "template": "report",
+        "entry": "Native operation fails",
+        "states": "System error dialog with bounded message",
+        "recovery": "Dismiss to retry from the original action.",
+        "test": "desktop/src/commands.test.ts",
+        "journey": "propagates an acknowledged update installer failure to command completion",
+        "coverage": "Command failure boundary. Inspect OS dialog on device."
+      }
+    ],
+    "mobile/android/app/src/main/java/com/multidevicecontext/mobile/MainActivity.kt": [
+      {
+        "id": "launch",
+        "template": "MainActivity",
+        "entry": "Launcher, shared file, context link or saved chat",
+        "states": "Splash, bundled WebView, incoming intent, recreation",
+        "recovery": "Preserve incoming shares. Recheck access after resume.",
+        "test": "mobile/android/app/src/androidTest/java/com/multidevicecontext/mobile/NativeShellTest.kt",
+        "journey": "launchesAndRetainsShareAcrossRecreation",
+        "layouts": [
+          "activity_main"
+        ],
+        "coverage": "BridgeActivity owns the live WebView. activity_main is the retained scaffold layout."
+      }
+    ],
+    "mobile/android/app/src/main/java/com/multidevicecontext/mobile/LocalNetworkAccess.kt": [
+      {
+        "id": "network",
+        "template": "LocalNetworkAccess",
+        "entry": "Android startup",
+        "states": "Local network not required, requested, granted, denied",
+        "recovery": "Retry the permission before fetching runtime configuration.",
+        "test": "mobile/android/app/src/androidTest/java/com/multidevicecontext/mobile/LocalNetworkPermissionTest.kt",
+        "journey": "handlesDenialThenGrantOnAndroid17AndStartsOnAndroid16"
+      }
+    ],
+    "mobile/android/app/src/main/java/com/multidevicecontext/mobile/NativeAuth.kt": [
+      {
+        "id": "auth",
+        "template": "NativeAuth",
+        "entry": "Android Google sign-in",
+        "states": "System browser, cancelled, approved or failed",
+        "recovery": "Return to the gate. Keep the renderer free of native credentials.",
+        "test": "web/src/auth-mobile.test.ts",
+        "journey": "restores Android through native auth and uses Firebase memory persistence",
+        "coverage": "Bridge contract."
+      }
+    ],
+    "mobile/android/app/src/main/java/com/multidevicecontext/mobile/VoiceLauncherActivity.kt": [
+      {
+        "id": "launcher",
+        "template": "VoiceLauncherActivity",
+        "entry": "Voice launcher, notification or hands-free setup",
+        "states": "Idle, microphone permission, record, meter, save, error, pinned shortcut and signature-gated DUDU controls",
+        "recovery": "Grant permission or return to MDC. Stop only the current capture.",
+        "test": "mobile/android/app/src/androidTest/java/com/multidevicecontext/mobile/VoiceCaptureTest.kt",
+        "journey": "launcherMeterHidesInTheBackgroundAndReturnsToTheSameRecording",
+        "layouts": [
+          "activity_voice_launcher"
+        ]
+      },
+      {
+        "id": "pinned",
+        "template": "VoiceShortcutActivity",
+        "entry": "Pinned shortcut",
+        "states": "Permission, authorized or unavailable, active capture",
+        "recovery": "Require current access and focus before capture.",
+        "test": "mobile/android/app/src/androidTest/java/com/multidevicecontext/mobile/VoiceCaptureTest.kt",
+        "journey": "handsFreeUsesOnlyTheChatOpenAtStart"
+      }
+    ],
+    "mobile/android/app/src/main/java/com/multidevicecontext/mobile/VoiceRecordActivity.kt": [
+      {
+        "id": "capture",
+        "template": "VoiceRecordActivity",
+        "entry": "Launcher icon → Record voice note",
+        "states": "Needs login, starting, recording, saving, failed",
+        "recovery": "Open MDC for sign-in. Never open a chat on save failure.",
+        "test": "mobile/android/app/src/androidTest/java/com/multidevicecontext/mobile/VoiceCaptureTest.kt",
+        "journey": "shortcutShowsRecordingErrorAndNeverOpensChatAfterFailedSave",
+        "layouts": [
+          "activity_voice_record",
+          "voice_record_cancel"
+        ]
+      },
+      {
+        "id": "saved",
+        "template": "VoiceRecordActivity",
+        "entry": "Save from shortcut",
+        "states": "Saved, countdown, paused, open now",
+        "recovery": "Back cancels countdown. Open the saved chat by ID.",
+        "test": "mobile/android/app/src/androidTest/java/com/multidevicecontext/mobile/VoiceCaptureTest.kt",
+        "journey": "shortcutCountdownStaysInTheRecorderWhileBackgroundedAndBackCancelsIt",
+        "layouts": [
+          "voice_record_saved"
+        ]
+      }
+    ],
+    "mobile/android/app/src/main/java/com/multidevicecontext/mobile/VoiceRecordingDiscard.kt": [
+      {
+        "id": "discard",
+        "template": "VoiceRecordingDiscard",
+        "entry": "Cancel from native recording surface",
+        "states": "Keep recording, discard, capture changed",
+        "recovery": "Back keeps recording. Reject a stale target.",
+        "test": "mobile/android/app/src/androidTest/java/com/multidevicecontext/mobile/VoiceCaptureTest.kt",
+        "journey": "shortcutCanKeepRecordingOrDismissTheDiscardConfirmationWithBack"
+      }
+    ],
+    "mobile/android/app/src/main/java/com/multidevicecontext/mobile/HardwareVoiceToggleActivity.kt": [
+      {
+        "id": "hardware",
+        "template": "HardwareVoiceToggleActivity",
+        "entry": "Signature-protected hardware toggle",
+        "states": "Unavailable, focused, start, stop, saved",
+        "recovery": "Return to the captured chat. Do not retarget an ongoing take.",
+        "test": "mobile/android/app/src/androidTest/java/com/multidevicecontext/mobile/VoiceCaptureTest.kt",
+        "journey": "hardwareToggleOpensRecorderOnceThenOpensTheChatContainingItsSavedNote"
+      }
+    ],
+    "mobile/android/voice-toggle/src/main/java/com/multidevicecontext/mobile/voicetoggle/VoiceToggleLauncherActivity.java": [
+      {
+        "id": "companion",
+        "template": "VoiceToggleLauncherActivity",
+        "entry": "Hardware launcher alias",
+        "states": "No display, forward or unavailable",
+        "recovery": "Finish the launcher. Keep the receiving activity permission-gated.",
+        "test": "mobile/android/app/src/androidTest/java/com/multidevicecontext/mobile/VoiceCaptureTest.kt",
+        "journey": "hardwareToggleOpensRecorderOnceThenOpensTheChatContainingItsSavedNote",
+        "coverage": "Receiving activity test. Verify hardware mapping separately."
+      }
+    ],
+    "mobile/android/app/src/main/java/com/multidevicecontext/mobile/RecordingNotification.kt": [
+      {
+        "id": "notification",
+        "template": "RecordingNotification",
+        "entry": "Foreground recording service",
+        "states": "Starting, elapsed time, stop, saving, dismissed",
+        "recovery": "Bind Stop to the active recording. Do not stop a later one.",
+        "test": "mobile/android/app/src/androidTest/java/com/multidevicecontext/mobile/VoiceCaptureTest.kt",
+        "journey": "notificationStopIsIdempotentAndCannotStopTheNextRecording"
+      }
+    ],
+    "mobile/android/app/src/main/java/com/multidevicecontext/mobile/RecordingVisibility.kt": [
+      {
+        "id": "permission",
+        "template": "RecordingVisibility",
+        "entry": "Blocked notification warning",
+        "states": "App or channel disabled, settings unavailable",
+        "recovery": "Open relevant system settings with app fallback. Keep recording on return.",
+        "test": "mobile/android/app/src/androidTest/java/com/multidevicecontext/mobile/RecordingDeniedInstrumentedTest.kt",
+        "journey": "deniedNotificationShowsSettingsButTheSameShortcutRecordingSurvivesHomeAndSavesOnce"
+      }
+    ],
+    "mobile/android/app/src/main/java/com/multidevicecontext/mobile/UpdateManager.kt": [
+      {
+        "id": "installer",
+        "template": "AndroidUpdateManager",
+        "entry": "Ready APK → Install",
+        "states": "Permission denied, package confirmation, cancelled or failed",
+        "recovery": "Return to the update controls on error. Retry only from explicit action.",
+        "test": "mobile/android/app/src/androidTest/java/com/multidevicecontext/mobile/UpdateSecurityTest.kt",
+        "journey": "confirmationLaunchFailureClearsTheSessionAndLeavesRetryableError"
+      }
+    ],
+    "mobile/ios/App/App/Base.lproj/LaunchScreen.storyboard": [
+      {
+        "id": "splash",
+        "template": "Splash",
+        "entry": "iPad cold start",
+        "states": "Static launch artwork",
+        "recovery": "Hand off to the bundled app.",
+        "test": "mobile/tests/ios-shell.test.mjs",
+        "journey": "both iPad build configurations set family 2, the same bundle ID and iPadOS 16+ minimum",
+        "coverage": "Build identity only. Inspect launch on device."
+      }
+    ],
+    "mobile/ios/App/App/App.swift": [
+      {
+        "id": "scene",
+        "template": "CapacitorView",
+        "entry": "SwiftUI WindowGroup",
+        "states": "Launch, open URL or continue activity",
+        "recovery": "Keep native sign-in callbacks out of the web document.",
+        "test": "mobile/tests/ios-shell.test.mjs",
+        "journey": "iPad WebKit direct bridge and navigation require real independent main-frame checks"
+      }
+    ],
+    "mobile/ios/App/App/CapacitorView.swift": [
+      {
+        "id": "webview",
+        "template": "MdcBridgeViewController",
+        "entry": "Bundled WKWebView",
+        "states": "Navigation, foreground checks, session bridge",
+        "recovery": "Reject other frames and documents. Recheck on foreground.",
+        "test": "mobile/tests/ios-shell.test.mjs",
+        "journey": "iPad write dispatch is opt-in and rechecks the exact foreground WebView scene"
+      }
+    ],
+    "mobile/ios/App/App/WorkspacePresentation.swift": [
+      {
+        "id": "files",
+        "template": "WorkspacePresentation",
+        "entry": "Native document or photo picker, preview and export",
+        "states": "Selecting, cancellation, Quick Look, export",
+        "recovery": "Dismiss the system controller. Return only staged references to the workspace.",
+        "test": "web/src/IosWorkspace.ui.test.tsx",
+        "journey": "requires a destination-bound confirmation for Files and opens native attachment preview"
+      },
+      {
+        "id": "drop",
+        "template": "WorkspaceSheet",
+        "entry": "Add files or code → Drop a file (WorkspaceDropTarget)",
+        "states": "Waiting, drop, cancel",
+        "recovery": "Dismiss without sending. Confirm staged content in the workspace.",
+        "test": "mobile/tests/ios-drop.test.mjs",
+        "journey": "UIKit drop sheet uses both MDC schemes and keeps a single-item review handoff",
+        "coverage": "Use mobile/tests/ios-drop-probe.sh for the UIKit rendering and Cancel behavior."
+      }
+    ],
+    "mobile/ios/App/App/NativeIpadSharePresenter.swift": [
+      {
+        "id": "share",
+        "template": "NativeIpadSharePresenter",
+        "entry": "Share a ready item",
+        "states": "System activity sheet, completed, cancelled",
+        "recovery": "Dismiss to the active scene. Recheck authority before transfer.",
+        "test": "web/src/IosNativeContextReader.ui.test.tsx",
+        "journey": "offers native Share only when explicitly available and doesn't dispatch concurrent actions"
+      }
+    ],
+    "mobile/ios/App/App/NativeIpadWorkspace.swift": [
+      {
+        "id": "play",
+        "template": "UIAlertController",
+        "entry": "Play pending local audio",
+        "states": "Playing, Done",
+        "recovery": "Stop listening on Done. Keep local-only bytes out of export.",
+        "test": "web/src/IosWorkspace.ui.test.tsx",
+        "journey": "allows playing local pending audio while holding copy and export until sync"
+      },
+      {
+        "id": "voice",
+        "template": "confirmRecording",
+        "entry": "Stop recording on iPad",
+        "states": "Saved locally, play, failed playback, send, discard",
+        "recovery": "Wait for explicit action. Verify scope before adoption.",
+        "test": "mobile/ios/SessionCore/Tests/MdcSessionCoreTests/NativeIpadVoiceCaptureTests.swift",
+        "journey": "testStopSavesBoundedMetadataAndCancelDiscardsWithoutOverwriting"
+      },
+      {
+        "id": "recovery",
+        "template": "presentVoiceRecovery",
+        "entry": "Resume with an interrupted recording",
+        "states": "Recovered voice note, send, discard, Later",
+        "recovery": "Later leaves the take intact. Send only to the authorized original chat.",
+        "test": "mobile/ios/SessionCore/Tests/MdcSessionCoreTests/NativeIpadAVFoundationVoiceTests.swift",
+        "journey": "testInterruptedWorkspaceTakeRecoversOnlyForSameAuthorizedInstallationAndMode"
+      }
+    ]
+  }
+}

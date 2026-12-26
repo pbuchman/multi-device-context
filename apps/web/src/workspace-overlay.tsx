@@ -1,3 +1,4 @@
+import { Command } from "./material.js";
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 
 const focusable = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('button,input,textarea,select,a[href],[tabindex="0"]')].filter(element => !element.hasAttribute("disabled") && !element.hidden && !element.closest('[hidden],[inert]'));
@@ -38,7 +39,7 @@ export function WorkspaceDialog({ title, description, viewKey, children, onClose
       event.preventDefault(); event.stopPropagation(); onConfirm();
     }}>
       <div className="dialog-handle" aria-hidden="true" />
-      <div className="dialog-heading"><h2 ref={titleRef} tabIndex={-1} id="workspace-dialog-title">{title}</h2><button className="icon-button" type="button" aria-label="Close dialog" disabled={busy} onClick={onClose}>×</button></div>
+      <div className="dialog-heading"><h2 ref={titleRef} tabIndex={-1} id="workspace-dialog-title">{title}</h2><Command intent="icon" aria-label="Close dialog" disabled={busy} onClick={onClose}>×</Command></div>
       {description ? <p id="workspace-dialog-description" className="dialog-description">{description}</p> : null}
       {children}
     </section>

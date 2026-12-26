@@ -1,3 +1,4 @@
+import { Command } from "./material.js";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { IosNativeLiveView } from "./ios.js";
 import { runIosNativeLiveView, type IosNativeLivePort } from "./ios-live-view.js";
@@ -164,17 +165,17 @@ export function IosNativeContextReader({ port, share, live }: {
 
   return <section aria-label="iPad contexts" aria-busy={loading || sharing || refreshing || stale}>
     <p>{share ? "Editing and uploading are not yet available on iPad." : "Read-only on iPad. Editing and file transfers are not yet available."}</p>
-    <button type="button" disabled={loading || sharing || refreshing} onClick={reload}>{live && selected ? "Back to contexts" : "Refresh contexts"}</button>
+    <Command disabled={loading || sharing || refreshing} onClick={reload}>{live && selected ? "Back to contexts" : "Refresh contexts"}</Command>
     {(loading || (stale && !sharing)) && <p role="status">Loading contexts securely.</p>}
     {sharing && <p role="status">Preparing the attachment for iPad sharing.</p>}
     {shareFailed && <p role="alert">Could not share this attachment. Try again.</p>}
     {failed && <p role="alert">Could not verify access to these contexts. Refresh to try again.</p>}
     {!loading && !failed && !stale && !selected && contexts.length === 0 && <p>No contexts available for this installation.</p>}
-    {!(live && selected) && !stale && <ul>{contexts.map(context => <li key={context.id}><button type="button" disabled={loading || sharing || refreshing} aria-pressed={selected === context.id} onClick={() => open(context.id)}>{context.title}</button></li>)}</ul>}
+    {!(live && selected) && !stale && <ul>{contexts.map(context => <li key={context.id}><Command disabled={loading || sharing || refreshing} aria-pressed={selected === context.id} onClick={() => open(context.id)}>{context.title}</Command></li>)}</ul>}
     {selected && !loading && !failed && !stale && <section aria-label="Context items">
       {items.length === 0 ? <p>No items.</p> : <ul>{items.map(record => <li key={record.id}>
         {record.content.kind === "attachment" ? <><span>{record.content.name} (file)</span>
-          {share && record.content.shareable && <button type="button" disabled={sharing || refreshing} aria-label={`Share ${record.content.name}`} onClick={() => shareItem(record)}>Share</button>}
+          {share && record.content.shareable && <Command disabled={sharing || refreshing} aria-label={`Share ${record.content.name}`} onClick={() => shareItem(record)}>Share</Command>}
         </> :
           record.content.kind === "code" ? <pre>{record.content.text}</pre> : <p>{record.content.text}</p>}
       </li>)}</ul>}

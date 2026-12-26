@@ -1,6 +1,6 @@
 .voice-playback {
   display: grid;
-  grid-template-columns: 46px minmax(0, 1fr);
+  grid-template-columns: 48px minmax(0, 1fr);
   align-items: center;
   gap: 14px;
   width: 100%;
@@ -10,8 +10,8 @@
 .voice-player-toggle {
   display: grid;
   place-items: center;
-  width: 46px;
-  height: 46px;
+  width: 48px;
+  height: 48px;
   padding: 0;
   border-radius: 50%;
   background: color-mix(in srgb, var(--green) 65%, var(--accent));
@@ -34,7 +34,7 @@
 .voice-player-time {
   flex: none;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--size-support);
   white-space: nowrap;
 }
 
@@ -51,12 +51,16 @@
 
 .voice-player-rail input {
   --voice-track: color-mix(in srgb, var(--green) 22%, var(--line));
-  --voice-track-fill: linear-gradient(to right, var(--green) var(--voice-progress, 0%), var(--voice-track) var(--voice-progress, 0%));
+  --voice-track-fill: linear-gradient(
+    to right,
+    var(--green) var(--voice-progress, 0%),
+    var(--voice-track) var(--voice-progress, 0%)
+  );
   appearance: none;
   flex: 1;
   width: 100%;
   min-width: 0;
-  height: 28px;
+  height: 48px;
   margin: 0;
   background: transparent;
   cursor: pointer;
@@ -68,13 +72,13 @@
 
 .voice-player-rail input::-webkit-slider-runnable-track {
   height: 4px;
-  border-radius: 4px;
+  border-radius: var(--related);
   background: var(--voice-track-fill);
 }
 
 .voice-player-rail input::-moz-range-track {
   height: 4px;
-  border-radius: 4px;
+  border-radius: var(--related);
   background: var(--voice-track-fill);
 }
 
@@ -104,10 +108,16 @@
 }
 
 @media (max-width: 600px) {
-  .voice-player-rail { gap: 7px; }
+  .voice-player-rail {
+    gap: 7px;
+  }
 }
 
 @media (forced-colors: active) {
-  .voice-player-toggle { border: 1px solid ButtonText; }
-  .voice-player-rail input { appearance: auto; }
+  .voice-player-toggle {
+    border: 1px solid ButtonText;
+  }
+  .voice-player-rail input {
+    appearance: auto;
+  }
 }

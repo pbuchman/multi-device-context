@@ -227,6 +227,38 @@ final class WorkspacePresentation: NSObject, UIDocumentPickerDelegate, PHPickerV
     }
 }
 
+// UIKit owns the drop destination. Its dynamic colors mirror material.css
+// without loading a WebView or changing the appearance of system pickers.
+@MainActor
+private enum WorkspaceSheet {
+    static let surface = pair(0xffffff, 0x1c231e)
+    static let ink = pair(0x17201a, 0xe0e9df)
+    static let muted = pair(0x435248, 0xbecabf)
+    static let accent = pair(0x226846, 0x91d6ab)
+    static let outline = pair(0x69796e, 0x88958b)
+    static let inset: CGFloat = 24
+    static let gap: CGFloat = 12
+    static let target: CGFloat = 48
+
+    private static func pair(_ light: Int, _ dark: Int) -> UIColor {
+        UIColor { traits in
+            let rgb = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        }
+    }
+
+    static func cancel(_ action: UIAction) -> UIButton {
+        var config = UIButton.Configuration.plain()
+        config.baseForegroundColor = accent
+        config.cornerStyle = .capsule
+        config.background.strokeWidth = 1
+        config.background.strokeColor = outline
+        config.titleLineBreakMode = .byWordWrapping
+        return UIButton(configuration: config, primaryAction: action)
+    }
+}
+
 @MainActor
 private final class WorkspaceDropTarget: UIViewController, UIDropInteractionDelegate {
     private let onSelection: (UIViewController, NSItemProvider?) -> Void
@@ -240,34 +272,56 @@ private final class WorkspaceDropTarget: UIViewController, UIDropInteractionDele
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        view.backgroundColor = WorkspaceSheet.surface
         view.addInteraction(UIDropInteraction(delegate: self))
         let title = UILabel()
         title.text = "Drop a file or photo"
-        title.font = .preferredFont(forTextStyle: .title2)
+        title.font = UIFontMetrics(forTextStyle: .title2).scaledFont(
+            for: .systemFont(ofSize: 24, weight: .semibold), compatibleWith: traitCollection)
+        title.textColor = WorkspaceSheet.ink
         title.adjustsFontForContentSizeCategory = true
         title.accessibilityTraits.insert(.header)
         let instruction = UILabel()
         instruction.text = "Drag one file here from another app. You’ll review where to send it next."
-        instruction.font = .preferredFont(forTextStyle: .body)
+        instruction.font = .preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
         instruction.adjustsFontForContentSizeCategory = true
-        instruction.textColor = .secondaryLabel
-        let cancel = UIButton(type: .system, primaryAction: UIAction(title: "Cancel") { [weak self] _ in
+        instruction.textColor = WorkspaceSheet.muted
+        let cancel = WorkspaceSheet.cancel(UIAction(title: "Cancel") { [weak self] _ in
             guard let self else { return }
             self.onSelection(self, nil)
         })
         for label in [title, instruction] { label.numberOfLines = 0; label.textAlignment = .center }
         let stack = UIStackView(arrangedSubviews: [title, instruction, cancel])
         stack.axis = .vertical
-        stack.spacing = 12
+        stack.spacing = WorkspaceSheet.gap
+        stack.setCustomSpacing(WorkspaceSheet.inset, after: instruction)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(stack)
+        let scroll = UIScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.contentInsetAdjustmentBehavior = .never
+        view.addSubview(scroll)
+        scroll.addSubview(stack)
         let safe = view.safeAreaLayoutGuide
+        let content = scroll.contentLayoutGuide
+        let frame = scroll.frameLayoutGuide
+        // Center in a form sheet, but let large type grow the scrollable area.
+        let fitHeight = content.heightAnchor.constraint(equalTo: frame.heightAnchor)
+        fitHeight.priority = .defaultLow
+        let inset = WorkspaceSheet.inset
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 24),
-            stack.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -24),
-            stack.centerYAnchor.constraint(equalTo: safe.centerYAnchor),
-            cancel.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
+            scroll.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: safe.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
+            content.widthAnchor.constraint(equalTo: frame.widthAnchor),
+            content.heightAnchor.constraint(greaterThanOrEqualTo: frame.heightAnchor),
+            fitHeight,
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: inset),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -inset),
+            stack.topAnchor.constraint(greaterThanOrEqualTo: content.topAnchor, constant: inset),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -inset),
+            stack.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            cancel.heightAnchor.constraint(greaterThanOrEqualToConstant: WorkspaceSheet.target),
         ])
     }
 

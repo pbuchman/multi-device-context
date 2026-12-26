@@ -138,7 +138,7 @@ it.each([
   t.value.platformKind = "browser";
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ uiBuild: "dev" }))));
   render(<ContextWorkspace services={t.value} />);
-  await userEvent.click(screen.getByRole("button", { name: "Open settings" }));
+  await userEvent.click(screen.getByRole("button", { name: /^Open settings / }));
   await userEvent.selectOptions(screen.getByRole("combobox"), theme);
 
   expect(document.documentElement.dataset.theme).toBe(theme);
@@ -159,7 +159,7 @@ it("shows native download progress and keeps update failures separate from sync 
   } as unknown as NativeUpdateClient;
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ uiBuild: "dev" }))));
   render(<ContextWorkspace services={t.value} />);
-  await userEvent.click(screen.getByRole("button", { name: "Open settings" }));
+  await userEvent.click(screen.getByRole("button", { name: /^Open settings / }));
   await waitFor(() => expect(screen.getByRole("status").textContent).toContain("1.1.0 · 2 KB"));
   await act(async () => listener?.({ status: "downloading", platform: "darwin", currentVersion: "1.0.0", availableVersion: "1.1.0", progress: { transferred: 1024, total: 2048, percent: 50 } }));
 
@@ -185,7 +185,7 @@ it("does not install a downloaded update after sign-out starts", async () => {
   render(<ContextWorkspace services={t.value} />);
 
   await userEvent.click(await screen.findByRole("button", { name: "Download DMG" }));
-  await userEvent.click(screen.getByRole("button", { name: "Open settings" }));
+  await userEvent.click(screen.getByRole("button", { name: /^Open settings / }));
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
   expect(await screen.findByRole("dialog", { name: "Sign out?" })).toBeTruthy();
   await act(async () => download.resolve({ status: "ready", platform: "darwin", currentVersion: "1.0.0", availableVersion: "1.1.0", progress: { transferred: 2048, total: 2048, percent: 100 } }));
@@ -421,7 +421,7 @@ describe("ContextWorkspace", () => {
     render(<ContextWorkspace services={test.value} />);
     expect(screen.getByRole("button", { name: "Paste and send" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Open settings" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Open settings / })).toBeTruthy();
     expect(screen.queryByText("Launch at login")).toBeNull();
     expect(screen.getByText("Chat with yourself · Your devices")).toBeTruthy();
     expect(screen.queryByText(/press Enter/)).toBeNull();
@@ -532,7 +532,7 @@ describe("ContextWorkspace", () => {
     expect(screen.queryByRole("button", { name: /Alpha/ })).toBeNull();
     expect(screen.getByRole("button", { name: "Beta" })).toBeTruthy();
 
-    await userEvent.click(screen.getByRole("button", { name: "Open settings" }));
+    await userEvent.click(screen.getByRole("button", { name: /^Open settings / }));
     expect(within(screen.getByRole("dialog")).getByText("alex@example.com")).toBeTruthy();
     expect(screen.getByText(/available in the desktop app/i)).toBeTruthy();
   });
@@ -686,7 +686,7 @@ it("updates account details in the footer and settings when the session profile 
   expect(screen.getByText("Account details unavailable")).toBeTruthy();
   expect(screen.queryByText("technical-id")).toBeNull();
   act(() => { viewer = { uid: "technical-id", name: "Full Name", email: "full@example.test", avatarUrl: "data:image/png;base64,iVBORw0KGgo=" }; notify(); });
-  const footer = screen.getByRole("button", { name: "Open settings" });
+  const footer = screen.getByRole("button", { name: /^Open settings / });
   expect(within(footer).getByText("Full Name")).toBeTruthy();
   expect(within(footer).getByText("full@example.test")).toBeTruthy();
   expect(footer.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,iVBORw0KGgo=");
@@ -841,7 +841,7 @@ it.each([1280,360])("saves the current name in Settings at %spx and preserves th
  const t=services();t.value.renameDevice=vi.fn(async name=>({id:t.value.device.id,name:`${name} saved`}));
  render(<ContextWorkspace services={t.value} />);
  const draft=screen.getByRole("textbox",{name:"Message to yourself"});await userEvent.type(draft,"Keep this unsent draft");
- await userEvent.click(screen.getByRole("button",{name:"Open settings"}));await userEvent.click(screen.getByRole("button",{name:"Rename device"}));
+ await userEvent.click(screen.getByRole("button",{name: /^Open settings /}));await userEvent.click(screen.getByRole("button",{name:"Rename device"}));
  const input=screen.getByRole("textbox",{name:"Device name"});await userEvent.clear(input);await userEvent.type(input," Work laptop ");await userEvent.click(screen.getByRole("button",{name:"Save device name"}));
  expect(t.value.renameDevice).toHaveBeenCalledWith("Work laptop");expect(await screen.findByText("Work laptop saved")).toBeTruthy();
  await userEvent.click(screen.getByRole("button",{name:"Close dialog"}));expect((screen.getByRole("textbox",{name:"Message to yourself"}) as HTMLTextAreaElement).value).toBe("Keep this unsent draft");expect(t.value.outbox.clear).not.toHaveBeenCalled();

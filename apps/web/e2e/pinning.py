@@ -128,7 +128,7 @@ with sync_playwright() as playwright:
     assert_rows_fit(page)
     page.screenshot(path=str(SCREENSHOTS / "sidebar-220-light.png"), full_page=True)
 
-    page.get_by_label("Open settings").click()
+    page.get_by_role("button", name="Open settings").click()
     page.get_by_role("combobox", name="Theme").select_option("dark")
     page.get_by_role("button", name="Close dialog").click()
     edge = page.locator(".sidebar").bounding_box()

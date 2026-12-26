@@ -1,3 +1,9 @@
+# Before changing any user interface
+
+Start with [the Material 3 guide](docs/material.md) and its owner inventory.
+Follow its template and edit rules for isolated exercises too. Run the linked
+checks and compare both schemes before review.
+
 # Verify project changes
 
 ## Before pushing

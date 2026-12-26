@@ -53,7 +53,7 @@ with sync_playwright() as playwright:
 
     # Keep real refresh work pending so progress remains visible in both themes.
     for theme in ("light", "dark"):
-        page.get_by_label("Open settings").click()
+        page.get_by_role("button", name="Open settings").click()
         page.get_by_role("combobox", name="Theme").select_option(theme)
         page.get_by_role("button", name="Close dialog").click()
         page.evaluate("window.mdcRefreshTest.pause()")
@@ -64,12 +64,12 @@ with sync_playwright() as playwright:
         page.evaluate("window.mdcRefreshTest.finish()")
         expect(page.get_by_role("button", name="Refresh chats and messages", exact=True)).to_be_enabled()
         expect(page.get_by_text("Refresh complete", exact=True)).to_be_visible()
-    page.get_by_label("Open settings").click()
+    page.get_by_role("button", name="Open settings").click()
     page.get_by_role("combobox", name="Theme").select_option("light")
     page.get_by_role("button", name="Close dialog").click()
 
     page.evaluate("window.mdcProfileTest.fail()")
-    page.get_by_label("Open settings").click()
+    page.get_by_role("button", name="Open settings").click()
     expect(page.get_by_text("Account provider test failure", exact=True)).to_be_visible()
     page.get_by_role("button", name="Retry account details", exact=True).click()
     expect(page.get_by_role("button", name="Refresh account details", exact=True)).to_be_enabled()
@@ -157,10 +157,10 @@ with sync_playwright() as playwright:
     chooser.value.set_files({"name": "handoff.txt", "mimeType": "text/plain", "buffer": b"exact bytes"})
     page.get_by_text("handoff.txt", exact=False).wait_for()
 
-    page.get_by_label("Open settings").click()
+    page.get_by_role("button", name="Open settings").click()
     page.get_by_role("combobox", name="Theme").select_option("dark")
-    assert page.get_by_role("combobox", name="Theme").evaluate("el => el.getBoundingClientRect().height") == 36
-    assert page.get_by_role("checkbox", name="Launch at login").evaluate("el => el.getBoundingClientRect().height") == 40
+    assert page.get_by_role("combobox", name="Theme").evaluate("el => el.getBoundingClientRect().height") >= 48
+    assert page.get_by_role("switch", name="Launch at login").evaluate("el => el.getBoundingClientRect().height") >= 48
     assert page.get_by_role("dialog").locator(".avatar img").is_visible()
     assert page.locator("html").get_attribute("data-theme") == "dark"
     page.screenshot(path=str(SCREENSHOTS / "desktop-dark.png"), full_page=True)
@@ -180,6 +180,27 @@ with sync_playwright() as playwright:
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     page.screenshot(path=str(SCREENSHOTS / "narrow-dark.png"), full_page=True)
     assert not errors, errors
+    for scheme in ("light", "dark"):
+        narrow = browser.new_page(viewport={"width": 320, "height": 640}, has_touch=True,
+                                  color_scheme=scheme, reduced_motion="reduce")
+        narrow.goto(BASE_URL.split("?")[0] + "?voice&android")
+        narrow.get_by_role("heading", name="New chat").wait_for()
+        narrow.add_style_tag(content="html { font-size: 200% !important }")
+        narrow.get_by_role("button", name="Open chats menu").click()
+        expect(narrow.locator(".context-row")).to_have_count(5)
+        expect(narrow.locator(".context-row").first).to_have_css("min-height", "48px")
+        narrow.get_by_role("button", name="Website handoff", exact=True).click()
+        expect(narrow.locator(".text-card").first).to_have_css("font-size", "32px")
+        expect(narrow.locator("html")).to_have_css("color-scheme", scheme)
+        expect(narrow.get_by_role("button", name="Send", exact=True)).to_be_in_viewport(ratio=1)
+        narrow.get_by_role("button", name="Record voice note", exact=True).click()
+        expect(narrow.get_by_role("button", name="Continue to microphone")).to_be_visible()
+        assert not narrow.evaluate("""() => [...document.querySelectorAll(
+            'html, .workspace-dialog, .dialog-buttons, .composer, .composer-tools, .titlebar'
+        )].some(el => el.scrollWidth > el.clientWidth + 1)""")
+        narrow.keyboard.press("Escape")
+        expect(narrow.get_by_role("dialog")).to_have_count(0)
+        narrow.close()
     browser.close()
 
 print(f"PASS {BASE_URL} desktop light/dark + narrow interactions; screenshots={SCREENSHOTS}")

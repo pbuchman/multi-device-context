@@ -20,6 +20,7 @@ void showDiagnostic();
 
 document.getElementById("retry").addEventListener("click", async () => {
   const button = document.getElementById("retry");
+  const returnFocus = document.activeElement === button;
   button.disabled = true;
   document.getElementById("status").textContent = "Connecting…";
   try {
@@ -30,5 +31,6 @@ document.getElementById("retry").addEventListener("click", async () => {
     await showDiagnostic();
   } finally {
     button.disabled = false;
+    if (returnFocus && document.activeElement === document.body) button.focus();
   }
 });

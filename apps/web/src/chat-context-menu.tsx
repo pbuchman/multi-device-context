@@ -1,3 +1,4 @@
+import { Command } from "./material.js";
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import "./chat-context-menu.css";
@@ -50,11 +51,11 @@ export function ChatContextMenu<T extends { id: string; title: string }>({ conte
     }
   }}>
     {sourceLabel ? <p className="context-source-metadata">{sourceLabel}</p> : null}
-    <button type="button" role="menuitem" tabIndex={-1} onClick={() => activate(onRename)}>Rename chat</button>
-    {onPin ? <button type="button" role="menuitem" tabIndex={-1} disabled={pinDisabled} aria-description={pinDescription} title={pinDescription} onClick={() => activate(onPin)}>{pinned ? "Unpin chat" : "Pin chat"}</button> : null}
+    <Command intent="menu" role="menuitem" tabIndex={-1} onClick={() => activate(onRename)}>Rename chat</Command>
+    {onPin ? <Command intent="menu" role="menuitem" tabIndex={-1} disabled={pinDisabled} aria-description={pinDescription} title={pinDescription} onClick={() => activate(onPin)}>{pinned ? "Unpin chat" : "Pin chat"}</Command> : null}
     {onPin && pinDescription ? <p className="chat-pin-explanation">{pinDescription}</p> : null}
-    {onCopy ? <button type="button" role="menuitem" tabIndex={-1} aria-label="Copy link" className={copied ? "copy-confirmed" : undefined} onClick={() => void copy(() => onCopy(context))}>{copied ? "Copied" : "Copy link"}</button> : null}
+    {onCopy ? <Command role="menuitem" tabIndex={-1} aria-label="Copy link" intent="menu" copied={copied} onClick={() => void copy(() => onCopy(context))}>{copied ? "Copied" : "Copy link"}</Command> : null}
     {onCopy ? <><CopyAnnouncement copied={copied} /><CopyError error={error} action="Copy link" /></> : null}
-    <button type="button" role="menuitem" tabIndex={-1} className="chat-context-menu-delete" onClick={() => activate(onDelete)}>Delete chat…</button>
+    <Command role="menuitem" tabIndex={-1} intent="deleteMenu" onClick={() => activate(onDelete)}>Delete chat…</Command>
   </div>, document.body);
 }

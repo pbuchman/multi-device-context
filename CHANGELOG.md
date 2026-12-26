@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### 0.11.0 — Material 3
+
+- Chats, settings and access screens share the same controls, typography and
+  green palette in light and dark themes.
+- Reload the browser or desktop interface for the hosted changes. Update the
+  desktop installer for offline recovery and the Android app for its bundled
+  interface and voice recorder. Keep the existing MDC Voice Toggle companion.
+
 ### 0.10.5 — Android hands-free recording
 
 - The DUDU APP1 button and the pinned **Start or stop a voice note** shortcut

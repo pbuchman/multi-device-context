@@ -26,7 +26,7 @@ internal class VoiceRecordingDiscard(
             dialog = confirmation
             confirmation.setOnDismissListener { if (dialog === confirmation) dialog = null }
             confirmation.show()
-            confirmation.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(activity.getColor(R.color.voice_record_indicator))
+            confirmation.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(activity.getColor(R.color.mdc_error))
             confirmation.getButton(AlertDialog.BUTTON_POSITIVE).requestFocus()
         }
     }

@@ -374,7 +374,7 @@ it("consumes native Back only while Settings is open and preserves the draft", a
  render(createElement(ContextWorkspace,{services:t.value}));
  const composer=screen.getByLabelText("Message to yourself");await userEvent.type(composer,"Keep this draft");
  const plain=new Event("mdc:back",{cancelable:true});act(()=>window.dispatchEvent(plain));expect(plain.defaultPrevented).toBe(false);
- await userEvent.click(screen.getByRole("button",{name:"Open settings"}));
+ await userEvent.click(screen.getByRole("button",{name: /^Open settings /}));
  const open=new Event("mdc:back",{cancelable:true});act(()=>window.dispatchEvent(open));
  expect(open.defaultPrevented).toBe(true);expect(screen.queryByRole("dialog")).toBeNull();
  expect((composer as HTMLTextAreaElement).value).toBe("Keep this draft");

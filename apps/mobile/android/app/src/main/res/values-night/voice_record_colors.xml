@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="voice_record_background">#202622</color>
-    <color name="voice_record_text">#EDF2E9</color>
-    <color name="voice_record_status">#BDC8BB</color>
-    <color name="voice_record_level">#9DD4AA</color>
-    <color name="voice_record_button">#BBD7AE</color>
-    <color name="voice_record_on_button">#1D321F</color>
-    <color name="voice_record_indicator">#FF7F88</color>
-    <color name="voice_saved_background">#272727</color>
-    <color name="voice_saved_green">#80D990</color>
-    <color name="voice_saved_outline">#ADADAD</color>
-    <color name="voice_saved_track">#494949</color>
+    <color name="mdc_background">#101511</color>
+    <color name="mdc_surface">#1C231E</color>
+    <color name="mdc_on_surface">#E0E9DF</color>
+    <color name="mdc_primary">#91D6AB</color>
+    <color name="mdc_on_primary">#00391F</color>
+    <color name="mdc_primary_container">#165134</color>
+    <color name="mdc_on_primary_container">#ACF3C5</color>
+    <color name="mdc_on_surface_variant">#BECABF</color>
+    <color name="mdc_outline">#88958B</color>
+    <color name="mdc_error">#FFB4AB</color>
+    <color name="mdc_surface_container">#313932</color>
 </resources>

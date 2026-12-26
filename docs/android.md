@@ -102,13 +102,13 @@ update a privately signed installation.
 
 Set an explicit positive `MDC_ANDROID_VERSION_CODE` for every device build and
 increase it for each update. It is not automatically incremented. Keep the
-application ID and signing key unchanged. The 0.10.5 build uses code 44. A
+application ID and signing key unchanged. The 0.11.0 build uses code 45. A
 higher code can update an older installation in place only when signed with the
-same key. Verify the 0.10.4/code 43 to 0.10.5/code 44 path on the exact accepted
+same key. Verify the 0.10.5/code 44 to 0.11.0/code 45 path on the exact accepted
 release APK. Reserve published codes for their original releases.
 
 ```sh
-export MDC_ANDROID_VERSION_CODE=44
+export MDC_ANDROID_VERSION_CODE=45
 pnpm --filter @mdc/mobile android:release
 ```
 
@@ -294,7 +294,7 @@ To configure a steering-wheel button while parked:
 #### DUDU APP1 package mapping
 
 For a DUDU head unit with a privileged APP1 launcher and Android 13 or later,
-update **Multi Device Context** to 0.10.5 Preview in place. Keep your existing
+update **Multi Device Context** to 0.11.0 Preview in place. Keep your existing
 **MDC Voice Toggle** 1.1.0/code 2. If it is missing, install the companion APK
 from [0.10.2 Preview](https://github.com/pbuchman/multi-device-context/releases/tag/v0.10.2).
 Use the Android installer to replace an older local DUDU build in place.
