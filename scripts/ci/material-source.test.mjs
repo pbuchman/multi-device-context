@@ -201,10 +201,10 @@ function luminance(hex) {
 
 test("system dark equals explicit dark, text contrasts 4.5:1 and control boundaries 3:1", () => {
   const { window } = new JSDOM(`<style>${read("material.css")}</style>`);
-  const rules = window.document.styleSheets[0].cssRules;
+  const rules = Array.from(window.document.styleSheets[0].cssRules);
   const dark = rules.find(r => r.selectorText === ':root[data-theme="dark"]');
   const media = rules.find(r => r.conditionText === "(prefers-color-scheme: dark)");
-  const system = media.cssRules.find(r => r.selectorText === ':root[data-theme="system"]');
+  const system = Array.from(media.cssRules).find(r => r.selectorText === ':root[data-theme="system"]');
   assert.equal(system.style.cssText, dark.style.cssText);
   const light = rules.find(r => r.selectorText === ":root" && r.style.getPropertyValue("--bg"));
   for (const [mode, { style, selectorText }] of [light, dark].entries()) {
