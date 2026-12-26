@@ -63,7 +63,10 @@ export function checkImpact(body, areas) {
     if (block.type === 'heading' && block.depth <= 2) break;
     if (block.type !== 'list' || block.ordered) continue;
     for (const item of block.items) {
-      const line = fragment(item.text).textContent.trim();
+      // A nested bullet or code sample cannot supply the parent's explanation.
+      const first = item.tokens[0];
+      if (!['text', 'paragraph'].includes(first?.type)) continue;
+      const line = fragment(first.text).textContent.trim().replace(/\s+/gu, ' ');
       const entry = /^([a-z-]+): (?:Updated|Unchanged because) (.+)$/s.exec(line);
       if (entry && entry[2].trim().split(/\s+/).filter(word => /[\p{L}\p{N}]/u.test(word)).length >= 4 &&
           !/^(?:no (?:docs? |documentation )?impact\b|n\/a\b|tbd\b|todo\b|<)/i.test(entry[2])) {

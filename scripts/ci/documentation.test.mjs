@@ -22,6 +22,7 @@ test('coverage is per area, inside the section and outside comments and code exa
   assert.throws(() => checkImpact(null, areas), /Missing PR section/);
   assert.throws(() => checkImpact(read('.github/pull_request_template.md'), areas), /web, server/);
   for (const bad of ['', '- server: no impact', '- server: Updated TBD', '- server: Unchanged because no impact on the app',
+    '- server: Updated  no impact for this change', '- server: Updated only\n  - ci: Updated the pipeline to check docs',
     `<!-- ${server} -->`, `\x60\x60\x60md\n${server}\n\x60\x60\x60`, `## Tests\n\n${server}`]) {
     assert.throws(() => checkImpact(heading + web + '\n\n' + bad, areas), /for: server\./);
   }
@@ -31,6 +32,10 @@ test('one file can affect several guides and every tracked path has an owner', (
   const table = JSDOM.fragment(marked.parse(read('docs/maintenance.md'))).querySelector('table');
   assert.deepEqual(areasFor(table, ['apps/server/src/agent-routes.ts']), ['agent', 'server']);
   assert.deepEqual(areasFor(table, ['apps/mobile/ios/.gitignore']), ['ipad', 'mobile']);
+  for (const file of ['infra/ios-readonly.rules.test.ts', 'infra/terraform/gcp/ipad.tf']) {
+    assert.deepEqual(areasFor(table, [file]), ['ipad', 'operations']);
+  }
+  assert.deepEqual(areasFor(table, ['apps/mobile/android/voice-toggle/build.gradle']), ['mobile', 'voice']);
   assert.throws(() => areasFor(table, ['apps/new-client/index.ts']), /Map apps\/new-client/);
   const files = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' }).split('\0').filter(Boolean);
   areasFor(table, files);

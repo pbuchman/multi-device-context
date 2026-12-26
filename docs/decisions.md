@@ -26,6 +26,7 @@ entry and mark the old one with the replacement ID. For current flows see
 | MDC-009 · [2026-10-06 · #21](https://github.com/pbuchman/multi-device-context/pull/21) | Active | Publish a Preview catalog so native clients can discover releases without GitHub credentials. A user initiates download. [Verification and installation](updates.md) differ by platform and the hosted UI has its own build check. |
 | MDC-010 · [2026-11-18 · #62](https://github.com/pbuchman/multi-device-context/pull/62) | Active | A stalled dependency can leave a live process unable to finish work. A guarded deadline makes that process unavailable and requests shutdown. [Recovery](operations/deployment.md#stalled-dependency-recovery) replaces the affected process and preserves pending deletion work. |
 | MDC-011 · [2026-12-11 · #115](https://github.com/pbuchman/multi-device-context/pull/115) | Active, optional | Limit [SentryBox reports](../apps/server/src/error-reporting.ts) to controlled backend events to avoid collecting private requests and raw exceptions. Check ingestion independently of API health. |
+| MDC-018 · [2026-11-18 · #62](https://github.com/pbuchman/multi-device-context/pull/62) | Active | Separate [configuration provisioning](../scripts/runtime/provision.mjs) from startup so a cloud retrieval failure cannot strand a restart. The launcher checks the local package against the selected pin. [Recovery](operations/deployment.md#prepare-private-configuration) must preserve both together. |
 
 ## Recording and clients
 

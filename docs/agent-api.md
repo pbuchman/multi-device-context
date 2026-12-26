@@ -148,8 +148,7 @@ account and per query. New pin/filter-mode cursors are bound to sort, order,
 device and pinned filter. Legacy unfiltered chronological cursors remain compatible with older
 clients and retain their historical lack of query binding. Always keep separate
 cursors per query; do not reuse a chronological cursor for a pinned list or
-change filters while traversing pages. Authenticated traffic is limited to 120
-requests per minute per owner across all of that owner's keys; `429` includes `Retry-After`.
+change filters while traversing pages.
 Invalid input is `400`, missing auth `401`, absent or deleting data
 `404`, conflicting immutable data `409`. Do not retry authentication or validation
 errors indefinitely. A failed deletion may already be hidden and undergoing

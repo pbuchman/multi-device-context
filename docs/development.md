@@ -24,7 +24,8 @@ or `pnpm test:agent` for CLI pagination and retries. The latter runs the shipped
 CLI against synthetic responses. It never needs a saved agent key.
 
 For the pin regression keep Vite running. In another terminal at the root,
-use Python 3.12 and a disposable virtual environment.
+use a disposable virtual environment. Check `python3 --version` and use the
+Python 3.12 executable for parity with Quality.
 
 ```sh
 test_env="$(mktemp -d)"
@@ -35,8 +36,10 @@ python -m playwright install chromium
 MDC_E2E_URL='http://127.0.0.1:4187/e2e.html?pins' python apps/web/e2e/pinning.py
 ```
 
-The test exercises failure, retry, desktop and touch layouts. Expect exit code
-zero. Browser tests in [Quality](../.github/workflows/quality.yml) default to port
+The browser test checks acknowledgment, reordering and draft preservation
+on desktop and touch layouts. Expect exit code zero. Run
+`pnpm vitest run apps/web/src/pinning.ui.test.tsx` to test a failed
+write, blocked duplicate input and retry. Browser tests in [Quality](../.github/workflows/quality.yml) default to port
 4173. If a port is busy, leave the existing process alone, pick a free port and
 match it in the server command, browser URL and test override. Run one Vite
 process per checkout. For iPad captures use the [gallery setup](showcase/README.md).

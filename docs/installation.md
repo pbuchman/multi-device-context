@@ -164,9 +164,8 @@ Sign-in preserves the target and your installation still needs access to the cha
 
 Every context starts with a fallback name. AI-generated names require the
 account-level **Settings → AI context titles** setting and are not requested when
-that setting is disabled. When enabled, the model can receive up to 8,000
-characters of the first text or the completed transcript of an opening voice
-note. It can also receive a supported first image up to 5 MiB. Other files send only their name and type.
+that setting is disabled. Read [what the model receives](privacy.md#optional-ai-titles)
+before enabling it.
 Rename a context from its menu to choose your own title. Use **Chat options → Delete chat** to delete it
 permanently after confirmation; there is no trash or restore. **Deleting…** means
 the operation is waiting for confirmation. A failed attempt shows **Deletion
@@ -315,10 +314,8 @@ Before uninstalling, finish or deliberately discard pending shares, sign out,
 turn off **Launch at login**, and quit. Use Windows Installed Apps to uninstall,
 or move the macOS application from Applications to Trash. Uninstalling the app
 does not delete contexts stored in your account. Delete unwanted contexts inside
-the app first. Deletion removes the content and attachments; a small server-managed
-record containing only deleted IDs remains to block old offline uploads from
-restoring them. Those markers stay server-managed and are readable only by the
-owner's current clients; clients cannot create or modify them directly.
+the app first. [Deletion markers](privacy.md#permanent-deletion) prevent
+delayed offline uploads from restoring deleted content.
 The Windows uninstaller retains app data for a later reinstall;
 signing out clears the account's local data while the app is running.
 

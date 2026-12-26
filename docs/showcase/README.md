@@ -55,7 +55,8 @@ Stop any other Vite process for this checkout first. From the repository root, a
 VITE_MDC_MOBILE=true pnpm --filter @mdc/web dev --port 4173 --strictPort
 ```
 
-In a second terminal at the root, use Python 3.12 and installed Google Chrome.
+In a second terminal at the root, use installed Google Chrome. Check
+`python3 --version` and use Python 3.12 for parity with CI.
 
 ```sh
 gallery_env="$(mktemp -d)"
