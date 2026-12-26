@@ -84,7 +84,7 @@ it("keeps durable queued names immutable when the active installation is renamed
 it("production services preserve conditional final-item deletion through both adapter boundaries",async()=>{
  const bundle=await buildServices(session(),vi.fn());
  bundle.services.resume?.();
- await bundle.services.remove!(crypto.randomUUID(),crypto.randomUUID(),true);
+ await bundle.services.remove(crypto.randomUUID(),crypto.randomUUID(),true);
  await vi.waitFor(()=>expect(state.deleteItem).toHaveBeenCalledWith(expect.any(String),expect.any(String),true));bundle.dispose();
 });
 

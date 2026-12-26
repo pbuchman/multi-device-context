@@ -250,14 +250,14 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
     }
 
     private func context(_ document: DocumentSnapshot) throws -> NativeFirebaseContext {
-        guard let fields = document.data(), bool(fields["deleting"]) == false,
+        guard let fields = document.data(), Self.bool(fields["deleting"]) == false,
               let title = fields["title"] as? String,
               let createdAt = millis(fields["createdAt"]), let updatedAt = millis(fields["updatedAt"]) else {
             throw NativeFirebaseDataSession.Failure.invalidRecord
         }
         let origin = fields["originDeviceId"] as? String
         let pin = millis(fields["pinnedAt"])
-        let ready = bool(fields["ready"])
+        let ready = Self.bool(fields["ready"])
         guard fields["originDeviceId"] == nil || origin != nil,
               fields["pinnedAt"] == nil || fields["pinnedAt"] is NSNull || pin != nil,
               fields["ready"] == nil || ready != nil else {
@@ -269,7 +269,7 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
 
     private func item(_ document: QueryDocumentSnapshot, contextID: String) throws -> NativeFirebaseItem {
         let fields = document.data()
-        guard bool(fields["deleting"]) == false, let ready = bool(fields["ready"]),
+        guard Self.bool(fields["deleting"]) == false, let ready = Self.bool(fields["ready"]),
               let createdAt = millis(fields["createdAt"]),
               let device = fields["device"] as? [String: Any],
               let deviceID = device["id"] as? String, let deviceName = device["name"] as? String,
@@ -297,7 +297,7 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
             throw NativeFirebaseDataSession.Failure.invalidRecord
         }
         let voiceNote: Bool
-        if case let .attachment(_, type, _) = content { voiceNote = bool(fields["voiceNote"]) == true && type.hasPrefix("audio/") }
+        if case let .attachment(_, type, _) = content { voiceNote = Self.bool(fields["voiceNote"]) == true && type.hasPrefix("audio/") }
         else { voiceNote = false }
         let duration = voiceNote ? (fields["durationMs"] as? NSNumber)?.intValue : nil
         let transcription: NativeFirebaseVoiceTranscription?
@@ -308,7 +308,7 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
             if let body = (fields["transcription"] as? [String: Any])?["text"] as? String,
                !body.isEmpty, body.utf8.count <= 262_144 { transcription = .completed(body) }
             else { transcription = nil }
-        case "failed": transcription = .failed(retryable: bool((fields["transcription"] as? [String: Any])?["retryable"]) == true)
+        case "failed": transcription = .failed(retryable: Self.bool((fields["transcription"] as? [String: Any])?["retryable"]) == true)
         default: transcription = nil
         }
         return .init(id: document.documentID, contextID: contextID, deviceID: deviceID, deviceName: deviceName,
@@ -323,7 +323,7 @@ final class NativeFirebaseSDKAdapter: NativeFirebaseAuthDriver, NativeFirebaseDa
         return Int64(millis.rounded(.towardZero))
     }
 
-    private func bool(_ value: Any?) -> Bool? {
+    private nonisolated static func bool(_ value: Any?) -> Bool? {
         guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
         return number.boolValue
     }
@@ -521,25 +521,20 @@ extension NativeFirebaseSDKAdapter: NativeFirebaseWriteDriver {
 
     private nonisolated static func writeParent(_ snapshot: DocumentSnapshot) throws -> NativeFirebaseWriteParent {
         guard !snapshot.metadata.isFromCache, !snapshot.metadata.hasPendingWrites,
-              let fields = snapshot.data(), let deleting = writeBool(fields["deleting"]),
+              let fields = snapshot.data(), let deleting = Self.bool(fields["deleting"]),
               let title = fields["title"] as? String else {
             throw NativeFirebaseWriteSession.Failure.unavailable
         }
         let origin = fields["originDeviceId"] as? String
         let first = fields["firstItemId"] as? String
         let state = fields["titleState"] as? String
-        let ready = writeBool(fields["ready"])
+        let ready = Self.bool(fields["ready"])
         guard fields["originDeviceId"] == nil || origin != nil,
               fields["firstItemId"] == nil || first != nil,
               fields["titleState"] == nil || state != nil,
               fields["ready"] == nil || ready != nil else { throw NativeFirebaseWriteSession.Failure.unavailable }
         return .init(id: snapshot.documentID, title: title, originDeviceID: origin,
                      firstItemID: first, titleState: state, ready: ready, deleting: deleting)
-    }
-
-    private nonisolated static func writeBool(_ value: Any?) -> Bool? {
-        guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
-        return number.boolValue
     }
 }
 

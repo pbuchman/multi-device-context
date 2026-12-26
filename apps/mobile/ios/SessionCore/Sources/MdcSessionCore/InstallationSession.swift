@@ -18,9 +18,7 @@ public struct InstallationProof: Equatable, Sendable {
     }
 
     private static func isCredential(_ value: String) -> Bool {
-        value.utf8.count == 43 && value.utf8.allSatisfy {
-            (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
-        }
+        value.utf8.count == 43 && value.utf8.allSatisfy(isBase64URLByte)
     }
 
     private struct Enrollment: Decodable {

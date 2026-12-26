@@ -12,9 +12,7 @@ public struct FirebaseVerifiedGrant: Equatable, Sendable {
 
     var isScoped: Bool {
         (1...128).contains(uid.utf8.count)
-            && uid.utf8.allSatisfy {
-                (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
-            }
+            && uid.utf8.allSatisfy(isBase64URLByte)
             && NativeFirebaseIdentifiers.uuid(mdcDeviceId)
     }
 }

@@ -295,7 +295,7 @@ struct NativeFirebaseWriteReceipt: Codable, Equatable, Sendable {
     }
 
     var valid: Bool {
-        [commandDigest, deviceNameDigest].allSatisfy(validWriteDigest) &&
+        [commandDigest, deviceNameDigest].allSatisfy(isLowercaseSHA256Hex) &&
             (version == 1 ? evidence == nil : version == 2 && evidence?.valid == true)
     }
 
@@ -331,10 +331,10 @@ struct NativeFirebaseWriteReceipt: Codable, Equatable, Sendable {
         }
 
         var valid: Bool {
-            NativeFirebaseIdentifiers.uuid(contextID) && validWriteDigest(resultDigest) &&
+            NativeFirebaseIdentifiers.uuid(contextID) && isLowercaseSHA256Hex(resultDigest) &&
                 (kind == .rename ? itemID == nil : itemID.map(NativeFirebaseIdentifiers.uuid) == true) &&
                 (kind == .create
-                 ? createTitleDigest.map(validWriteDigest) == true && createManualTitle != nil
+                 ? createTitleDigest.map(isLowercaseSHA256Hex) == true && createManualTitle != nil
                  : createTitleDigest == nil && createManualTitle == nil)
         }
 
@@ -382,7 +382,7 @@ func nativeFirebaseWriteDigest(_ value: String) -> String {
     SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
 }
 
-func validWriteDigest(_ value: String) -> Bool {
+func isLowercaseSHA256Hex(_ value: String) -> Bool {
     value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
 }
 

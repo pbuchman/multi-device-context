@@ -85,8 +85,7 @@ enum NativeIDTokenBoundary {
         }
         // Exact algorithm of the server access-token verifier; neither claim is normalized.
         let ownerKey = Data("\(claims.iss)\0\(claims.sub)".utf8)
-        let uid = Data(SHA256.hash(data: ownerKey)).base64EncodedString()
-            .replacingOccurrences(of: "=", with: "").replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+        let uid = base64URLEncoded(Data(SHA256.hash(data: ownerKey)))
         let profile = try? JSONDecoder().decode(Profile.self, from: verified.payload)
         return NativeIDTokenIdentity(issuer: grant.issuer, subject: claims.sub, mdcUID: uid, workspaceAccount: profile?.account)
     }
@@ -100,10 +99,6 @@ enum NativeIDTokenBoundary {
             throw NativeIDTokenError.invalidClaims
         }
         return account
-    }
-
-    private static func isBase64URLByte(_ byte: UInt8) -> Bool {
-        (65...90).contains(byte) || (97...122).contains(byte) || (48...57).contains(byte) || byte == 45 || byte == 95
     }
 
     private struct Claims: Decodable {

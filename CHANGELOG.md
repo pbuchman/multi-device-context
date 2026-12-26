@@ -2,6 +2,13 @@
 
 [Published releases and assets](https://github.com/pbuchman/multi-device-context/releases)
 
+## 0.11.1 — Attachment uploads and maintenance
+
+- A confirmed attachment upload now finishes without an extra server request.
+  After an interrupted upload, the app still checks whether the file arrived.
+- Removed unused dictation and account code and consolidated update handling.
+  Keep the existing MDC Voice Toggle companion.
+
 ## 0.11.0 — Material 3
 
 - Chats, settings and access screens share the same controls, typography and

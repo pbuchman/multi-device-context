@@ -118,7 +118,7 @@ final class NativeOidcResumeVault {
     private func selectedOwner() throws -> String? {
         guard let data = try store.read(pointer) else { return nil }
         guard let owner = String(data: data, encoding: .utf8), owner.utf8.count == 43,
-              owner.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95 })
+              owner.utf8.allSatisfy(isBase64URLByte)
         else { throw Failure.invalid }
         return owner
     }
@@ -140,8 +140,7 @@ final class NativeOidcResumeVault {
         guard subject.hasPrefix(prefix), (prefix.utf8.count + 1...255).contains(subject.utf8.count),
               subject.utf8.allSatisfy({ (33...126).contains($0) }) else { return nil }
         let digest = Data(SHA256.hash(data: Data((issuer.absoluteString + "\0" + subject).utf8)))
-        return digest.base64EncodedString().replacingOccurrences(of: "=", with: "")
-            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "+", with: "-")
+        return base64URLEncoded(digest)
     }
 
     private static func validDeviceID(_ value: String) -> Bool {

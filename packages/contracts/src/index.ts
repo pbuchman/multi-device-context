@@ -76,7 +76,7 @@ const textContentSchema = z
   })
   .strict();
 
-const attachmentContentSchema = z
+export const attachmentContentSchema = z
   .object({
     kind: z.literal("attachment"),
     name: z.string().min(1).max(255).regex(attachmentNamePattern),
@@ -286,8 +286,6 @@ export const AgentContextInputSchema = z.object({
   item: AgentItemInputSchema,
 }).strict();
 export type AgentItemInput = z.infer<typeof AgentItemInputSchema>;
-export const AgentKeyNameSchema = z.object({ name: z.string().trim().min(1).max(80) }).strict();
-export const RenameContextSchema = z.object({ title: TitleSchema }).strict();
 export const UpdateContextSchema = z.object({ title: TitleSchema.optional(), pinned: z.boolean().optional() }).strict()
   .refine(value => value.title !== undefined || value.pinned !== undefined, { message: "Provide title and/or pinned" });
 export type UpdateContext = z.infer<typeof UpdateContextSchema>;

@@ -282,7 +282,7 @@ it.each(["rename", "mark item for deletion", "delete item", "delete chat"])("dis
   const work = new TitleWorker(db, "test-only", undefined, settings).process(parent);
   try {
     await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(1));
-    if (action === "rename") await new AgentStore(db, bucket, backend).rename(uid, contextId, "My chosen title");
+    if (action === "rename") await new AgentStore(db, bucket, backend).updateContext(uid, contextId, { title: "My chosen title" });
     else if (action === "mark item for deletion") await item.update({ deleting: true });
     else if (action === "delete item") await backend.deleteItem(uid, contextId, itemId, identity());
     else await backend.deleteContext(uid, contextId, identity());

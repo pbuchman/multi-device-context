@@ -1,13 +1,10 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { AttachmentStore } from "./attachments.js";
-import { FieldPath, FieldValue, Timestamp, type Firestore, type Query } from "firebase-admin/firestore";
-import type { Storage } from "firebase-admin/storage";
-import { type AgentItemInput, type AgentKeyInfo, type Device, type UpdateContext, DeviceSchema, IdSchema, attachmentPath, comparePinnedContexts } from "@mdc/contracts";
-import type { Backend } from "./server.js";
+import { FieldPath, FieldValue, Timestamp, type Query } from "firebase-admin/firestore";
+import { type AgentItemInput, type AgentKeyInfo, type Device, type UpdateContext, DeviceSchema, IdSchema, comparePinnedContexts } from "@mdc/contracts";
 import { BackendConflictError, BackendNotFoundError } from "./backend-errors.js";
 import { DependencyUnavailable } from "./io-watchdog.js";
 
-type Bucket = ReturnType<Storage["bucket"]>;
 const agentDevice = { id: "00000000-0000-4000-8000-000000000002", name: "Agent" };
 export class BadInputError extends Error { statusCode = 400; }
 export type AgentContextListOptions = { deviceId?: string; order?: "asc" | "desc"; sort?: "created" | "pinned"; pinned?: true };
@@ -63,31 +60,9 @@ export function decodeCursor(value: string): [Timestamp, string] {
   } catch { throw new BadInputError(); }
 }
 export class AgentStore extends AttachmentStore {
-  async createKey(uid: string, name: string): Promise<AgentKeyInfo & { key: string }> {
-    const id = randomUUID();
-    const key = `mdc_${id}_${randomBytes(32).toString("base64url")}`;
-    const createdAt = Date.now();
-    await this.db.runTransaction(async tx => {
-      // Serialize concurrent creates for one owner, including the query of legacy keys.
-      const guard = this.db.doc(`internalAgentKeyOwners/${uid}`);
-      await tx.get(guard);
-      const existing = await tx.get(this.db.collection("agentKeys").where("uid", "==", uid).limit(10));
-      if (existing.size >= 10) throw Object.assign(new Error("Agent key limit reached"), { statusCode: 409 });
-      tx.set(guard, { updatedAt: FieldValue.serverTimestamp() });
-      tx.create(this.db.doc(`agentKeys/${id}`), { uid, name, digest: hash(key).toString("hex"), createdAt, lastUsedAt: null });
-    });
-    return { id, name, createdAt, lastUsedAt: null, key };
-  }
   async listKeys(uid: string): Promise<AgentKeyInfo[]> {
     const result = await this.db.collection("agentKeys").where("uid", "==", uid).get();
     return result.docs.map(d => ({ id: d.id, name: d.data().name, createdAt: d.data().createdAt, lastUsedAt: d.data().lastUsedAt }));
-  }
-  async revokeKey(uid: string, id: string): Promise<void> {
-    const ref = this.db.doc(`agentKeys/${id}`);
-    await this.db.runTransaction(async tx => {
-      const doc = await tx.get(ref);
-      if (doc.data()?.uid === uid) tx.delete(ref);
-    });
   }
   async authenticate(token: string, guardDeletion = false): Promise<{ uid: string; keyId: string } | undefined> {
     const parsed = parseAgentToken(token);
@@ -240,9 +215,6 @@ export class AgentStore extends AttachmentStore {
       tx.create(itemRef, { content: input.content, device, createdAt: timestamp, deleting: false, ready: input.content.kind !== "attachment" });
     });
     return this.getContext(uid, id);
-  }
-  async rename(uid: string, id: string, title: string) {
-    return this.updateContext(uid, id, { title });
   }
   async updateContext(uid: string, id: string, update: UpdateContext) {
     const ref = this.context(uid, id);

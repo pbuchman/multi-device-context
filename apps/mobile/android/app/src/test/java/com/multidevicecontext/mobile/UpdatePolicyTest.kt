@@ -72,13 +72,6 @@ class UpdatePolicyTest {
   assertFalse(UpdatePolicy.allowedArtifactRedirect("https://raw.githubusercontent.com/pbuchman/multi-device-context/main/file.apk"))
  }
 
- @Test fun verifiesBothDigestsAndExactSize() {
-  assertTrue(UpdatePolicy.verify(apk,apk.size.toLong(),sha256,sha512))
-  assertFalse(UpdatePolicy.verify(apk,apk.size.toLong()+1,sha256,sha512))
-  assertFalse(UpdatePolicy.verify(apk,apk.size.toLong(),"0".repeat(64),sha512))
-  assertFalse(UpdatePolicy.verify(apk,apk.size.toLong(),sha256,Base64.getEncoder().encodeToString(ByteArray(64))))
- }
-
  @Test fun streamsExactBytesWithProgressAndRejectsPartialOversizeOrWrongDigest() {
   val offer=AndroidUpdateOffer("0.5.5",10,"https://github.com/pbuchman/multi-device-context/releases/download/v0.5.5/Multi-Device-Context-0.5.5-android-v10-release.apk","update.apk",apk.size.toLong(),sha256,sha512,26)
   val progress=mutableListOf<Long>();val output=ByteArrayOutputStream()
@@ -87,6 +80,10 @@ class UpdatePolicyTest {
   assertThrows(IllegalArgumentException::class.java) { UpdateStream.copyAndVerify(ByteArrayInputStream(apk.copyOf(apk.size-1)),ByteArrayOutputStream(),offer) {} }
   assertThrows(IllegalArgumentException::class.java) { UpdateStream.copyAndVerify(ByteArrayInputStream(apk+byteArrayOf(1)),ByteArrayOutputStream(),offer) {} }
   assertThrows(IllegalArgumentException::class.java) { UpdateStream.copyAndVerify(ByteArrayInputStream(apk),ByteArrayOutputStream(),offer.copy(sha256="0".repeat(64))) {} }
+  assertThrows(IllegalArgumentException::class.java) {
+   val wrongDigest=offer.copy(sha512=Base64.getEncoder().encodeToString(ByteArray(64)))
+   UpdateStream.copyAndVerify(ByteArrayInputStream(apk),ByteArrayOutputStream(),wrongDigest) {}
+  }
  }
 
  @Test fun propagatesAnInterruptedNetworkStreamWithoutAcceptingPartialBytes() {

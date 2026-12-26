@@ -60,18 +60,28 @@ it("does not accept a late refresh or serve any request after policy invalidatio
  const pending = cloud.refreshContexts(); cloud.invalidate(); finish({ docs: [], metadata: { hasPendingWrites: false } });
  await expect(pending).rejects.toThrow(/access/i); await expect(cloud.refreshContexts()).rejects.toThrow(/access/i);
 });
-it.each(["text/plain", "image/png"])("uploads %s with the API's raw-byte transport MIME", async contentType => {
+it.each([
+  ["text/plain", 204, 404, true],
+  ["image/png", 204, 404, true],
+  ["image/png", 200, 204, true],
+  ["image/png", 200, 404, false],
+  ["image/png", 500, 204, true],
+  ["image/png", 500, 200, false],
+] as const)("uploads %s via raw bytes and verifies PUT %i with recovery %i", async (contentType, uploadStatus, recoveryStatus, success) => {
  const firestore = await import("firebase/firestore");
  vi.mocked(firestore.writeBatch).mockReturnValue({ set: vi.fn(), update: vi.fn(), commit: async () => {} } as never);
  const calls: RequestInit[] = []; let completions = 0;
  vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
    calls.push(init);
-   if (init.method === "PUT") return new Response(null, { status: 204 });
-   return new Response(null, { status: ++completions === 1 ? 404 : 204 });
+   if (init.method === "PUT") return new Response(null, { status: uploadStatus });
+   return new Response(null, { status: ++completions === 1 ? 404 : recoveryStatus });
  }));
  try {
    const cloud = new FirebaseCloud({} as FirebaseApp, "uid", async () => "firebase", device);
-   await cloud.publish({ contextId: "11111111-1111-4111-8111-111111111112", itemId: "11111111-1111-4111-8111-111111111113", title: "File", createsContext: true, device: { id: device.id, name: device.name }, content: { kind: "attachment", name: "file", contentType, size: 3 }, bytes: new Uint8Array([0, 255, 1]) } as QueuedShare);
+   const result = cloud.publish({ contextId: "11111111-1111-4111-8111-111111111112", itemId: "11111111-1111-4111-8111-111111111113", title: "File", createsContext: true, device: { id: device.id, name: device.name }, content: { kind: "attachment", name: "file", contentType, size: 3 }, bytes: new Uint8Array([0, 255, 1]) } as QueuedShare);
+   if (success) await expect(result).resolves.toBeUndefined();
+   else await expect(result).rejects.toMatchObject({ retryable: true });
+   expect(calls.map(call => call.method)).toEqual(uploadStatus === 204 ? ["POST", "PUT"] : ["POST", "PUT", "POST"]);
    expect(calls.find(call => call.method === "PUT")?.headers).toMatchObject({ authorization: "Bearer firebase", "content-type": "application/octet-stream" });
  } finally { vi.unstubAllGlobals(); }
 });

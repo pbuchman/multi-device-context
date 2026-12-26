@@ -9,6 +9,7 @@ import type { ContextOrigin, Content, Id } from "@mdc/contracts";
 import { createRoot } from "react-dom/client";
 
 import { ContextWorkspace, type WorkspaceServices } from "./App.js";
+import { removeFixture } from "./workspace-fixture.js";
 import { FirebaseCloud, type CloudSnapshot } from "./cloud.js";
 import type { ContextRecord, ItemIdentity, ItemRecord } from "./model.js";
 import type { NativeVoiceBridge, NativeVoiceItem, NativeVoiceState } from "./voice-native.js";
@@ -279,6 +280,7 @@ const availableUpdate = async () => ({
   platform: "android", currentVersion: "0.10.5", availableVersion: "0.11.0", status: "available",
 } as const);
 const services: WorkspaceServices = {
+  remove: removeFixture,
   ...(voiceAndroidLayout && new URLSearchParams(location.search).has("availableUpdate") ? {
     nativeUpdates: {
       getUpdateState: availableUpdate, checkForUpdates: availableUpdate,
@@ -331,7 +333,7 @@ const services: WorkspaceServices = {
     async deleteItem(contextId, itemId) { items.set(contextId, (items.get(contextId) ?? []).filter((entry) => entry.id !== itemId)); emitItems(contextId); },
     async attachmentBytes(contextId, itemId, content) { if (voiceCloud && content.contentType.startsWith("audio/")) return voiceCloud.attachmentBytes(contextId, itemId, content); return showcase && content.name === "calm-workspace-board.png" ? illustrationBytes() : png; },
   },
-  outbox: fixtureOutbox ?? { namespace: "browser-test:browser-test", async enqueue() {}, async count() { return 0; }, async clear() {}, async retry() {}, async list() { return []; } },
+  outbox: fixtureOutbox ?? { namespace: "browser-test:browser-test", async enqueue() {}, async enqueueBatch() {}, async count() { return 0; }, async clear() {}, async retry() {}, async list() { return []; } },
   drain: feedbackRunner ? async () => { if (navigator.onLine) await feedbackRunner.drain(); } : drainVoice,
   async copyText(text) {
     if (rejectCopy) { rejectCopy = false; throw new DOMException("Clipboard permission denied", "NotAllowedError"); }

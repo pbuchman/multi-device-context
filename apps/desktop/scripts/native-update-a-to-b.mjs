@@ -17,7 +17,6 @@ import {
   preparePrivateTestWorkspace,
   previousVersion,
   readArchiveManifest,
-  removePrivateWorkspace,
   startFixtureServer,
 } from "./native-update-fixture.mjs";
 import {
@@ -691,6 +690,6 @@ try {
     }
   }
   await writeFile(reportPath, JSON.stringify(report, null, 2) + "\n");
-  if (process.env.MDC_KEEP_NATIVE_UPDATE_FIXTURE !== "1" && !macKeychain) await removePrivateWorkspace(privateRoot);
+  if (process.env.MDC_KEEP_NATIVE_UPDATE_FIXTURE !== "1" && !macKeychain) await rm(privateRoot, { recursive: true, force: true });
   console.log(JSON.stringify(report, null, 2));
 }

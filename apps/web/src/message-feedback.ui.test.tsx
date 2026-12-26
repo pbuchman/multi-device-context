@@ -3,6 +3,7 @@ import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ContextWorkspace, type WorkspaceServices } from "./App.js";
+import { removeFixture } from "./workspace-fixture.js";
 import { DurableOutbox } from "./outbox.js";
 import type { ContextRecord, ItemRecord } from "./model.js";
 
@@ -22,6 +23,7 @@ function fixture(records: ItemRecord[] = []) {
   const queue = outbox = new DurableOutbox({ projectId: "message-feedback", uid: crypto.randomUUID() });
   let emitItems: (records: ItemRecord[]) => void;
   const services = {
+    remove: removeFixture,
     viewer: { uid: queue.namespace, name: "QA" }, device, outbox: queue, initialContextId: contextId,
     cloud: {
       subscribeContexts: emit => { emit(snapshot([chat])); return () => {}; },

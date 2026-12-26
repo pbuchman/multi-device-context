@@ -144,13 +144,9 @@ public final class NativeIpadVoiceRecovery {
     }
 
     private func key(_ scope: NativeIpadWorkspaceScope) throws -> String {
-        guard Self.validKey(scope.partition), NativeFirebaseIdentifiers.uuid(scope.device.id) else { throw Failure.invalid }
+        guard isLowercaseSHA256Hex(scope.partition), NativeFirebaseIdentifiers.uuid(scope.device.id) else { throw Failure.invalid }
         return nativeFirebaseWriteDigest(["workspace-voice-v1", scope.partition, scope.device.id,
                                           scope.device.mode.rawValue, String(scope.device.version)].joined(separator: "\0"))
-    }
-
-    private static func validKey(_ value: String) -> Bool {
-        value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 
     private func directory(_ key: String, create: Bool) throws -> NativeIpadVoiceStage.DirectoryIdentity {
@@ -171,7 +167,7 @@ public final class NativeIpadVoiceRecovery {
     private func expireOldPartitions(excluding key: String) throws {
         for path in try entries(root) {
             let name = path.lastPathComponent
-            guard Self.validKey(name), name != key else { continue }
+            guard isLowercaseSHA256Hex(name), name != key else { continue }
             let partition = try NativeIpadVoiceStage.DirectoryIdentity(path)
             let takes = try entries(partition)
             if !takes.isEmpty {

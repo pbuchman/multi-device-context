@@ -150,22 +150,8 @@ actor NativeOidcIssuerKeys {
         return response.body
     }
 
-    private final class DenyRedirects: NSObject, URLSessionTaskDelegate {
-        func urlSession(_ session: URLSession, task: URLSessionTask,
-                        willPerformHTTPRedirection response: HTTPURLResponse,
-                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-            completionHandler(nil)
-        }
-    }
-
     private static func https(_ request: URLRequest, limit: Int) async throws -> Response {
-        let config = URLSessionConfiguration.ephemeral
-        config.httpShouldSetCookies = false
-        config.httpCookieStorage = nil
-        config.urlCredentialStorage = nil
-        config.urlCache = nil
-        config.timeoutIntervalForResource = 20
-        let session = URLSession(configuration: config, delegate: DenyRedirects(), delegateQueue: nil)
+        let session = makeNonRedirectingSession(resourceTimeout: 20)
         defer { session.invalidateAndCancel() }
         let (bytes, response) = try await session.bytes(for: request)
         guard let response = response as? HTTPURLResponse, let url = response.url,
@@ -267,14 +253,11 @@ actor NativeOidcIssuerKeys {
     private static func base64URL(_ text: some StringProtocol, maxBytes: Int) -> Data? {
         let count = text.utf8.count
         guard count > 0, count <= (maxBytes * 4 + 2) / 3, count % 4 != 1,
-              text.utf8.allSatisfy({
-                  (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 95
-              }) else { return nil }
+              text.utf8.allSatisfy(isBase64URLByte) else { return nil }
         let normal = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
         guard let decoded = Data(base64Encoded: normal + String(repeating: "=", count: (4 - count % 4) % 4)),
               decoded.count <= maxBytes else { return nil }
-        let canonical = decoded.base64EncodedString().replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        let canonical = base64URLEncoded(decoded)
         guard canonical == text else { return nil }
         return decoded
     }

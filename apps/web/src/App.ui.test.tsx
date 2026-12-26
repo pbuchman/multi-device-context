@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { DurableOutbox } from "./outbox.js";
+import { ContextOperations } from "./operations.js";
 import { DraftStore } from "./drafts.js";
 import { ContextWorkspace, sharePartsFromSnapshot, type WorkspaceServices } from "./App.js";
 import type { CloudSnapshot } from "./cloud.js";
@@ -10,66 +12,13 @@ import type { ContextRecord, ItemRecord } from "./model.js";
 import type { NativeUpdateClient } from "./updates.js";
 import type { UpdateState } from "@mdc/contracts";
 import { WebVoiceCapture } from "./voice-capture.js";
-
-const alpha = "00000000-0000-4000-8000-000000000001";
-const beta = "00000000-0000-4000-8000-000000000002";
-const contexts: ContextRecord[] = [
-  { id: alpha, title: "Alpha", createdAt: 1, updatedAt: 20, syncState: "synced" },
-  { id: beta, title: "Beta", createdAt: 2, updatedAt: 10, syncState: "synced" },
-];
+import { alpha, beta, contexts, services } from "./workspace-test-services.js";
 
 afterEach(() => {
   cleanup(); localStorage.clear(); history.replaceState({}, "", "/"); vi.unstubAllGlobals();
   Object.defineProperty(window, "innerWidth", { configurable: true, value: 1024 });
   window.matchMedia = vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() });
 });
-
-function services(initialContexts = contexts) {
-  let contextListener: ((snapshot: CloudSnapshot<ContextRecord>) => void) | undefined;
-  let contextSnapshot: CloudSnapshot<ContextRecord> = {
-    records: initialContexts,
-    fromCache: initialContexts.some((context) => context.syncState === "cached"),
-    hasPendingWrites: initialContexts.some((context) => context.syncState === "pending"),
-  };
-  const items = new Map<string, (snapshot: CloudSnapshot<ItemRecord>) => void>();
-  const value: WorkspaceServices = {
-    viewer: { uid: "user", name: "Alex", email: "alex@example.com" },
-    device: { id: "00000000-0000-4000-8000-000000000010", name: "Dell Pro" },
-    cloud: {
-      subscribeContexts: vi.fn((emit) => {
-        contextListener = emit;
-        emit(contextSnapshot);
-        return () => undefined;
-      }),
-      subscribeItems: vi.fn((contextId, emit) => {
-        items.set(contextId, emit);
-        emit({ records: [], fromCache: false, hasPendingWrites: false });
-        return () => undefined;
-      }),
-      renameContext: vi.fn(async () => undefined),
-      deleteContext: vi.fn(async () => undefined),
-      deleteItem: vi.fn(async () => undefined),
-      attachmentBytes: vi.fn(async () => new Uint8Array()),
-    },
-    outbox: {
-      namespace: `project:user:${crypto.randomUUID()}`,
-      enqueue: vi.fn(async () => undefined),
-      count: vi.fn(async () => 0),
-      clear: vi.fn(async () => undefined),
-      retry: vi.fn(async () => undefined),
-      list: vi.fn(async () => []),
-    },
-    drain: vi.fn(async () => undefined),
-    copyText: vi.fn(async () => undefined),
-    copyFile: vi.fn(async () => undefined),
-    saveFile: vi.fn(async () => true),
-    signOut: vi.fn(async () => undefined),
-  };
-  return { value, items, emitContexts: (records: ContextRecord[], metadata = { fromCache: false, hasPendingWrites: false }) => {
-    contextSnapshot = { records, ...metadata };
-    contextListener?.(contextSnapshot);
-  } };
-}
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -651,8 +600,17 @@ describe("ContextWorkspace", () => {
 });
 
 
-it("R4: Retry repeats the failed deletion instead of only draining shares", async () => {
-  const test = services(); vi.spyOn(window, "confirm").mockReturnValue(true);
+it("R4: Retry repeats the failed deletion instead of only draining shares", async ({ onTestFinished }) => {
+  const test = services();
+  const outbox = new DurableOutbox({ projectId: "deletion-retry", uid: crypto.randomUUID() });
+  const operations = new ContextOperations(outbox, {
+    deletionMarkers: async () => ({ contexts: [], items: [] }),
+    publish: vi.fn(), deleteContext: test.value.cloud.deleteContext, deleteItem: test.value.cloud.deleteItem,
+  });
+  onTestFinished(() => { operations.runner.stop(); outbox.close(); });
+  test.value.outbox = outbox;
+  test.value.remove = operations.remove.bind(operations);
+  test.value.drain = () => operations.runner.drain();
   vi.mocked(test.value.cloud.deleteContext).mockRejectedValueOnce(new TypeError("offline"));
   render(<ContextWorkspace services={test.value} />);
   await userEvent.click(screen.getByRole("button", { name: "Options for Alpha" }));
@@ -661,7 +619,7 @@ it("R4: Retry repeats the failed deletion instead of only draining shares", asyn
   expect((await screen.findByRole("alert")).textContent).toContain("not confirmed");
   await userEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(test.value.cloud.deleteContext).toHaveBeenCalledTimes(2));
-  vi.restoreAllMocks();
+  await waitFor(async () => expect(await outbox.deletions()).toEqual([]));
 });
 it("R5: removing an optimistic queued message removes the displayed content", async () => {
   const test = services([]); test.value.outbox.removeItem = vi.fn(async () => {});
@@ -733,7 +691,7 @@ it("requests empty-context cleanup only when deleting the final visible message"
 it("routes desktop New chat and Delete chat menu commands through existing draft and confirmation flows", async () => {
   const test = services();
   let command!: Parameters<NonNullable<WorkspaceServices["subscribeCommands"]>>[0];
-  test.value.isDesktop = true; test.value.shortcutPlatform = "darwin";
+  test.value.platformKind = "desktop"; test.value.shortcutPlatform = "darwin";
   test.value.subscribeCommands = callback => { command = callback; return () => {}; };
   test.value.completeCommand = vi.fn(async () => {});
   render(<ContextWorkspace services={test.value} />);
@@ -753,7 +711,7 @@ it("routes desktop New chat and Delete chat menu commands through existing draft
 
 it("acknowledges native reload only after the current draft reaches local storage", async () => {
   const test = services();let command!: Parameters<NonNullable<WorkspaceServices["subscribeCommands"]>>[0];
-  test.value.isDesktop = true;
+  test.value.platformKind = "desktop";
   test.value.subscribeCommands = callback => { command = callback; return () => {}; };
   test.value.completeCommand = vi.fn(async () => {});
   render(<ContextWorkspace services={test.value} />);
@@ -770,7 +728,7 @@ it("acknowledges native reload only after the current draft reaches local storag
 
 it("freezes edits and chat actions until native lifecycle completion", async () => {
   const test = services(); let command!: Parameters<NonNullable<WorkspaceServices["subscribeCommands"]>>[0];
-  test.value.isDesktop = true; test.value.subscribeCommands = listener => { command = listener; return () => {}; };
+  test.value.platformKind = "desktop"; test.value.subscribeCommands = listener => { command = listener; return () => {}; };
   test.value.completeCommand = vi.fn(async () => {});
   render(<ContextWorkspace services={test.value} />);
   await userEvent.click(screen.getByRole("button", { name: /^Alpha$/ }));

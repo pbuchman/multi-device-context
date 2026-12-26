@@ -90,11 +90,9 @@ describe("cloud publishing", () => {
     expect(adapter.upload).not.toHaveBeenCalled();
   });
 
-  it("uploads exact bytes only after a missing completion, then finalizes", async () => {
+  it("accepts a confirmed upload without a redundant completion request", async () => {
     const adapter = port({
-      completeAttachment: vi.fn()
-        .mockResolvedValueOnce("missing")
-        .mockResolvedValueOnce("complete"),
+      completeAttachment: vi.fn(async () => "missing" as const),
     });
     const bytes = new Uint8Array([0, 255, 3]);
     const record = {
@@ -106,7 +104,7 @@ describe("cloud publishing", () => {
     expect(adapter.createInitial).toHaveBeenCalledWith(record);
     expect(adapter.findItem).not.toHaveBeenCalled();
     expect(adapter.upload).toHaveBeenCalledWith(record, bytes);
-    expect(adapter.completeAttachment).toHaveBeenCalledTimes(2);
+    expect(adapter.completeAttachment).toHaveBeenCalledTimes(1);
   });
 
   it("never recreates a missing context for an append", async () => {

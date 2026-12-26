@@ -1,3 +1,4 @@
+import { attachmentPath } from "@mdc/contracts";
 import { FieldValue } from "firebase-admin/firestore";
 import { cancelVoiceItem } from "./voice-data.js";
 import { diagnostic } from "./diagnostics.js";
@@ -42,10 +43,6 @@ function contextPath(uid: string, contextId: string): string {
 
 function itemPath(uid: string, contextId: string, itemId: string): string {
   return `${contextPath(uid, contextId)}/items/${itemId}`;
-}
-
-function objectPath(uid: string, contextId: string, itemId: string): string {
-  return `${itemPath(uid, contextId, itemId)}/original`;
 }
 
 function isMissingObject(error: unknown): boolean {
@@ -116,7 +113,7 @@ export class FirebaseBackend implements Backend {
     this.assertCompletable(context, item);
     if (item.ready === true) return;
 
-    const file = this.bucket.file(objectPath(uid, contextId, itemId));
+    const file = this.bucket.file(attachmentPath(uid, contextId, itemId));
     let metadata: { size?: string | number; contentType?: string };
     try {
       [metadata] = await file.getMetadata();

@@ -1,6 +1,5 @@
-import { WindowLimit } from "./limits.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { AgentContextInputSchema, AgentItemInputSchema, AgentKeyNameSchema, IdSchema, UpdateContextSchema } from "@mdc/contracts";
+import { AgentContextInputSchema, AgentItemInputSchema, IdSchema, UpdateContextSchema } from "@mdc/contracts";
 import { type AgentStore, type AgentContextListOptions, BadInputError } from "./agent-store.js";
 import type { AuthVerifier } from "./auth.js";
 import type { Backend } from "./server.js";
@@ -8,7 +7,7 @@ import { BackendConflictError, BackendNotFoundError } from "./backend-errors.js"
 import { DependencyUnavailable } from "./io-watchdog.js";
 import { reportUnexpected, type ReportServerError } from "./error-reporting.js";
 
-export type AgentPort = Pick<AgentStore, "createKey" | "listKeys" | "revokeKey" | "authenticate" | "getContext" | "listContexts" | "listDevices" | "listItems" | "writeItem" | "updateContext" | "download" | "upload">;
+export type AgentPort = Pick<AgentStore, "listKeys" | "authenticate" | "getContext" | "listContexts" | "listDevices" | "listItems" | "writeItem" | "updateContext" | "download" | "upload">;
 function bearer(request: FastifyRequest): string {
   return /^Bearer ([^\s]+)$/.exec(request.headers.authorization ?? "")?.[1] ?? "";
 }
@@ -37,8 +36,8 @@ function contextOptions(request: FastifyRequest): AgentContextListOptions {
   return { order, ...(query.deviceId === undefined ? {} : { deviceId: id(query.deviceId) }),
     ...(query.sort === undefined ? {} : { sort: query.sort as "created" | "pinned" }), ...(query.pinned === undefined ? {} : { pinned: true }) };
 }
-export function registerAgentRoutes(app: FastifyInstance, store: AgentPort, verifier: AuthVerifier, backend: Backend, allowOwner: (request: FastifyRequest, uid: string) => void = () => {}, reportError?: ReportServerError) {
-  const keyCreation = new WindowLimit(5);
+export function registerAgentRoutes(app: FastifyInstance, store: AgentPort, verifier: AuthVerifier, backend: Backend, allowOwner: (request: FastifyRequest, uid: string) => void, reportError?: ReportServerError) {
+  const owner = (r: FastifyRequest) => (r as FastifyRequest & { ownerUid: string }).ownerUid;
   // Auth0-only key administration. Agent tokens deliberately do not enter this verifier.
   void app.register(async admin => {
     admin.decorateRequest("ownerUid", "");
@@ -50,7 +49,6 @@ export function registerAgentRoutes(app: FastifyInstance, store: AgentPort, veri
       (request as FastifyRequest & { ownerUid: string }).ownerUid = uid;
       reply.header("cache-control", "no-store");
     });
-    const owner = (r: FastifyRequest) => (r as FastifyRequest & { ownerUid: string }).ownerUid;
     admin.get("/api/agent-keys", r => store.listKeys(owner(r)));
     // Mutations are available only through action-bound passkey ceremonies.
   });
@@ -71,7 +69,6 @@ export function registerAgentRoutes(app: FastifyInstance, store: AgentPort, veri
       reportUnexpected(reportError, "agent_api", status);
       return reply.code(status).send({ error: status === 404 ? "Not Found" : status === 409 ? "Conflict" : status === 400 ? "Bad Request" : status === 503 ? "Service Unavailable" : "Request Failed" });
     });
-    const owner = (r: FastifyRequest) => (r as FastifyRequest & { ownerUid: string }).ownerUid;
     const base = "/api/agent/v1/contexts";
     api.get("/api/agent/v1/devices", r => store.listDevices(owner(r)));
     api.get(base, r => store.listContexts(owner(r), ...paging(r), contextOptions(r)));

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ContextWorkspace, type WorkspaceServices } from "./App.js";
+import { removeFixture } from "./workspace-fixture.js";
 import { DraftStore, emptyDraft } from "./drafts.js";
 import { DurableOutbox } from "./outbox.js";
 import type { ContextRecord } from "./model.js";
@@ -20,6 +21,7 @@ it.each([false, true])("preserves newer text across an older failed draft write 
   const store = new DraftStore(outbox.namespace);
   await store.save(contextId, { ...emptyDraft(), local: false, text: "Previously saved" });
   const services: WorkspaceServices = {
+    remove: removeFixture,
     viewer: { uid: "local-audit", name: "QA" }, device, outbox, initialContextId: contextId,
     cloud: {
       subscribeContexts: emit => { emit(snapshot([chat])); return () => {}; },

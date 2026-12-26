@@ -5,6 +5,7 @@ import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import { getStorage } from "firebase-admin/storage";
 import { getAuth } from "firebase-admin/auth";
 import { beforeAll, afterAll, describe, it, expect, vi } from "vitest";
+import { FirestoreAccessAdministration, type AccessAction } from "./access.js";
 import { AgentStore } from "./agent-store.js";
 import { FirebaseBackend } from "./firebase.js";
 import { AccountSettings } from "./settings.js";
@@ -17,9 +18,31 @@ const backend = new FirebaseBackend({ firestore: db, bucket, auth: getAuth(app) 
 const store = new AgentStore(db, bucket, backend);
 const owner = "agent-integration-owner"; const other = "agent-integration-other";
 const content = { kind: "text" as const, text: "Prepare context sharing release" };
-beforeAll(async () => { await db.recursiveDelete(db.doc(`users/${owner}`)); });
+const access = new FirestoreAccessAdministration(db, {
+  origin: "https://app.example.test",
+  webauthn: {
+    generateAuthenticationOptions: async () => ({ challenge: randomUUID() }),
+    verifyAuthenticationResponse: async () => ({ verified: true, authenticationInfo: { newCounter: 0 } }),
+  } as never,
+});
+
+async function performKeyAction(action: Extract<AccessAction, { action: "create-agent-key" | "revoke-agent-key" }>) {
+  const challenge = await access.challenge(owner, action);
+  return access.complete(owner, challenge.challengeId, {} as never);
+}
+
+beforeAll(async () => {
+  for (const uid of [owner, other]) {
+    await db.recursiveDelete(db.doc(`users/${uid}`));
+    await db.doc(`users/${uid}/accessSecurity/passkey`).set({
+      id: randomUUID(), publicKey: "AQID", counter: 0, revision: randomUUID(), userId: uid,
+    });
+  }
+});
 afterAll(async () => {
-  vi.unstubAllGlobals(); await db.recursiveDelete(db.doc(`users/${owner}`));
+  vi.unstubAllGlobals();
+  for (const uid of [owner, other]) await db.recursiveDelete(db.doc(`users/${uid}`));
+  await db.doc(`internalAgentKeyOwners/${owner}`).delete();
   for (const doc of (await db.collection("agentKeys").where("uid", "==", owner).get()).docs) await doc.ref.delete();
   await bucket.deleteFiles({ prefix: `users/${owner}/` }); await deleteApp(app);
 });
@@ -59,12 +82,17 @@ describe("agent persistence and title races", () => {
     await expect(store.updateContext(owner, id, { pinned: true })).rejects.toBeInstanceOf(BackendNotFoundError);
   });
   it("stores only key hashes, isolates owners, and revokes immediately", async () => {
-    const key = await store.createKey(owner, "Integration");
+    const result = await performKeyAction({ action: "create-agent-key", name: "Integration" });
+    if (result.kind !== "agent-key") throw new Error("Expected an agent key");
+    const { key } = result;
     expect((await db.doc(`agentKeys/${key.id}`).get()).data()).not.toHaveProperty("key");
     expect(JSON.stringify(await store.listKeys(owner))).not.toContain(key.key);
     expect(await store.authenticate(key.key)).toEqual({ uid: owner, keyId: key.id });
-    await store.revokeKey(other, key.id); expect(await store.authenticate(key.key)).toBeTruthy();
-    await store.revokeKey(owner, key.id); expect(await store.authenticate(key.key)).toBeUndefined();
+    const revoke = { action: "revoke-agent-key", targetId: key.id } as const;
+    await expect(access.challenge(other, revoke)).rejects.toMatchObject({ statusCode: 404 });
+    expect(await store.authenticate(key.key)).toEqual({ uid: owner, keyId: key.id });
+    await expect(performKeyAction(revoke)).resolves.toEqual({ kind: "revoked", id: key.id });
+    expect(await store.authenticate(key.key)).toBeUndefined();
   });
   it("paginates without skips and prevents replay from resurrecting deleted content", async () => {
     const id = randomUUID(); const item = { id: randomUUID(), content };
@@ -181,9 +209,9 @@ describe("agent persistence and title races", () => {
   });
   it("R2: ten active keys is an enforced owner limit", async () => {
     for (const doc of (await db.collection("agentKeys").where("uid", "==", owner).get()).docs) await doc.ref.delete();
-    for (let i = 0; i < 10; i++) await store.createKey(owner, `Key ${i}`);
-    await expect(store.createKey(owner, "Overflow")).rejects.toMatchObject({ statusCode: 409 });
-    for (const key of await store.listKeys(owner)) await store.revokeKey(owner, key.id);
+    for (let i = 0; i < 10; i++) await performKeyAction({ action: "create-agent-key", name: `Key ${i}` });
+    await expect(performKeyAction({ action: "create-agent-key", name: "Overflow" })).rejects.toMatchObject({ statusCode: 409 });
+    expect(await store.listKeys(owner)).toHaveLength(10);
   });
   it("does not overwrite manual titles or revive a deleted context after an AI response", async () => {
     const settings = new AccountSettings(db); await settings.set(owner, { aiTitlesEnabled: true });
@@ -194,7 +222,7 @@ describe("agent persistence and title races", () => {
       const fetcher = vi.fn(() => new Promise<Response>(resolve => { respond = resolve; })); vi.stubGlobal("fetch", fetcher);
       const pending = worker.process(store.context(owner, id));
       await vi.waitFor(() => expect(fetcher).toHaveBeenCalled());
-      if (action === "rename") await store.rename(owner, id, "My chosen name"); else await backend.deleteContext(owner, id);
+      if (action === "rename") await store.updateContext(owner, id, { title: "My chosen name" }); else await backend.deleteContext(owner, id);
       respond(new Response(JSON.stringify({ choices: [{ message: { content: "Model title" } }] })));
       await pending;
       if (action === "rename") expect((await store.getContext(owner, id)).title).toBe("My chosen name");

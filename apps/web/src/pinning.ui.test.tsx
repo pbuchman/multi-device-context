@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ContextWorkspace, type WorkspaceServices } from "./App.js";
+import { removeFixture } from "./workspace-fixture.js";
 import type { ContextRecord } from "./model.js";
 
 const alpha = "00000000-0000-4000-8000-000000000001";
@@ -18,13 +19,14 @@ function fixture(initial = records(), platformKind: WorkspaceServices["platformK
   let current = initial;
   let emit: (records: ContextRecord[], cached?: boolean) => void = () => {};
   const services: WorkspaceServices = {
+    remove: removeFixture,
     platformKind, viewer: { uid: "pin-user", name: "Alex" }, device: { id: alpha, name: "Laptop" },
     cloud: {
       subscribeContexts: listener => { emit = (records, cached = false) => { current = records; listener({ records, fromCache: cached, hasPendingWrites: false }); }; emit(current); return () => {}; },
       subscribeItems: (_, listener) => { listener({ records: [], fromCache: false, hasPendingWrites: false }); return () => {}; },
       setContextPinned: vi.fn(async () => {}), renameContext: vi.fn(async () => {}), deleteContext: vi.fn(async () => {}), deleteItem: vi.fn(async () => {}), attachmentBytes: async () => new Uint8Array(),
     },
-    outbox: { namespace: `pins:${crypto.randomUUID()}`, enqueue: vi.fn(async () => {}), count: async () => 0, list: async () => [], clear: async () => {}, retry: async () => {} },
+    outbox: { namespace: `pins:${crypto.randomUUID()}`, enqueue: vi.fn(async () => {}), enqueueBatch: vi.fn(async () => {}), count: async () => 0, list: async () => [], clear: async () => {}, retry: async () => {} },
     drain: async () => {}, copyText: async () => {}, copyFile: async () => {}, saveFile: async () => true, signOut: async () => {},
   };
   return { services, emit: (next: ContextRecord[], cached = false) => emit(next, cached), pin: (id: string, time: number | null) => emit(current.map(context => context.id === id ? { ...context, pinnedAt: time } : context)) };

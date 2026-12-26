@@ -136,11 +136,6 @@ object UpdatePolicy {
   return uri.port==-1 && uri.host in setOf("github.com","objects.githubusercontent.com","release-assets.githubusercontent.com","github-releases.githubusercontent.com")
  }
 
- fun verify(bytes:ByteArray,size:Long,sha256:String,sha512:String):Boolean =
-  bytes.size.toLong()==size && digest("SHA-256",bytes)==sha256 && Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-512").digest(bytes))==sha512
-
- fun digest(algorithm:String,bytes:ByteArray)=MessageDigest.getInstance(algorithm).digest(bytes).joinToString("") {"%02x".format(it)}
-
  private fun validateDesktopArtifact(value:JSONObject,version:String,arch:String,format:String,suffix:String,minimum:String) {
   exactKeys(value,setOf("platform","arch","format","name","url","size","sha256","sha512","minimumSystemVersion"))
   val name="Multi-Device-Context-$version-$suffix"

@@ -96,13 +96,7 @@ public struct NativeIpadWorkspaceAuthority: Sendable {
         if let contentType = route.contentType { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
         request.httpBody = route.data
         try await require()
-        let config = URLSessionConfiguration.ephemeral
-        config.httpShouldSetCookies = false
-        config.httpCookieStorage = nil
-        config.urlCredentialStorage = nil
-        config.urlCache = nil
-        config.timeoutIntervalForResource = 10 * 60
-        let session = URLSession(configuration: config, delegate: DenyRedirects(), delegateQueue: nil)
+        let session = makeNonRedirectingSession(resourceTimeout: 10 * 60)
         defer { session.invalidateAndCancel() }
         let (body, raw): (Data, URLResponse)
         if let file = route.file {
@@ -174,13 +168,6 @@ public struct NativeIpadWorkspaceAuthority: Sendable {
         case let .putSettings(data): return .init(path: "/api/settings", method: "PATCH", data: data, contentType: "application/json")
         case .getDictionary: return .init(path: "/api/voice/dictionary", method: "GET")
         case let .putDictionary(data): return .init(path: "/api/voice/dictionary", method: "PUT", data: data, contentType: "application/json")
-        }
-    }
-
-    private final class DenyRedirects: NSObject, URLSessionTaskDelegate {
-        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-            completionHandler(nil)
         }
     }
 }
