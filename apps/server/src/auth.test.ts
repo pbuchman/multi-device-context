@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import type { RuntimeConfig } from "@mdc/contracts";
+import { publicConfig as config } from "./runtime-config.fixture.js";
 import {
   SignJWT,
   generateKeyPair,
@@ -10,25 +11,6 @@ import {
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { createAuthVerifier, createIosAuthVerifier } from "./auth.js";
-
-const config: RuntimeConfig = {
-  appOrigin: "https://app.example.test",
-  auth0: {
-    domain: "login.example.test",
-    audience: "https://api.example.test",
-    webClientId: "web-client",
-    nativeClientId: "native-client",
-    connection: "google-oauth2",
-  },
-  firebase: {
-    apiKey: "public-api-key",
-    authDomain: "demo-mdc.firebaseapp.com",
-    projectId: "demo-mdc",
-    storageBucket: "demo-mdc.firebasestorage.app",
-  },
-  limits: { maxTextBytes: 262_144, maxAttachmentBytes: 104_857_600 },
-  bridgeVersion: 1,
-};
 
 let privateKey: CryptoKey;
 let publicKey: CryptoKey;

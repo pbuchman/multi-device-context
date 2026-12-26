@@ -49,8 +49,11 @@ doesn't grant that access.
    item. Text and code are ready immediately. A file starts with `ready: false`.
 3. **Transfer.** Under `/api/contexts/{contextId}/items/{itemId}`, the client
    tries `POST /complete` first. A previous attempt may already have stored
-   the object. If missing, it streams bytes with `PUT /content`, then retries
-   completion. The [attachment store](../apps/server/src/attachments.ts)
+   the object. If missing, it streams bytes with `PUT /content`. The server
+   finalizes the item before returning HTTP 204. If the upload fails or the
+   client misses that confirmation, it retries `POST /complete` before
+   resending any bytes. Only HTTP 204 confirms success for either request.
+   The [attachment store](../apps/server/src/attachments.ts)
    checks size and prevents overwriting an existing object. A reader uses
    `GET /content` for the ready item. [Storage rules](../infra/storage.rules)
    deny direct client access.

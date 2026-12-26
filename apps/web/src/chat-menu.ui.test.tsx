@@ -3,12 +3,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ContextWorkspace, type WorkspaceServices } from "./App.js";
+import { removeFixture } from "./workspace-fixture.js";
 const alpha = "00000000-0000-4000-8000-000000000001";
 const beta = "00000000-0000-4000-8000-000000000002";
 function fixture(platformKind: WorkspaceServices["platformKind"] = "desktop") {
   let emitContexts: (records: import("./model.js").ContextRecord[]) => void = () => {};
   let navigate: ((id?: string) => void) | undefined;
   const services: WorkspaceServices = {
+    remove: removeFixture,
     platformKind, viewer: { uid: "compact-user", name: "Alex" }, device: { id: beta, name: "Laptop" },
     subscribeNavigation: listener => { navigate = listener; return () => {}; },
     cloud: {

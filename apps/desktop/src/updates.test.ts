@@ -80,6 +80,21 @@ describe("native update state", () => {
     expect(oldSystem.backend.prepare).not.toHaveBeenCalled();
   });
 
+  it("bounds progress by the validated catalog size even if the backend reports zero total", async () => {
+    const { manager, backend, catalog } = fixture();
+    vi.mocked(backend.download).mockImplementationOnce(async (artifact, progress) => {
+      progress(artifact.size + 1, 0);
+      return { artifact, path: `/private/${artifact.name}`, identity: "verified" };
+    });
+    const size = catalog.artifacts[0]!.size;
+    const onState = vi.fn();
+    manager.onUpdateState(onState);
+    await manager.startUpdate();
+    expect(onState).toHaveBeenCalledWith(expect.objectContaining({
+      status: "downloading", progress: { transferred: size, total: size, percent: 100 },
+    }));
+  });
+
   it("coalesces downloads, publishes progress, and installs only the verified token", async () => {
     const { manager, backend, finishDownload } = fixture();
     await manager.checkForUpdates();

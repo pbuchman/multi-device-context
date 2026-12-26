@@ -70,7 +70,7 @@ public struct NativeMdcControlPlane: Sendable {
     public static func newEnrollmentOperation() throws -> String {
         var bytes = [UInt8](repeating: 0, count: 32)
         guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else { throw Failure.unavailable }
-        return canonicalBase64url(Data(bytes))
+        return base64URLEncoded(Data(bytes))
     }
 
     public func enroll(name: String, operationID: String, bearer: String, recovery: Bool) async throws -> InstallationProof {
@@ -78,7 +78,7 @@ public struct NativeMdcControlPlane: Sendable {
               operationID.utf8.count == 43,
               let operation = Data(base64Encoded: operationID.replacingOccurrences(of: "-", with: "+")
                                                           .replacingOccurrences(of: "_", with: "/") + "="),
-              operation.count == 32, Self.canonicalBase64url(operation) == operationID else { throw Failure.invalidRequest }
+              operation.count == 32, base64URLEncoded(operation) == operationID else { throw Failure.invalidRequest }
         let data = try await request(.enroll, bearer: bearer, fields: ["platform": "ios", "operationId": operationID, "name": name])
         if recovery { return try InstallationProof.recovered(from: data) }
         return try InstallationProof.enrolled(from: data, expectedPlatform: "ios")
@@ -318,32 +318,13 @@ public struct NativeMdcControlPlane: Sendable {
         }
     }
 
-    private static func canonicalBase64url(_ data: Data) -> String {
-        data.base64EncodedString().replacingOccurrences(of: "=", with: "")
-            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
-    }
-
-    private final class DenyRedirects: NSObject, URLSessionTaskDelegate {
-        func urlSession(_ session: URLSession, task: URLSessionTask,
-                        willPerformHTTPRedirection response: HTTPURLResponse,
-                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-            completionHandler(nil)
-        }
-    }
-
     static func requestWithoutRedirects(_ request: URLRequest) async throws -> Response {
         try await requestWithoutRedirects(request, maximumBytes: 131_072, authorize: {})
     }
 
     private static func requestWithoutRedirects(_ request: URLRequest, maximumBytes: Int,
                                                 authorize: @Sendable () async throws -> Void) async throws -> Response {
-        let config = URLSessionConfiguration.ephemeral
-        config.httpShouldSetCookies = false
-        config.httpCookieStorage = nil
-        config.urlCredentialStorage = nil
-        config.urlCache = nil
-        config.timeoutIntervalForResource = 20
-        let session = URLSession(configuration: config, delegate: DenyRedirects(), delegateQueue: nil)
+        let session = makeNonRedirectingSession(resourceTimeout: 20)
         defer { session.invalidateAndCancel() }
         try await authorize()
         let (bytes, result) = try await session.bytes(for: request)

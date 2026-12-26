@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ContextOrigin } from "@mdc/contracts";
 import { ContextWorkspace, type WorkspaceServices } from "./App.js";
+import { removeFixture } from "./workspace-fixture.js";
 import { ChatSidebar } from "./workspace-view.js";
 import type { ContextRecord } from "./model.js";
 const alpha = "00000000-0000-4000-8000-000000000001";
@@ -21,6 +22,7 @@ function fixture(platformKind: WorkspaceServices["platformKind"] = "desktop") {
   let current = records.map(record => ({ ...record }));
   const getContextOrigins = vi.fn(async () => [{ ...origin }]);
   const services: WorkspaceServices = {
+    remove: removeFixture,
     platformKind, viewer: { uid: "color-user", name: "Alex" }, device: { id: source, name: "Original laptop" },
     renameDevice: vi.fn(async name => ({ id: source, name })),
     cloud: {
@@ -32,7 +34,7 @@ function fixture(platformKind: WorkspaceServices["platformKind"] = "desktop") {
       setContextPinned: vi.fn(async (id, pinned) => { current = current.map(record => record.id === id ? { ...record, pinnedAt: pinned ? 99 : null } : record); emit(current); }),
       renameContext: vi.fn(async () => {}), deleteContext: vi.fn(async () => {}), deleteItem: vi.fn(async () => {}), attachmentBytes: vi.fn(async () => new Uint8Array()),
     },
-    outbox: { namespace: `colors:${crypto.randomUUID()}`, enqueue: vi.fn(async () => {}), count: async () => 0, list: async () => [], clear: vi.fn(async () => {}), retry: async () => {} },
+    outbox: { namespace: `colors:${crypto.randomUUID()}`, enqueue: vi.fn(async () => {}), enqueueBatch: vi.fn(async () => {}), count: async () => 0, list: async () => [], clear: vi.fn(async () => {}), retry: async () => {} },
     drain: vi.fn(async () => {}), copyText: vi.fn(async () => {}), copyFile: vi.fn(async () => {}), saveFile: vi.fn(async () => true), signOut: vi.fn(async () => {}),
   };
   return { services, getContextOrigins, emit: (value: ContextRecord[]) => { current = value; emit(value); } };

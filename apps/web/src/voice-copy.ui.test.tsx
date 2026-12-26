@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ContextWorkspace, type WorkspaceServices } from "./App.js";
+import { removeFixture } from "./workspace-fixture.js";
 import type { CloudSnapshot } from "./cloud.js";
 import type { ItemRecord } from "./model.js";
 
@@ -23,13 +24,14 @@ function renderNote(platformKind: WorkspaceServices["platformKind"], initial: { 
   let emitItems: (records: ItemRecord[]) => void;
   const viewer = { uid: crypto.randomUUID(), name: "Synthetic account" };
   const services = {
+    remove: removeFixture,
     ...(platformKind ? { platformKind } : {}), viewer, device: { id: crypto.randomUUID(), name: "This device" }, initialContextId: contextId,
     cloud: {
       subscribeContexts: emit => { emit(snapshot([{ id: contextId, title: "Voice notes", createdAt: 1, updatedAt: 1, syncState: "synced" }])); return () => {}; },
       subscribeItems: (_id, emit) => { emitItems = records => emit(snapshot(records)); emitItems([item]); return () => {}; },
       renameContext: async () => {}, deleteContext: async () => {}, deleteItem: async () => {}, attachmentBytes: vi.fn(async () => file.bytes),
     },
-    outbox: { namespace: `voice-copy:${viewer.uid}`, enqueue: async () => {}, count: async () => 0, list: async () => [], clear: async () => {}, retry: async () => {} },
+    outbox: { namespace: `voice-copy:${viewer.uid}`, enqueue: async () => {}, enqueueBatch: async () => {}, count: async () => 0, list: async () => [], clear: async () => {}, retry: async () => {} },
     drain: async () => {}, copyText: vi.fn(async () => {}), copyFile: vi.fn(async () => {}), saveFile: vi.fn(async () => true), signOut: async () => {},
   } satisfies WorkspaceServices;
   render(<ContextWorkspace services={services} />);

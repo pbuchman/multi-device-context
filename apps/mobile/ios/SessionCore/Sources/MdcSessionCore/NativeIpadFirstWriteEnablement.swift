@@ -34,15 +34,15 @@ enum NativeFirebaseWriteState: Equatable, Sendable {
         if bytes.count <= 768, let receipt = decodeLegacy(bytes) {
             return .legacyPending(receipt)
         }
-        guard let key, validWriteDigest(key), let envelope = try? JSONDecoder().decode(Envelope.self, from: bytes),
+        guard let key, isLowercaseSHA256Hex(key), let envelope = try? JSONDecoder().decode(Envelope.self, from: bytes),
               envelope.version == 3, envelope.key == key else { throw NativeFirebaseWriteSession.Failure.unavailable }
         let state: Self
         switch envelope.phase {
         case .fresh:
-            guard let digest = envelope.proofDigest, validWriteDigest(digest) else { throw NativeFirebaseWriteSession.Failure.unavailable }
+            guard let digest = envelope.proofDigest, isLowercaseSHA256Hex(digest) else { throw NativeFirebaseWriteSession.Failure.unavailable }
             state = .fresh(proofDigest: digest)
         case .enabling:
-            guard let digest = envelope.proofDigest, validWriteDigest(digest),
+            guard let digest = envelope.proofDigest, isLowercaseSHA256Hex(digest),
                   let op = envelope.operationID, NativeIpadFirstWriteEnablement.canonicalSecret(op) else {
                 throw NativeFirebaseWriteSession.Failure.unavailable
             }
@@ -81,7 +81,7 @@ enum NativeFirebaseWriteState: Equatable, Sendable {
     }
 
     func encode(key: String) throws -> Data {
-        guard validWriteDigest(key) else { throw NativeFirebaseWriteSession.Failure.unavailable }
+        guard isLowercaseSHA256Hex(key) else { throw NativeFirebaseWriteSession.Failure.unavailable }
         var envelope: Envelope
         switch self {
         case .legacyIdle: return NativeFirebaseWriteKeychain.idleMarker
@@ -145,8 +145,7 @@ final class NativeIpadFirstWriteEnablement {
                   host.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 46 }),
                   origin == "https://\(host)",
                   (1...128).contains(owner.utf8.count),
-                  owner.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) ||
-                      (97...122).contains($0) || $0 == 45 || $0 == 95 }),
+                  owner.utf8.allSatisfy(isBase64URLByte),
                   NativeFirebaseIdentifiers.uuid(installationID) else { throw Failure.unavailable }
             self.origin = origin
             self.owner = owner
@@ -305,8 +304,7 @@ final class NativeIpadFirstWriteEnablement {
               let bytes = Data(base64Encoded: value.replacingOccurrences(of: "-", with: "+")
                                                   .replacingOccurrences(of: "_", with: "/") + "="),
               bytes.count == 32 else { return false }
-        return bytes.base64EncodedString().replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "") == value
+        return base64URLEncoded(bytes) == value
     }
 
     /// The server response is not a grant. Accept only the two literal fields

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { ContextWorkspace, type WorkspaceServices } from "./App.js";
+import { removeFixture } from "./workspace-fixture.js";
 import type { CloudSnapshot } from "./cloud.js";
 import { DurableOutbox } from "./outbox.js";
 import type { ContextRecord } from "./model.js";
@@ -22,6 +23,7 @@ function workspace(records: ContextRecord[] = [existing]) {
   let emitContexts!: (next: CloudSnapshot<ContextRecord>) => void;
   const drain = vi.fn(async () => {}); // Network transport is deliberately held; the real outbox remains pending.
   const services: WorkspaceServices = {
+    remove: removeFixture,
     viewer: { uid: "local-audit", name: "QA" }, device, outbox: queue,
     cloud: {
       subscribeContexts: emit => { emitContexts = emit; emit(snapshot(records)); return () => {}; },

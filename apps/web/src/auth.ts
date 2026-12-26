@@ -146,16 +146,6 @@ function firebaseDisposer(app: FirebaseApp): () => Promise<void> {
 }
 const disposeFirebase = (app: FirebaseApp): Promise<void> => firebaseDisposer(app)();
 
-export async function signOutSession(
-  beforeDispose: (() => Promise<void>) | undefined,
-  dispose: () => Promise<void>,
-  afterDispose?: () => Promise<void>,
-): Promise<void> {
-  await beforeDispose?.();
-  await dispose();
-  await afterDispose?.();
-}
-
 export class SessionManager {
   #config?: RuntimeConfig;
   #auth0?: Auth0Client;

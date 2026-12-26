@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ClipboardSnapshot } from "@mdc/contracts";
 import { ContextWorkspace, type WorkspaceServices } from "./App.js";
+import { removeFixture } from "./workspace-fixture.js";
 import { createAccountSignOut } from "./account-signout.js";
 import { NativeSignOutReviewRequired } from "./platform.js";
 
@@ -12,6 +13,7 @@ const beta = "00000000-0000-4000-8000-000000000002";
 function fixture(platformKind: WorkspaceServices["platformKind"] = "desktop") {
   let navigate: ((id?: string) => void) | undefined;
   const services: WorkspaceServices = {
+    remove: removeFixture,
     platformKind, viewer: { uid: "compact-user", name: "Alex" }, device: { id: beta, name: "Laptop" },
     subscribeNavigation: listener => { navigate = listener; return () => {}; },
     cloud: {
@@ -120,7 +122,7 @@ it("publishes a frozen binary snapshot to its original chat without reselecting 
   act(() => t.navigate(beta));
   await userEvent.click(screen.getByRole("button", { name: "Send files" }));
   await waitFor(() => expect(t.services.outbox.enqueueBatch).toHaveBeenCalledTimes(1));
-  const sent = vi.mocked(t.services.outbox.enqueueBatch!).mock.calls[0]![0];
+  const sent = vi.mocked(t.services.outbox.enqueueBatch).mock.calls[0]![0];
   expect(sent.map(value => value.contextId)).toEqual([alpha, alpha]);
   expect(sent[0]!.content).toEqual({ kind: "text", text: "caption" });
   expect(sent[1]!.bytes).toEqual(new Uint8Array([0, 128, 255]));
@@ -245,7 +247,7 @@ it("retains a picker result delivered before Android resume and sends it once to
   await act(async () => {}); expect(t.services.outbox.enqueueBatch).not.toHaveBeenCalled();
   act(() => activity(true));
   await waitFor(() => expect(t.services.outbox.enqueueBatch).toHaveBeenCalledTimes(1));
-  expect(vi.mocked(t.services.outbox.enqueueBatch!).mock.calls[0]![0]).toEqual([expect.objectContaining({ contextId: alpha, bytes: new Uint8Array([0, 128, 255]) })]);
+  expect(vi.mocked(t.services.outbox.enqueueBatch).mock.calls[0]![0]).toEqual([expect.objectContaining({ contextId: alpha, bytes: new Uint8Array([0, 128, 255]) })]);
   expect(composer().value).toBe("keep typed draft");
   act(() => activity(false)); act(() => activity(true));
   await act(async () => {}); expect(t.services.outbox.enqueueBatch).toHaveBeenCalledTimes(1);
@@ -265,7 +267,7 @@ it("keeps completed picker bytes through backgrounding and preserves a later cha
   expect(t.services.outbox.enqueueBatch).not.toHaveBeenCalled();
   act(() => activity(true));
   await waitFor(() => expect(t.services.outbox.enqueueBatch).toHaveBeenCalledTimes(1));
-  expect(vi.mocked(t.services.outbox.enqueueBatch!).mock.calls[0]![0][0]!.contextId).toBe(alpha);
+  expect(vi.mocked(t.services.outbox.enqueueBatch).mock.calls[0]![0][0]!.contextId).toBe(alpha);
   expect(screen.getByRole("heading", { name: "Beta" })).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "Alpha" })); expect(composer().value).toBe("Alpha draft");
 });
@@ -324,7 +326,7 @@ it("confirms pasted images with Enter without sending the typed draft twice", as
   await screen.findByRole("dialog", { name: "Send pasted files?" });
   await userEvent.keyboard("{Enter}");
   await waitFor(() => expect(t.services.outbox.enqueueBatch).toHaveBeenCalledTimes(1));
-  expect(vi.mocked(t.services.outbox.enqueueBatch!).mock.calls[0]![0]).toHaveLength(1);
+  expect(vi.mocked(t.services.outbox.enqueueBatch).mock.calls[0]![0]).toHaveLength(1);
   expect(composer().value).toBe("keep this draft");
 });
 
@@ -346,7 +348,7 @@ it("previews dropped files and Enter sends them once to the captured chat", asyn
   act(() => t.navigate(beta));
   await userEvent.keyboard("{Enter}");
   await waitFor(() => expect(t.services.outbox.enqueueBatch).toHaveBeenCalledTimes(1));
-  const sent = vi.mocked(t.services.outbox.enqueueBatch!).mock.calls[0]![0];
+  const sent = vi.mocked(t.services.outbox.enqueueBatch).mock.calls[0]![0];
   expect(sent.map(item => item.contextId)).toEqual([alpha, alpha]);
   expect(Array.from(sent[0]!.bytes!)).toEqual([104, 101, 108, 108, 111]);
   await userEvent.click(screen.getByRole("button", { name: "Alpha" }));

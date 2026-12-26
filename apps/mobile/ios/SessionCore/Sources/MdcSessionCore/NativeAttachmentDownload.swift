@@ -249,23 +249,10 @@ public final class NativeAttachmentDownload {
         }
     }
 
-    private final class DenyRedirects: NSObject, URLSessionTaskDelegate {
-        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-            completionHandler(nil)
-        }
-    }
-
     private nonisolated static func stream(
         _ request: URLRequest, head: @Sendable (Head) async throws -> Void, body: @Sendable (Data) async throws -> Void
     ) async throws {
-        let config = URLSessionConfiguration.ephemeral
-        config.httpShouldSetCookies = false
-        config.httpCookieStorage = nil
-        config.urlCredentialStorage = nil
-        config.urlCache = nil
-        config.timeoutIntervalForResource = 60
-        let session = URLSession(configuration: config, delegate: DenyRedirects(), delegateQueue: nil)
+        let session = makeNonRedirectingSession(resourceTimeout: 60)
         defer { session.invalidateAndCancel() }
         let (bytes, result) = try await session.bytes(for: request)
         guard let response = result as? HTTPURLResponse else { throw Failure.invalidResponse }

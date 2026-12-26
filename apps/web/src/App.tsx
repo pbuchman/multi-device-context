@@ -18,10 +18,10 @@ import { NativeSignOutReviewRequired, type PlatformKind } from "./platform.js";
 import { prepareHistory } from "./history.js";
 import { ContextOperations, type LocalDeletion } from "./operations.js";
 import { subscribeLocal } from "./local-db.js";
-import { AttachmentPreview, fileParts, dayLabel } from "./media.js";
-import { browserCopyFile, clipboardImageFile } from "./clipboard-image.js";
+import { fileParts, dayLabel } from "./media.js";
+import { browserCopyFile, bytesBuffer, clipboardImageFile } from "./clipboard-image.js";
 import type { AccessDevice, ContextOrigin, ClipboardSnapshot, Content, Device, Id, NativeFile, PendingClipboardShare } from "@mdc/contracts";
-import { ContentSchema, IdSchema, MAX_ATTACHMENT_BYTES, comparePinnedContexts } from "@mdc/contracts";
+import { ContentSchema, IdSchema, comparePinnedContexts } from "@mdc/contracts";
 import { useSyncExternalStore, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, Fragment, type ReactNode, type ClipboardEvent, type DragEvent, type SyntheticEvent } from "react";
 
 import { useNavigation } from "./navigation.js";
@@ -84,7 +84,7 @@ export type WorkspaceOutbox = {
   removeItem?(contextId: Id, itemId: Id): Promise<void>;
   cancelled?(): Promise<CancelledShares>;
   deletions?(): Promise<{ contextId: Id; itemId?: Id; attempts?: number; paused?: boolean; nextAttemptAt?: number; errorCategory?: FailureCategory; httpStatus?: number }[]>;
-  enqueueBatch?(drafts: ShareDraft[]): Promise<void>;
+  enqueueBatch(drafts: ShareDraft[]): Promise<void>;
   enqueue(draft: ShareDraft): Promise<void>;
   count(): Promise<number>;
   clear(): Promise<void>;
@@ -98,10 +98,9 @@ export type WorkspaceServices = {
   getHour12?(): Promise<boolean>;
   voiceDictionary?: VoiceDictionaryService;
   retryTranscription?(contextId: Id, sourceItemId: Id): Promise<void>;
-  remove?(contextId: Id, itemId?: Id, deleteEmptyContext?: boolean, local?: LocalDeletion): Promise<boolean>;
+  remove(contextId: Id, itemId?: Id, deleteEmptyContext?: boolean, local?: LocalDeletion): Promise<boolean>;
   initialContextId?: Id;
   settings?: { getSettings(): Promise<{ aiTitlesEnabled: boolean }>; setSettings(enabled: boolean): Promise<{ aiTitlesEnabled: boolean }> };
-  isDesktop?: boolean;
   platformKind?: PlatformKind;
   appOrigin?: string;
   accessMode?: "own" | "all";
@@ -152,10 +151,6 @@ function readConfirmedContexts(key: string): ReadonlySet<Id> {
   return new Set();
 }
 
-function bytesBuffer(bytes: Uint8Array): ArrayBuffer {
-  return bytes.slice().buffer as ArrayBuffer;
-}
-
 export function deriveTitle(content: Content): string {
   const candidate = content.kind === "attachment" ? content.name : content.text.split(/\r?\n/, 1)[0]!.trim();
   return (candidate || (content.kind === "code" ? "Code snippet" : "Shared note")).slice(0, 160);
@@ -166,12 +161,6 @@ export function sharePartsFromSnapshot(snapshot: ClipboardSnapshot): SharePart[]
     ...(snapshot.text?.length ? [{ content: { kind: "text" as const, text: snapshot.text } }] : []),
     ...snapshot.files.map(file => ({ content: { kind: "attachment" as const, name: file.name, contentType: file.contentType, size: file.bytes.byteLength }, bytes: file.bytes })),
   ];
-}
-
-function formatBytes(size: number): string {
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${Math.round(size / 1024)} KB`;
-  return `${(size / 1024 / 1024).toFixed(size < 10 * 1024 * 1024 ? 1 : 0)} MB`;
 }
 
 function Icon({ children }: { children: ReactNode }) {
@@ -205,13 +194,12 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
   confirmedContextIdsRef.current = confirmedContextIds;
   const voiceNavigationLock = useRef<Id | undefined>(undefined);
   const navigation = useNavigation(services.outbox.namespace, services.initialContextId, voiceNavigationLock);
-  const { selectedId, select, draftContext, text, codeMode } = navigation;
+  const { selectedId, select, text, codeMode } = navigation;
   const setSelectedId = useCallback((id?: Id, replace?: boolean) => {
     if (!voiceNavigationLock.current || voiceNavigationLock.current === id) select(id, replace);
   }, [select]);
   const setText = (text: string) => navigation.patch({ text });
   const setCodeMode = (change: (value: boolean) => boolean) => navigation.patch({ code: change(codeMode) });
-  const setDraftContext = (context?: ContextRecord) => navigation.patch(context ? { title: context.title } : { local: false });
   const [items, setItems] = useState<ItemRecord[]>([]);
   const [optimisticItems, setOptimisticItems] = useState<ItemRecord[]>([]);
   const [queuedVoice, setQueuedVoice] = useState<QueuedShare[]>([]);
@@ -1051,8 +1039,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
         }));
         if (!isLive() || deleted.current.has(contextId)) return false;
         onEnqueueStart?.();
-        if (services.outbox.enqueueBatch) await services.outbox.enqueueBatch(drafts);
-        else for (const draft of drafts) await services.outbox.enqueue(draft);
+        await services.outbox.enqueueBatch(drafts);
         enqueued = true;
         if (!live.current.mounted || live.current.services !== services || deleted.current.has(contextId)) return true;
         navigation.commit(contextId, sentText);
@@ -1107,7 +1094,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
       if (!services.readClipboard && !browserFiles.length) { if (pastedText.length) applyTextPaste(capture, pastedText); return; }
       const snapshot: ClipboardSnapshot = services.readClipboard ? await services.readClipboard() : {
         ...(pastedText.length ? { text: pastedText } : {}),
-        files: (await fileParts(browserFiles)).flatMap(part => part.content.kind === "attachment" ? [{ name: part.content.name, contentType: part.content.contentType, bytes: part.bytes }] : []),
+        files: (await fileParts(browserFiles)).map(({ content, bytes }) => ({ name: content.name, contentType: content.contentType, bytes })),
       };
       if (!ownsInput(capture) || panelRef.current) { staleClipboard(); return; }
       if (!snapshot.files.length) { if (snapshot.text?.length) applyTextPaste(capture, snapshot.text); else setError("The clipboard is empty or its format is not supported."); return; }
@@ -1285,8 +1272,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
     if (status === "uploading") return { label: "Uploading recording…" };
     return { label: "Waiting to sync", showAfter: (queued?.queuedAt ?? item.createdAt) + SYNC_STATUS_DELAY_MS, ...withRetry };
   };
-  const canCopyVoiceAudio = services.platformKind === "desktop" || services.platformKind === "android"
-    || (services.platformKind == null && services.isDesktop === true);
+  const canCopyVoiceAudio = services.platformKind === "desktop" || services.platformKind === "android";
   const itemAvailable = (item: ItemRecord) => isLive() && !deleted.current.has(item.contextId) && !isItemDeleted(item);
   const itemTransferAvailable = (item: ItemRecord) => !accountBlocked && !lifecycleSaving && itemAvailable(item);
   const messageVoice = (item: ItemRecord) => {
@@ -1355,7 +1341,6 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
     finally { setDialogBusy(false); }
   };
 
-  const fallbackDeletes = useRef(new Map<string, () => Promise<void>>());
   const remove = async (contextId: Id, itemId?: Id, deleteEmptyContext = false, forgetNativeContext = false): Promise<boolean> => {
     const pending = retainedNativeVoice.filter(row => row.contextId === contextId && (!itemId || row.itemId === itemId));
     const activeRecord = services.webVoice?.state();
@@ -1369,23 +1354,14 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
         void nativeRecorder.refresh();
       }
     };
-    if (services.remove) {
-      return discardsWebVoice || nativeIds.size
-        ? services.remove(contextId, itemId, deleteEmptyContext, {
-          locallyCreated: !confirmedContextIds.has(contextId) && (pending.some(row => row.createsContext)
-            || (discardsWebVoice && activeRecord.createsContext === true)
-            || navigation.selectedRef.current.drafts[contextId]?.local === true),
-          afterStage,
-        })
-        : services.remove(contextId, itemId, deleteEmptyContext);
-    }
-    const key = `${contextId}:${itemId ?? "context"}`;
-    const action = async () => {
-      if (itemId) { await services.outbox.removeItem?.(contextId, itemId); await services.cloud.deleteItem(contextId, itemId, deleteEmptyContext); }
-      else { await services.outbox.removeContext?.(contextId); await services.cloud.deleteContext(contextId); }
-      fallbackDeletes.current.delete(key);
-    };
-    fallbackDeletes.current.set(key, action); await action(); await afterStage(); return true;
+    return discardsWebVoice || nativeIds.size
+      ? services.remove(contextId, itemId, deleteEmptyContext, {
+        locallyCreated: !confirmedContextIds.has(contextId) && (pending.some(row => row.createsContext)
+          || (discardsWebVoice && activeRecord.createsContext === true)
+          || navigation.selectedRef.current.drafts[contextId]?.local === true),
+        afterStage,
+      })
+      : services.remove(contextId, itemId, deleteEmptyContext);
   };
   const deleteContext = async (context: ContextRecord) => {
     if (accountBlocked || !isLive()) return;
@@ -1480,7 +1456,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
   const retry = async () => {
     setError(undefined); navigation.retry();
     nativeReconcile.current?.();
-    try { await refresh(); for (const action of fallbackDeletes.current.values()) await action(); await services.outbox.retry(); await refreshQueue(); await services.drain(); await refreshQueue(); }
+    try { await refresh(); await services.outbox.retry(); await refreshQueue(); await services.drain(); await refreshQueue(); }
     catch { setError("Operation is not confirmed yet. Retry to request confirmation."); }
   };
 
@@ -1515,7 +1491,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
     window.setTimeout(() => textareaRef.current?.focus(), 0);
   };
   useWorkspaceCommands({
-    enabled: services.platformKind === "desktop" || services.isDesktop === true,
+    enabled: services.platformKind === "desktop",
     platform: services.shortcutPlatform ?? "win32",
     subscribe: services.subscribeCommands,
     complete: services.completeCommand,
@@ -1680,7 +1656,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
         {option("edit", "Rename chat", () => renameChat(panel.context))}
         {panelContext && canPin(panelContext) ? option("pin", panelContext.pinnedAt != null ? "Unpin chat" : "Pin chat", () => void changePin(panelContext), !!pinDescription(panelContext), pinDescription(panelContext)) : null}
         {!navigation.selectedRef.current.drafts[panel.context.id]?.local ? <DialogCopyAction key={panel.context.id} label="Copy link" onCopy={() => copyChatLink(panel.context)} disabled={dialogBusy || accountBlocked} description="The link does not give other accounts access." /> : null}
-        {!services.isDesktop && services.platformKind !== "android" && !navigation.selectedRef.current.drafts[panel.context.id]?.local ? <a className="dialog-action" href={`multi-device-context://context/${panel.context.id}`}><WorkspaceIcon name="share" /><span>Open in app</span></a> : null}
+        {services.platformKind !== "desktop" && services.platformKind !== "android" && !navigation.selectedRef.current.drafts[panel.context.id]?.local ? <a className="dialog-action" href={`multi-device-context://context/${panel.context.id}`}><WorkspaceIcon name="share" /><span>Open in app</span></a> : null}
         <div className="dialog-divider" />{option("trash", "Delete chat…", () => setPanel({ kind: "delete-context", context: panel.context }))}
       </> : null}
       {panel.kind === "rename" ? <form className="rename-form" onSubmit={event => { event.preventDefault(); void submitRename(); }}><label htmlFor="chat-name">Chat name</label><Field id="chat-name" aria-label="Chat name" maxLength={160} value={renameText} onChange={event => setRenameText(event.target.value)} disabled={dialogBusy} /><DialogActions><Command disabled={dialogBusy} onClick={() => closePanel()}>Cancel</Command><Command intent="submit" disabled={dialogBusy || !renameText.trim()}>Save</Command></DialogActions></form> : null}
@@ -1952,7 +1928,6 @@ export async function buildServices(session: ActiveSession, onAccessChange: () =
       ...(webVoice ? { webVoice } : {}), ...(nativeVoice ? { nativeVoice } : {}),
       voiceDictionary: cloud, retryTranscription: (contextId, itemId) => cloud.retryTranscription(contextId, itemId),
       remove: (contextId, itemId, deleteEmptyContext, local) => operations.remove(contextId, itemId, deleteEmptyContext, local),
-      isDesktop: session.platform.kind === "desktop",
       platformKind: session.platform.kind,
       ...(session.platform.getHour12 ? { getHour12: session.platform.getHour12 } : {}),
       appOrigin: session.config.appOrigin,

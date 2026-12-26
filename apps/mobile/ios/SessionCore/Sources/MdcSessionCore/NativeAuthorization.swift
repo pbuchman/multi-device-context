@@ -23,10 +23,10 @@ public struct NativeAuthorizationConfiguration: Sendable {
               let issuer = URL(string: "https://\(host)/"),
               redirect.absoluteString == "com.multidevicecontext.ipad://\(host)/ios/com.multidevicecontext.ipad/callback",
               !clientID.isEmpty, clientID.utf8.count <= 256,
-              clientID.utf8.allSatisfy(NativeAuthorizationFlow.isBase64URLByte),
+              clientID.utf8.allSatisfy(isBase64URLByte),
               !audience.isEmpty, audience.utf8.count <= 1024,
               !connection.isEmpty, connection.utf8.count <= 128,
-              connection.utf8.allSatisfy(NativeAuthorizationFlow.isBase64URLByte),
+              connection.utf8.allSatisfy(isBase64URLByte),
               !audience.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else {
             throw NativeAuthorizationError.invalidConfiguration
         }
@@ -83,7 +83,7 @@ public actor NativeAuthorizationFlow {
         let state = try Self.randomValue()
         let nonce = try Self.randomValue()
         let verifier = try Self.randomValue()
-        let challenge = Self.base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
+        let challenge = base64URLEncoded(Data(SHA256.hash(data: Data(verifier.utf8))))
         guard var url = URLComponents(url: configuration.authorizationOrigin, resolvingAgainstBaseURL: false) else {
             throw NativeAuthorizationError.invalidConfiguration
         }
@@ -157,17 +157,11 @@ public actor NativeAuthorizationFlow {
         guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
             throw NativeAuthorizationError.randomUnavailable
         }
-        return base64URL(Data(bytes))
-    }
-    private static func base64URL(_ bytes: Data) -> String {
-        bytes.base64EncodedString().replacingOccurrences(of: "=", with: "").replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+        return base64URLEncoded(Data(bytes))
     }
     private static func matches(_ received: String, _ expected: String) -> Bool {
         let lhs = Array(received.utf8), rhs = Array(expected.utf8)
         guard lhs.count == rhs.count else { return false }
         return zip(lhs, rhs).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
-    }
-    fileprivate static func isBase64URLByte(_ byte: UInt8) -> Bool {
-        (65...90).contains(byte) || (97...122).contains(byte) || (48...57).contains(byte) || byte == 45 || byte == 95
     }
 }

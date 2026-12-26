@@ -1,4 +1,6 @@
-import type { RuntimeConfig } from "@mdc/contracts";
+import { randomUUID } from "node:crypto";
+import { AgentStore } from "./agent-store.js";
+import { publicConfig } from "./runtime-config.fixture.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { readServerConfig } from "./config.js";
@@ -17,25 +19,6 @@ import {
 
 const CONTEXT_ID = "00000000-0000-4000-8000-000000000001";
 const ITEM_ID = "00000000-0000-4000-8000-000000000002";
-
-const publicConfig: RuntimeConfig = {
-  appOrigin: "https://app.example.test",
-  auth0: {
-    domain: "login.example.test",
-    audience: "https://api.example.test",
-    webClientId: "web-client",
-    nativeClientId: "native-client",
-    connection: "google-oauth2",
-  },
-  firebase: {
-    apiKey: "public-api-key",
-    authDomain: "demo-mdc.firebaseapp.com",
-    projectId: "demo-mdc",
-    storageBucket: "demo-mdc.firebasestorage.app",
-  },
-  limits: { maxTextBytes: 262_144, maxAttachmentBytes: 104_857_600 },
-  bridgeVersion: 1,
-};
 
 function backend(overrides: Partial<Backend> = {}): Backend {
   return {
@@ -121,6 +104,14 @@ describe("readServerConfig", () => {
 });
 
 describe("public and health routes", () => {
+  it("R2: readiness requests share the background result", async () => {
+    const { app, fake } = server();
+    for (let i = 0; i < 150; i++) {
+      expect((await app.inject({ method: "GET", url: "/health/ready" })).statusCode).toBe(200);
+    }
+    expect(fake.checkReady).toHaveBeenCalledTimes(1);
+  });
+
   it("serves the current UI build metadata without authentication or caching", async () => {
     const webDist = await mkdtemp(join(tmpdir(), "mdc-web-dist-"));
     await writeFile(join(webDist, "index.html"), "<main>test</main>");
@@ -367,6 +358,23 @@ describe("authenticated API", () => {
 });
 
 describe("review security boundaries", () => {
+  it("R2: reject excess invalid keys before database lookups", async () => {
+    const get = vi.fn(async () => ({ data: () => undefined }));
+    const fake = backend();
+    const agents = new AgentStore({ doc: () => ({ get }) } as never, {} as never, fake);
+    const app = buildServer({ publicConfig, verifier, backend: fake, agents });
+    openServers.push(app);
+    for (let i = 0; i < 150; i++) {
+      const response = await app.inject({
+        method: "GET",
+        url: "/api/agent/v1/contexts",
+        headers: { authorization: `Bearer mdc_${randomUUID()}_${"a".repeat(43)}` },
+      });
+      expect(response.statusCode).toBe(i < 60 ? 401 : 429);
+    }
+    expect(get).toHaveBeenCalledTimes(60);
+  });
+
   it("R7: blocks current, historical and missing source map URLs before SPA fallback", async () => {
     const { app } = server();
     for (const url of ["/assets/index.js.map", "/old.js.map?cache=bypass", "/test.MAP"]) {

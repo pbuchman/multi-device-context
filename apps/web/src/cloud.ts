@@ -1,6 +1,6 @@
 import { apiUrl } from "./api.js";
 import { liveDocumentQuery } from "./queries.js";
-import { ContextOriginsRequestSchema, ContextOriginsResponseSchema, type ContextOrigin, ContentSchema, DeviceSchema, AccessDeviceSchema, type AccessDevice, type Content, type Device, type Id, type AgentKeyInfo, IdSchema, VoiceTranscriptionSchema, VoiceDictionarySchema, type VoiceDictionary } from "@mdc/contracts";
+import { ContextOriginsRequestSchema, ContextOriginsResponseSchema, type ContextOrigin, ContentSchema, DeviceSchema, AccessDeviceSchema, type AccessDevice, type Content, type Device, type Id, IdSchema, VoiceTranscriptionSchema, VoiceDictionarySchema, type VoiceDictionary } from "@mdc/contracts";
 import type { FirebaseApp } from "firebase/app";
 import {
   collection,
@@ -33,6 +33,7 @@ export type CloudWritePort = {
   createInitial(record: QueuedShare): Promise<void>;
   append(record: QueuedShare): Promise<void>;
   completeAttachment(record: QueuedShare): Promise<"complete" | "missing">;
+  /** Resolves only after the server confirms the attachment is finalized. */
   upload(record: QueuedShare, bytes: Uint8Array): Promise<void>;
 };
 
@@ -94,9 +95,6 @@ export async function publishQueuedShare(record: QueuedShare, port: CloudWritePo
   } catch (uploadError) {
     if (await port.completeAttachment(record) === "complete") return;
     throw uploadError;
-  }
-  if (await port.completeAttachment(record) !== "complete") {
-    throw new PublishFailure("The uploaded file could not be finalized", true);
   }
 }
 
@@ -423,10 +421,6 @@ export class FirebaseCloud {
 
   async getSettings(): Promise<{ aiTitlesEnabled: boolean }> { return (await this.#api("/api/settings", "GET")).json(); }
   async setSettings(aiTitlesEnabled: boolean): Promise<{ aiTitlesEnabled: boolean }> { return (await this.#api("/api/settings", "PATCH", { aiTitlesEnabled })).json(); }
-  async listKeys(): Promise<AgentKeyInfo[]> { return (await this.#api("/api/agent-keys", "GET")).json(); }
-  async createKey(name: string): Promise<AgentKeyInfo & { key: string }> { return (await this.#api("/api/agent-keys", "POST", { name })).json(); }
-  async revokeKey(id: string): Promise<void> { await this.#api(`/api/agent-keys/${id}`, "DELETE"); }
-
   async deleteContext(contextId: Id): Promise<void> {
     const response = await this.#api(`/api/contexts/${contextId}`, "DELETE");
     if (response.status !== 204) throw new PublishFailure("Deletion was not confirmed", false, 0, { category: "request", httpStatus: response.status });
@@ -530,9 +524,9 @@ export class FirebaseCloud {
         const token = await this.accessToken(); this.#current();
         const response = await fetch(apiUrl(`/api/contexts/${record.contextId}/items/${record.itemId}/complete`), { method: "POST", headers: { authorization: `Bearer ${token}` } });
         this.#current();
-        if (response.ok) return "complete";
+        if (response.status === 204) return "complete";
         if (response.status === 404) return "missing";
-        throw new PublishFailure(response.status === 401 ? "Sign in again to continue" : "File completion failed", response.status >= 500 || response.status === 429, Math.min(3600, Math.max(0, Number(response.headers.get("retry-after")) || 0)) * 1000);
+        throw new PublishFailure(response.status === 401 ? "Sign in again to continue" : "File completion failed", response.ok || response.status >= 500 || response.status === 429, Math.min(3600, Math.max(0, Number(response.headers.get("retry-after")) || 0)) * 1000);
       },
       upload: async (record, bytes) => {
         this.#current();
@@ -541,7 +535,7 @@ export class FirebaseCloud {
           method: "PUT", headers: { authorization: `Bearer ${token}`, "content-type": "application/octet-stream" }, body: bytes.slice().buffer,
         });
         this.#current();
-        if (!response.ok) throw new PublishFailure("File upload failed", response.status >= 500 || response.status === 429);
+        if (response.status !== 204) throw new PublishFailure("File upload failed", response.ok || response.status >= 500 || response.status === 429);
       },
     };
   }

@@ -2,7 +2,7 @@ import type { NativeFile } from "@mdc/contracts";
 
 const PNG = "image/png";
 
-function bytesBuffer(bytes: Uint8Array): ArrayBuffer {
+export function bytesBuffer(bytes: Uint8Array): ArrayBuffer {
   return bytes.slice().buffer as ArrayBuffer;
 }
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, createPublicKey } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { cp, lstat, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:https";
 import { basename, dirname, join } from "node:path";
 
@@ -280,8 +280,4 @@ export async function startFixtureServer({ port, certificatePath, keyPath, catal
     artifactTransfers: () => artifactTransfers.map(transfer => ({ ...transfer })),
     close: () => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())),
   };
-}
-
-export async function removePrivateWorkspace(path) {
-  await rm(path, { recursive: true, force: true });
 }

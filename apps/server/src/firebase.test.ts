@@ -517,7 +517,7 @@ describe("stalled dependency recovery", () => {
   it.each(["firestore", "storage"] as const)("latches one fatal after a hung %s readiness probe and ignores late success", async dependency => {
     vi.useFakeTimers();
     const onFatal = vi.fn();
-    const { backend, firestore, bucket } = fixture({ onFatal });
+    const { backend, bucket } = fixture({ onFatal });
     let finish!: () => void;
     const pending = new Promise<void>(resolve => { finish = resolve; });
     if (dependency === "firestore") vi.spyOn(FakeDocumentReference.prototype, "get").mockImplementation(async function (this: FakeDocumentReference) { await pending; return new FakeSnapshot(this, undefined); });

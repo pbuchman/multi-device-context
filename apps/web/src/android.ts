@@ -1,6 +1,6 @@
 import { App } from "@capacitor/app";
 import { Capacitor, registerPlugin } from "@capacitor/core";
-import { ContentSchema, DeviceSchema, IdSchema, MAX_ATTACHMENT_BYTES, MAX_TEXT_BYTES, UpdateStateSchema, type Id, type ClipboardSnapshot, type NativeFile, type UpdateState } from "@mdc/contracts";
+import { ContentSchema, DeviceSchema, IdSchema, MAX_ATTACHMENT_BYTES, MAX_TEXT_BYTES, UpdateStateSchema, type ClipboardSnapshot, type NativeFile, type UpdateState } from "@mdc/contracts";
 import type { NativeClipboardBatch } from "./desktop.js";
 import { NativeSignOutReviewRequired, type PlatformAdapter } from "./platform.js";
 import type { NativeVoiceBridge } from "./voice-native.js";

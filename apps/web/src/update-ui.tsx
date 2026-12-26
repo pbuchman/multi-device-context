@@ -30,6 +30,21 @@ export type UpdateController = {
   reloadHosted(): Promise<void>;
 };
 
+// Only the operation that froze the workspace can release it.
+function updateFreeze(owner: { current: symbol | undefined }, current: () => boolean, options: { freeze(value: boolean): void }) {
+  const operation = Symbol();
+  return (value: boolean) => {
+    if (value) {
+      if (!current()) return;
+      owner.current = operation;
+    } else {
+      if (owner.current !== operation) return;
+      owner.current = undefined;
+    }
+    options.freeze(value);
+  };
+}
+
 export function useUpdateController(options: {
   platformKind: PlatformKind;
   nativeUpdates?: NativeUpdateClient;
@@ -127,15 +142,7 @@ export function useUpdateController(options: {
     const generation = nativeGeneration.current;
     const initialRevision = nativeRevision.current;
     const current = () => nativeGeneration.current === generation && options.current();
-    const owner = Symbol("native update");
-    const freeze = (value: boolean) => {
-      if (value) {
-        if (!current()) return;
-        freezeOwner.current = owner; options.freeze(true);
-      } else if (freezeOwner.current === owner) {
-        freezeOwner.current = undefined; options.freeze(false);
-      }
-    };
+    const freeze = updateFreeze(freezeOwner, current, options);
     setUpdating(true); setError(undefined); setErrorAction(undefined);
     try {
       await prepareAndInstallNativeUpdate(options.nativeUpdates, options.platformKind === "android" ? "android" : "desktop", {
@@ -165,15 +172,7 @@ export function useUpdateController(options: {
       setError("Finish the current operation, then retry the UI update."); setErrorAction("reload");
       return;
     }
-    const owner = Symbol("hosted update");
-    const freeze = (value: boolean) => {
-      if (value) {
-        if (!current()) return;
-        freezeOwner.current = owner; options.freeze(true);
-      } else if (freezeOwner.current === owner) {
-        freezeOwner.current = undefined; options.freeze(false);
-      }
-    };
+    const freeze = updateFreeze(freezeOwner, current, options);
     setUpdating(true); setError(undefined); setErrorAction(undefined); freeze(true);
     try {
       await options.settle();

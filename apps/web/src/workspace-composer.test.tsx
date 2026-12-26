@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, expect, it, vi } from "vitest";
 import { ChatComposer } from "./workspace-view.js";
 import { ContextWorkspace, type WorkspaceServices } from "./App.js";
+import { removeFixture } from "./workspace-fixture.js";
 
 afterEach(() => { cleanup(); localStorage.clear(); history.replaceState({}, "", "/"); });
 const text = "Existing draft with words\nand a second line";
@@ -75,6 +76,7 @@ it("focused IME composition and keyboard handling are not intercepted", () => {
 });
 it("starting without a chat keeps an empty local draft and focusing cannot send it", async () => {
   const services: WorkspaceServices = {
+    remove: removeFixture,
     platformKind: "android",
     viewer: { uid: "composer-test", name: "Synthetic user", email: "composer@example.com" },
     device: { id: "00000000-0000-4000-8000-000000000010", name: "Synthetic phone" },
@@ -85,7 +87,7 @@ it("starting without a chat keeps an empty local draft and focusing cannot send 
       attachmentBytes: vi.fn(async () => new Uint8Array()),
     },
     outbox: {
-      namespace: `composer-test:${crypto.randomUUID()}`, enqueue: vi.fn(async () => {}),
+      namespace: `composer-test:${crypto.randomUUID()}`, enqueue: vi.fn(async () => {}), enqueueBatch: vi.fn(async () => {}),
       count: vi.fn(async () => 0), clear: vi.fn(async () => {}), retry: vi.fn(async () => {}), list: vi.fn(async () => []),
     },
     drain: vi.fn(async () => {}), copyText: vi.fn(async () => {}), copyFile: vi.fn(async () => {}),
@@ -99,6 +101,7 @@ it("starting without a chat keeps an empty local draft and focusing cannot send 
   expect(field.value).toBe(""); expect(field.selectionStart).toBe(0);
   expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
   expect(services.outbox.enqueue).not.toHaveBeenCalled();
+  expect(services.outbox.enqueueBatch).not.toHaveBeenCalled();
   expect(services.cloud.subscribeItems).not.toHaveBeenCalled();
   expect(services.cloud.renameContext).not.toHaveBeenCalled();
   expect(location.pathname).toBe("/");

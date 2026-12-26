@@ -1,4 +1,4 @@
-import type { Content, Device, Id, NativeFile, VoiceTranscription } from "@mdc/contracts";
+import type { Content, Device, Id, VoiceTranscription } from "@mdc/contracts";
 
 export type SyncState = "cached" | "pending" | "synced" | "failed" | "paused";
 
@@ -49,5 +49,3 @@ export type ShareDraft = {
 };
 
 export type Viewer = { uid: string; name: string; email?: string; avatarUrl?: string };
-
-export type ClipboardContent = { text?: string; files: NativeFile[] };

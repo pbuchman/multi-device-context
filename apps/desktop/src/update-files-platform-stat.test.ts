@@ -29,6 +29,21 @@ function stat(overrides: Partial<Record<"dev" | "ino" | "size" | "mtimeNs" | "ct
   };
 }
 
+function mockInstaller(bytes: Buffer, pathStat: ReturnType<typeof stat>, handleStat: ReturnType<typeof stat>) {
+  fs.lstat.mockResolvedValue(pathStat);
+  fs.realpath.mockResolvedValue("/cache/installer.exe");
+  fs.open.mockResolvedValue({
+    stat: vi.fn(async () => handleStat),
+    read: vi.fn(async (buffer: Buffer, offset: number, length: number, position: number) => {
+      if (position >= bytes.length) return { bytesRead: 0, buffer };
+      const bytesRead = Math.min(length, bytes.length - position);
+      bytes.copy(buffer, offset, position, position + bytesRead);
+      return { bytesRead, buffer };
+    }),
+    close: vi.fn(async () => {}),
+  });
+}
+
 const nativePlatform = process.platform;
 
 beforeEach(() => {
@@ -49,18 +64,7 @@ it("accepts the measured Windows lstat dev zero while binding all other metadata
   const artifact = windowsUpdateFixture("0.5.5", bytes);
   const pathStat = stat({ dev: 0n, ino: 281_474_978_074_229n, size: BigInt(bytes.length), mtimeNs: 13_000_100n, ctimeNs: 17_000_100n });
   const handleStat = stat({ dev: 742_408_122n, ino: 281_474_978_074_229n, size: BigInt(bytes.length), mtimeNs: 13_000_100n, ctimeNs: 17_000_100n });
-  fs.lstat.mockResolvedValue(pathStat);
-  fs.realpath.mockResolvedValue("/cache/installer.exe");
-  fs.open.mockResolvedValue({
-    stat: vi.fn(async () => handleStat),
-    read: vi.fn(async (buffer: Buffer, offset: number, length: number, position: number) => {
-      if (position >= bytes.length) return { bytesRead: 0, buffer };
-      const bytesRead = Math.min(length, bytes.length - position);
-      bytes.copy(buffer, offset, position, position + bytesRead);
-      return { bytesRead, buffer };
-    }),
-    close: vi.fn(async () => {}),
-  });
+  mockInstaller(bytes, pathStat, handleStat);
 
   await expect(verifyDownloadedArtifact("/cache/installer.exe", artifact)).resolves.toMatchObject({
     path: "/cache/installer.exe",
@@ -80,18 +84,7 @@ describe.each([
     const artifact = windowsUpdateFixture("0.5.5", bytes);
     const pathStat = stat({ dev: 0n, size: BigInt(bytes.length) });
     const handleStat = stat({ dev: 742_408_122n, size: BigInt(bytes.length), ...handleOverrides });
-    fs.lstat.mockResolvedValue(pathStat);
-    fs.realpath.mockResolvedValue("/cache/installer.exe");
-    fs.open.mockResolvedValue({
-      stat: vi.fn(async () => handleStat),
-      read: vi.fn(async (buffer: Buffer, offset: number, length: number, position: number) => {
-        if (position >= bytes.length) return { bytesRead: 0, buffer };
-        const bytesRead = Math.min(length, bytes.length - position);
-        bytes.copy(buffer, offset, position, position + bytesRead);
-        return { bytesRead, buffer };
-      }),
-      close: vi.fn(async () => {}),
-    });
+    mockInstaller(bytes, pathStat, handleStat);
 
     await expect(verifyDownloadedArtifact("/cache/installer.exe", artifact)).rejects.toThrow(/path changed/i);
   });

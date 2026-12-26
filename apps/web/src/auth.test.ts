@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { auth0ClientOptions, exchangeSession, loadRuntimeConfig, signOutSession } from "./auth.js";
+import { auth0ClientOptions, exchangeSession, loadRuntimeConfig } from "./auth.js";
 
 const config = {
   appOrigin: "https://contexts.example.com",
@@ -67,14 +67,6 @@ describe("authentication boundary", () => {
       method: "POST",
       headers: { authorization: "Bearer access-token", "content-type": "application/json" }, credentials: "same-origin", body: "{}",
     }));
-  });
-
-  it("allows native cancellation before destructive Firebase disposal", async () => {
-    const events: string[] = [];
-    const native = vi.fn(async () => { events.push("native"); throw new Error("cancelled"); });
-    const dispose = vi.fn(async () => { events.push("dispose"); });
-    await expect(signOutSession(native, dispose)).rejects.toThrow("cancelled");
-    expect(events).toEqual(["native"]);
   });
 });
 

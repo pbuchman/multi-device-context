@@ -185,17 +185,16 @@ export class NativeUpdateManager implements NativeUpdates {
       progress: { transferred: 0, total: artifact.size, percent: 0 },
     });
     try {
-      this.#verified = await this.#options.backend.download(artifact, (transferred, total) => {
+      this.#verified = await this.#options.backend.download(artifact, transferred => {
         if (this.#state.status !== "downloading") return;
-        const boundedTotal = total === artifact.size ? total : artifact.size;
-        const boundedTransferred = Math.min(Math.max(0, Math.trunc(transferred)), boundedTotal);
+        const boundedTransferred = Math.min(Math.max(0, Math.trunc(transferred)), artifact.size);
         this.#setState({
           status: "downloading",
           availableVersion: version,
           progress: {
             transferred: boundedTransferred,
-            total: boundedTotal,
-            percent: boundedTotal === 0 ? 0 : Math.min(100, boundedTransferred / boundedTotal * 100),
+            total: artifact.size,
+            percent: boundedTransferred / artifact.size * 100,
           },
         });
       });

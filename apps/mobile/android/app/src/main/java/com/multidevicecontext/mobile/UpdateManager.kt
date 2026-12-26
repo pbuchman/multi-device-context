@@ -45,12 +45,11 @@ class ApkInspector(private val context:Context) {
  fun validate(file:File,offer:AndroidUpdateOffer):ApkIdentity {
   require(file.canonicalFile.parentFile==File(context.cacheDir,"updates").canonicalFile) {"Update is outside private cache"}
   val identity=inspectArchive(file)
-  ApkIdentityPolicy.validate(identity,installed(),offer,Build.VERSION.SDK_INT)
+  ApkIdentityPolicy.validate(identity,identities.installed(),offer,Build.VERSION.SDK_INT)
   return identity
  }
 
  fun inspectArchive(file:File):ApkIdentity=identities.inspectArchive(file)
- fun installed():ApkIdentity=identities.installed()
 
  companion object {const val PACKAGE_NAME="com.multidevicecontext.mobile"}
 }
@@ -129,7 +128,7 @@ class AndroidUpdateManager private constructor(private val context:Context,recov
   if(System.currentTimeMillis()-lastCheckAt<1_000 && state.status!="error")return state.json()
   publish(AndroidUpdateState("checking"))
   return try {
-   val catalog=String(fetchBytes(UpdatePolicy.CATALOG_URL,UpdatePolicy.MAX_CATALOG_BYTES.toLong(),true),Charsets.UTF_8)
+   val catalog=String(fetchCatalog(),Charsets.UTF_8)
    val next=UpdatePolicy.parseCatalog(catalog,BuildConfig.VERSION_NAME,BuildConfig.VERSION_CODE.toLong())
    lastCheckAt=System.currentTimeMillis()
    if(next==null) {
@@ -212,11 +211,12 @@ class AndroidUpdateManager private constructor(private val context:Context,recov
   }
  }
 
- private fun fetchBytes(initial:String,maximum:Long,catalog:Boolean):ByteArray {
-  var current=initial;var redirects=0;val deadline=UpdateDeadline.afterMillis(UpdatePolicy.CATALOG_DEADLINE_MS)
+ private fun fetchCatalog():ByteArray {
+  val maximum=UpdatePolicy.MAX_CATALOG_BYTES.toLong()
+  var current=UpdatePolicy.CATALOG_URL;var redirects=0;val deadline=UpdateDeadline.afterMillis(UpdatePolicy.CATALOG_DEADLINE_MS)
   while(true) {
    deadline.check()
-   require(if(catalog)UpdatePolicy.allowedCatalogUrl(current) else UpdatePolicy.allowedArtifactRedirect(current)) {"Update URL is not allowed"}
+   require(UpdatePolicy.allowedCatalogUrl(current)) {"Update URL is not allowed"}
    val connection=open(current,deadline);val cancellation=disconnectAtDeadline(connection,deadline)
    try {
     val code=connection.responseCode

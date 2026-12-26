@@ -2,7 +2,7 @@ import { Command } from "./material.js";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
 import type { Content, Id, NativeFile } from "@mdc/contracts";
-import { ContentSchema, MAX_ATTACHMENT_BYTES } from "@mdc/contracts";
+import { attachmentContentSchema, MAX_ATTACHMENT_BYTES } from "@mdc/contracts";
 import type { ItemRecord } from "./model.js";
 import { trapFocus } from "./workspace-overlay.js";
 import { CopyAnnouncement, CopyError, useCopyFeedback } from "./copy-feedback.js";
@@ -100,11 +100,11 @@ export function AttachmentPreview({ item, cloud, onCopy, blocked = false, playba
   if (type!.startsWith("audio/")) return <audio ref={node => { player.current = node; }} className="attachment-preview" src={url} controls={!playbackBlocked} onPlay={event => { if (playbackBlocked) event.currentTarget.pause(); }} />;
   return <video ref={node => { player.current = node; }} className="attachment-preview" src={url} controls={!playbackBlocked} onPlay={event => { if (playbackBlocked) event.currentTarget.pause(); }} />;
 }
-export async function fileParts(files: File[] | NativeFile[]): Promise<{ content: Content; bytes: Uint8Array }[]> {
+export async function fileParts(files: File[] | NativeFile[]): Promise<{ content: Attachment; bytes: Uint8Array }[]> {
   const browser = (file: File | NativeFile): file is File => typeof File !== "undefined" && file instanceof File;
   const sizes = files.map(file => browser(file) ? file.size : file.bytes.byteLength);
   if (files.length > 32 || sizes.some(size => size < 1 || size > MAX_ATTACHMENT_BYTES) || sizes.reduce((a,b) => a+b,0) > MAX_ATTACHMENT_BYTES) throw new Error("Choose up to 32 non-empty files, at most 100 MiB in total.");
-  const metadata = files.map((file, i) => ContentSchema.parse({ kind: "attachment", name: file.name, contentType: (browser(file) ? file.type : file.contentType) || "application/octet-stream", size: sizes[i] }));
+  const metadata = files.map((file, i) => attachmentContentSchema.parse({ kind: "attachment", name: file.name, contentType: (browser(file) ? file.type : file.contentType) || "application/octet-stream", size: sizes[i] }));
   const parts = [];
   for (const [i, file] of files.entries()) parts.push({ content: metadata[i]!, bytes: browser(file) ? new Uint8Array(await file.arrayBuffer()) : file.bytes });
   return parts;

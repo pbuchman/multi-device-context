@@ -16,7 +16,7 @@ function fixture(reportError?: ReportServerError) {
     listDevices: vi.fn(async (_uid: string) => ({ records: [{ id, name: "MacBook" }] })),
     listItems: vi.fn(async () => ({ records: [], cursor: null, hasMore: false })),
     writeItem: vi.fn(async () => ({ id, createdAt: 1, updatedAt: 1, pinned: false, pinnedAt: null })), getContext: vi.fn(async () => ({ id, createdAt: 1, updatedAt: 1, pinned: false, pinnedAt: null })), updateContext: vi.fn(async () => ({ id, createdAt: 1, updatedAt: 1, pinned: false, pinnedAt: null })),
-    listKeys: vi.fn(async () => []), createKey: vi.fn(async () => ({ id, key: "one-time-key", name: "Test", createdAt: 1, lastUsedAt: null })), revokeKey: vi.fn(async () => {}),
+    listKeys: vi.fn(async () => []),
     download: vi.fn(async () => ({ stream: Readable.from([Buffer.from([0, 255, 1])]), size: 3, name: "data.bin", contentType: "application/octet-stream" })),
     upload: vi.fn(async (_uid, _context, _item, stream: Readable) => { const chunks = []; for await (const chunk of stream) chunks.push(chunk); expect(Buffer.concat(chunks)).toEqual(Buffer.from([0, 255, 1])); }),
   } satisfies AgentPort;
@@ -46,6 +46,8 @@ describe("agent API trust boundaries", () => {
     expect((await app.inject({ url: "/api/agent-keys", headers: { authorization: "Bearer agent" } })).statusCode).toBe(401);
     expect((await app.inject({ url: "/api/session", method: "POST", headers: { authorization: "Bearer agent" } })).statusCode).toBe(401);
     expect((await app.inject({ url: "/api/agent-keys", headers: { authorization: "Bearer google" } })).statusCode).toBe(200);
+    expect((await app.inject({ method: "POST", url: "/api/agent-keys", headers: { authorization: "Bearer google" }, payload: { name: "Test" } })).statusCode).toBe(404);
+    expect((await app.inject({ method: "DELETE", url: `/api/agent-keys/${id}`, headers: { authorization: "Bearer google" } })).statusCode).toBe(404);
     await app.inject({ url: "/api/agent/v1/contexts", headers: { authorization: "Bearer agent" } });
     expect(store.listContexts).toHaveBeenCalledWith("owner", undefined, 50, { order: "asc" });
   });
