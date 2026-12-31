@@ -97,8 +97,8 @@ update a privately signed installation.
 Set an explicit positive `MDC_ANDROID_VERSION_CODE` for every device build and
 increase it for each update. It is not automatically incremented. Keep the
 application ID and signing key unchanged. Check the [Gradle version](../apps/mobile/android/app/build.gradle)
-against the latest published and installed versions. For example, 0.11.0
-uses code 45. Reserve published codes for their original releases. Set
+against the latest published and installed versions. Preview 0.12.0 uses
+code 47, following 0.11.1 (46). Reserve published codes for their original releases. Set
 `NEXT_ANDROID_CODE` to the approved higher code before building a new release.
 
 ```sh

@@ -6,6 +6,12 @@ The [catalog](../scripts/updates/catalog.mjs) supports **Preview** only.
 Install the first version containing the updater manually. The [private iPad
 installation](ipad-development-install.md) has a separate update procedure.
 
+For Preview 0.12.0 the predecessor is 0.11.1. Test the public desktop
+installers as well as the synthetic upgrade. The Android update preserves the
+package and signer and advances version code 46 to 47. The existing Voice
+Toggle companion stays installed. Browser and desktop sessions load the
+hosted chat interface. The offline recovery page ships in the desktop app.
+
 Desktop and Android check at startup and every six hours while running. Android
 also checks after returning to the foreground when that interval has elapsed.
 Use **Check for updates** in Settings, or in the desktop application menu, to

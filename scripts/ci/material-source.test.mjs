@@ -213,11 +213,13 @@ test("system dark equals explicit dark, text contrasts 4.5:1 and control boundar
       const ratio = (b + .05) / (a + .05);
       assert.ok(ratio >= minimum, `${selectorText} ${fg} on ${bg}: ${ratio.toFixed(2)}`);
     }
-    for (const bg of ["bg", "surface", "side", "soft", "hover", "selected"]) {
+    for (const bg of ["bg", "surface", "side", "soft", "hover", "selected", "tonal"]) {
       for (const fg of ["ink", "muted", "accent", "green", "danger"]) contrast(fg, bg);
       if (bg !== "selected") contrast("outline", bg, 3);
     }
-    for (const bg of ["accent", "selected", "danger", "error-container"]) contrast("on-" + bg, bg);
+    for (const bg of ["accent", "selected", "tonal", "danger", "error-container"]) contrast("on-" + bg, bg);
+    contrast("on-tonal", "hover");
+    contrast("danger", "error-container", 3);
     contrast("warning-ink", "warning");
     for (const palette of CONTEXT_ORIGIN_PALETTE) {
       for (const color of palette.slice(2 * mode, 2 * mode + 2)) {

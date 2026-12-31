@@ -84,6 +84,8 @@ it("keeps duration unknown until metadata reports a finite duration and tracks t
 
   fireEvent.click(playControl());
   expect(screen.getByText("Loading…")).toBeTruthy();
+  expect(playControl(/^Loading audio/).getAttribute("aria-busy")).toBe("true");
+  expect(audio.parentElement?.dataset.phase).toBe("loading");
   await waitFor(() => expect(play).toHaveBeenCalledOnce());
   media.duration = Infinity;
   fireEvent.loadedMetadata(audio);
@@ -109,7 +111,10 @@ it("pauses and resumes locally, then replays an ended note from the beginning", 
   media.duration = 18;
   audio.currentTime = 6;
   fireEvent.playing(audio);
+  expect(audio.parentElement?.dataset.phase).toBe("playing");
+  expect(playControl(/^Pause voice note/).hasAttribute("aria-busy")).toBe(false);
   fireEvent.click(playControl(/^Pause voice note/));
+  expect(audio.parentElement?.dataset.phase).toBe("idle");
   expect(pause).toHaveBeenCalledOnce();
   expect(screen.getByText("0:06 / 0:18")).toBeTruthy();
 

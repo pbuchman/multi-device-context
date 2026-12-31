@@ -10,5 +10,11 @@
     <color name="mdc_on_surface_variant">#BECABF</color>
     <color name="mdc_outline">#88958B</color>
     <color name="mdc_error">#FFB4AB</color>
+    <color name="mdc_error_container">#93000A</color>
+    <color name="mdc_on_error_container">#FFDAD6</color>
+    <color name="mdc_tonal">#223B30</color>
+    <color name="mdc_on_tonal">#C4EFD6</color>
+    <color name="mdc_warning">#453A22</color>
+    <color name="mdc_on_warning">#F3D493</color>
     <color name="mdc_surface_container">#313932</color>
 </resources>

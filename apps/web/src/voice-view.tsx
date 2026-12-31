@@ -203,7 +203,7 @@ function VoicePlayer({ label, load, disabled, type, savedDuration }: PlaybackPro
   const timeLabel = showDurationOnly && durationLabel ? durationLabel : positionLabel;
   const progressStyle = { "--voice-progress": `${duration && !failed ? playhead / duration * 100 : 0}%` } as CSSProperties;
 
-  return <div className="voice-playback" inert={disabled}>
+  return <div className="voice-playback" data-phase={phase} inert={disabled}>
     <audio ref={audio} preload="none" hidden
       onLoadedMetadata={event => syncPosition(event.currentTarget)}
       onDurationChange={event => syncPosition(event.currentTarget)}
@@ -231,7 +231,7 @@ function VoicePlayer({ label, load, disabled, type, savedDuration }: PlaybackPro
         setPhase("error");
       }} />
     <Command intent="play" aria-label={controlLabel} aria-describedby={showDurationOnly ? durationDescription : undefined}
-      aria-disabled={loading || undefined} disabled={disabled}
+      aria-disabled={loading || undefined} aria-busy={loading || undefined} disabled={disabled}
       onClick={() => { if (!loading) void togglePlayback(); }}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         {playbackIcons[failed ? "ended" : phase]}

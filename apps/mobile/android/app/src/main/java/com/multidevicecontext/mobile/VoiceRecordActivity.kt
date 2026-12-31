@@ -1,6 +1,7 @@
 package com.multidevicecontext.mobile
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -47,6 +48,7 @@ open class VoiceRecordActivity : AppCompatActivity() {
     private lateinit var title: TextView
     private lateinit var indicator: View
     private lateinit var status: TextView
+    private lateinit var readout: View
     private lateinit var duration: Chronometer
     private lateinit var meterFrame: FrameLayout
     private lateinit var meter: VoiceInputMeter
@@ -98,6 +100,7 @@ open class VoiceRecordActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, cancelSavedChat)
         indicator = findViewById(R.id.record_indicator)
         status = findViewById(R.id.record_status)
+        readout = findViewById(R.id.record_readout)
         duration = findViewById(R.id.record_duration)
         meterFrame = findViewById(R.id.record_meter)
         meter = VoiceInputMeter(this).apply { id = R.id.voice_input_level }
@@ -266,7 +269,7 @@ open class VoiceRecordActivity : AppCompatActivity() {
         notificationSettings.isVisible = notificationsHidden
         notificationSettings.setText(visibility.buttonText)
 
-        duration.isVisible = startedAt != null
+        readout.isVisible = startedAt != null
         if (startedAt != null && duration.base != startedAt) duration.base = startedAt
         if (resumed && recording) duration.start() else duration.stop()
 
@@ -317,8 +320,12 @@ open class VoiceRecordActivity : AppCompatActivity() {
         val seconds = ((remaining + 999) / 1000).toInt().coerceAtLeast(1)
         val label = getString(R.string.voice_record_note_countdown, seconds)
         if (savedCountdown.text != label) savedCountdown.text = label
-        savedProgress.progress = remaining.toInt()
-        if (deadline != null) savedProgress.postDelayed(countdown, minOf(remaining, 32L))
+        val reducedMotion = !ValueAnimator.areAnimatorsEnabled()
+        savedProgress.progress = if (reducedMotion) seconds * 1000 else remaining.toInt()
+        if (deadline != null) {
+            val nextSecond = remaining - (seconds - 1) * 1000L
+            savedProgress.postDelayed(countdown, if (reducedMotion) nextSecond else minOf(remaining, 32L))
+        }
     }
 
     private fun pauseCountdown() {
@@ -340,6 +347,7 @@ open class VoiceRecordActivity : AppCompatActivity() {
     }
 
     private fun showAction(label: Int, click: () -> Unit) {
+        action.showStopState(label == R.string.voice_record_note_stop)
         action.setText(label)
         action.setOnClickListener { click() }
         action.isVisible = true

@@ -234,11 +234,17 @@ private enum WorkspaceSheet {
     static let surface = pair(0xffffff, 0x1c231e)
     static let ink = pair(0x17201a, 0xe0e9df)
     static let muted = pair(0x435248, 0xbecabf)
+    static let soft = pair(0xe4efe6, 0x25342b)
+    static let selected = pair(0xb9f1ce, 0x165134)
+    static let onSelected = pair(0x083820, 0xacf3c5)
     static let accent = pair(0x226846, 0x91d6ab)
     static let outline = pair(0x69796e, 0x88958b)
     static let inset: CGFloat = 24
     static let gap: CGFloat = 12
     static let target: CGFloat = 48
+    static let sheet: CGFloat = 28
+    static let control: CGFloat = 16
+    static let spatial: TimeInterval = 0.26
 
     private static func pair(_ light: Int, _ dark: Int) -> UIColor {
         UIColor { traits in
@@ -262,6 +268,11 @@ private enum WorkspaceSheet {
 @MainActor
 private final class WorkspaceDropTarget: UIViewController, UIDropInteractionDelegate {
     private let onSelection: (UIViewController, NSItemProvider?) -> Void
+    private let heading = UILabel()
+    private let instruction = UILabel()
+    let tray = UIImageView(image: UIImage(systemName: "tray.and.arrow.down"))
+    let backdrop = UIView()
+    private var accepting = false
 
     init(onSelection: @escaping (UIViewController, NSItemProvider?) -> Void) {
         self.onSelection = onSelection
@@ -274,14 +285,12 @@ private final class WorkspaceDropTarget: UIViewController, UIDropInteractionDele
         super.viewDidLoad()
         view.backgroundColor = WorkspaceSheet.surface
         view.addInteraction(UIDropInteraction(delegate: self))
-        let title = UILabel()
-        title.text = "Drop a file or photo"
-        title.font = UIFontMetrics(forTextStyle: .title2).scaledFont(
-            for: .systemFont(ofSize: 24, weight: .semibold), compatibleWith: traitCollection)
-        title.textColor = WorkspaceSheet.ink
-        title.adjustsFontForContentSizeCategory = true
-        title.accessibilityTraits.insert(.header)
-        let instruction = UILabel()
+        heading.text = "Drop a file or photo"
+        heading.font = UIFontMetrics(forTextStyle: .title2).scaledFont(
+            for: .systemFont(ofSize: 24, weight: .bold), compatibleWith: traitCollection)
+        heading.textColor = WorkspaceSheet.ink
+        heading.adjustsFontForContentSizeCategory = true
+        heading.accessibilityTraits.insert(.header)
         instruction.text = "Drag one file here from another app. You’ll review where to send it next."
         instruction.font = .preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
         instruction.adjustsFontForContentSizeCategory = true
@@ -290,8 +299,8 @@ private final class WorkspaceDropTarget: UIViewController, UIDropInteractionDele
             guard let self else { return }
             self.onSelection(self, nil)
         })
-        for label in [title, instruction] { label.numberOfLines = 0; label.textAlignment = .center }
-        let stack = UIStackView(arrangedSubviews: [title, instruction, cancel])
+        for label in [heading, instruction] { label.numberOfLines = 0; label.textAlignment = .center }
+        let stack = UIStackView(arrangedSubviews: [heading, instruction, cancel])
         stack.axis = .vertical
         stack.spacing = WorkspaceSheet.gap
         stack.setCustomSpacing(WorkspaceSheet.inset, after: instruction)
@@ -300,6 +309,17 @@ private final class WorkspaceDropTarget: UIViewController, UIDropInteractionDele
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.contentInsetAdjustmentBehavior = .never
         view.addSubview(scroll)
+        backdrop.backgroundColor = WorkspaceSheet.soft
+        backdrop.layer.cornerCurve = .continuous
+        backdrop.layer.cornerRadius = WorkspaceSheet.sheet
+        tray.tintColor = WorkspaceSheet.accent
+        tray.contentMode = .scaleAspectFit
+        for decoration in [backdrop, tray] {
+            decoration.isUserInteractionEnabled = false
+            decoration.isAccessibilityElement = false
+            decoration.translatesAutoresizingMaskIntoConstraints = false
+            scroll.addSubview(decoration)
+        }
         scroll.addSubview(stack)
         let safe = view.safeAreaLayoutGuide
         let content = scroll.contentLayoutGuide
@@ -308,6 +328,7 @@ private final class WorkspaceDropTarget: UIViewController, UIDropInteractionDele
         let fitHeight = content.heightAnchor.constraint(equalTo: frame.heightAnchor)
         fitHeight.priority = .defaultLow
         let inset = WorkspaceSheet.inset
+        let gap = WorkspaceSheet.gap
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
@@ -321,8 +342,39 @@ private final class WorkspaceDropTarget: UIViewController, UIDropInteractionDele
             stack.topAnchor.constraint(greaterThanOrEqualTo: content.topAnchor, constant: inset),
             stack.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -inset),
             stack.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            backdrop.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: -gap),
+            backdrop.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: gap),
+            backdrop.topAnchor.constraint(equalTo: heading.topAnchor, constant: -gap),
+            backdrop.bottomAnchor.constraint(equalTo: instruction.bottomAnchor, constant: gap),
+            tray.centerXAnchor.constraint(equalTo: stack.centerXAnchor),
+            tray.bottomAnchor.constraint(equalTo: backdrop.topAnchor, constant: -gap),
+            tray.widthAnchor.constraint(equalToConstant: WorkspaceSheet.target),
+            tray.heightAnchor.constraint(equalTo: tray.widthAnchor),
             cancel.heightAnchor.constraint(greaterThanOrEqualToConstant: WorkspaceSheet.target),
         ])
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // The illustration uses spare space only, including after a type change.
+        tray.superview?.layoutIfNeeded()
+        tray.isHidden = tray.frame.minY < WorkspaceSheet.gap
+    }
+
+    func setAcceptingDrop(_ active: Bool) {
+        guard active != accepting else { return }
+        accepting = active
+        heading.textColor = active ? WorkspaceSheet.onSelected : WorkspaceSheet.ink
+        instruction.textColor = active ? WorkspaceSheet.onSelected : WorkspaceSheet.muted
+        let update = { [self] in
+            backdrop.backgroundColor = active ? WorkspaceSheet.selected : WorkspaceSheet.soft
+            backdrop.layer.cornerRadius = active ? WorkspaceSheet.control : WorkspaceSheet.sheet
+        }
+        if UIAccessibility.isReduceMotionEnabled { update() }
+        else {
+            UIView.animate(withDuration: WorkspaceSheet.spatial, delay: 0,
+                           options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut], animations: update)
+        }
     }
 
     func dropInteraction(_ interaction: UIDropInteraction, canHandle session: any UIDropSession) -> Bool {
@@ -330,10 +382,16 @@ private final class WorkspaceDropTarget: UIViewController, UIDropInteractionDele
     }
 
     func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: any UIDropSession) -> UIDropProposal {
-        UIDropProposal(operation: dropInteraction(interaction, canHandle: session) ? .copy : .forbidden)
+        let allowed = dropInteraction(interaction, canHandle: session)
+        setAcceptingDrop(allowed)
+        return UIDropProposal(operation: allowed ? .copy : .forbidden)
     }
 
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidExit session: any UIDropSession) { setAcceptingDrop(false) }
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnd session: any UIDropSession) { setAcceptingDrop(false) }
+
     func dropInteraction(_ interaction: UIDropInteraction, performDrop session: any UIDropSession) {
+        setAcceptingDrop(false)
         guard dropInteraction(interaction, canHandle: session), let item = session.items.first else { return }
         onSelection(self, item.itemProvider)
     }

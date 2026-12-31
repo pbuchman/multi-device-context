@@ -1,4 +1,4 @@
-import { Command, Field, SettingSwitch, Choice, Gate, DialogActions } from "./material.js";
+import { Command, Field, SettingSwitch, Choice, Gate, DialogActions, readTheme, type Theme } from "./material.js";
 import { DeviceNameEditor } from "./device-name-editor.js";
 import { AccountDetails, defaultProfileState } from "./account-details.js";
 import { useWorkspaceCommands, type WorkspaceCommandRequest } from "./workspace-commands.js";
@@ -139,7 +139,6 @@ export type WorkspaceServices = {
   reloadPage?: () => void;
 };
 
-type Theme = "system" | "light" | "dark";
 
 function newId(): Id { return IdSchema.parse(crypto.randomUUID()); }
 
@@ -277,7 +276,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
   });
   const [error, setError] = useState(services.initialNativeError);
   const [toast, setToast] = useState<string>();
-  const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem("mdc-theme") as Theme | null) ?? "system");
+  const [theme, setTheme] = useState<Theme>(readTheme);
   const [deviceName, setDeviceName] = useState(services.device.name);
   useEffect(() => {
     setDeviceName(services.device.name);
@@ -310,7 +309,7 @@ function AccountWorkspace({ services }: { services: WorkspaceServices }) {
   }, [confirmedContextIds, confirmedKey]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem("mdc-theme", theme);
+    try { localStorage.setItem("mdc-theme", theme); } catch { /* Keep this choice for the current session. */ }
   }, [theme]);
   useEffect(() => {
     if (!services.getLaunchAtLogin) return;

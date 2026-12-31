@@ -20,7 +20,8 @@ window.webkit = {messageHandlers: {bridge: {postMessage() {}}, mdcIosBootstrap: 
       device:{id:chat, name:"Tablet"},
       content:{kind:'attachment', name:'Voice note.m4a', contentType:'audio/mp4', size:12034},
       voiceNote:true, ready:true, durationMs:12220,
-      transcription:{state:'completed', text:'Pociąg odjeżdża w sobotę o ósmej dwanaście. Spotkajmy się o siódmej pięćdziesiąt pięć przy głównym wejściu na dworzec. Wezmę mapę szlaku i listę rzeczy do spakowania.'}
+      transcription:window.failTranscript ? {state:'failed',error:'Try again',retryable:true}
+        : {state:'completed', text:'Pociąg odjeżdża w sobotę o ósmej dwanaście. Spotkajmy się o siódmej pięćdziesiąt pięć przy głównym wejściu na dworzec. Wezmę mapę szlaku i listę rzeczy do spakowania.'}
     }]};
     if (request.action === 'voice') {
       if (request.kind === 'start') window.take = {phase:'recording', createdAt:Date.now(),
@@ -63,10 +64,30 @@ def check(browser, width, height, motion):
     page.close()
 
 
+def check_failure(browser, scheme):
+    page = browser.new_page(viewport=dict(width=1080, height=810), color_scheme=scheme)
+    page.add_init_script("window.failTranscript = true;" + BRIDGE)
+    page.goto(os.getenv("MDC_E2E_URL", "http://127.0.0.1:4173/"))
+    page.get_by_role("button", name="Weekend trip", exact=True).click()
+    label = page.get_by_text("Transcription failed", exact=True)
+    expect(label).to_be_visible()
+    assert label.evaluate("""el => {
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--danger)';
+        el.append(probe);
+        const matches = getComputedStyle(el).color === getComputedStyle(probe).color;
+        probe.remove();
+        return matches;
+    }""")
+    page.close()
+
+
 if __name__ == '__main__':
     with sync_playwright() as pw:
         browser = pw.webkit.launch() if os.getenv("MDC_METER_BROWSER") == "webkit" else pw.chromium.launch(channel="chrome")
         for size in [(1080, 810), (810, 1080), (375, 810), (320, 640)]:
             for mode in ("no-preference", "reduce"):
                 check(browser, *size, mode)
+        for scheme in ("light", "dark"):
+            check_failure(browser, scheme)
         browser.close()

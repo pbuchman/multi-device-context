@@ -284,7 +284,7 @@
         "id": "player",
         "template": "VoicePlayback",
         "entry": "Play a voice attachment",
-        "states": "Unloaded, loading, playing, paused, seeking, ended, error",
+        "states": "Unloaded, loading, playing, paused, seeking with a long time code, ended, error",
         "recovery": "Retry failed media. Stop playback when recording starts or the user leaves.",
         "test": "web/src/voice-player.ui.test.tsx",
         "journey": "retries a failed download and uses the existing source when play is rejected"
@@ -391,7 +391,7 @@
         "id": "access-login",
         "template": "AccessPage",
         "entry": "/access or marked browser callback with optional device query",
-        "states": "Connecting, sign in, failure, ready",
+        "states": "Connecting, sign in, failure, ready in the saved or system appearance",
         "recovery": "Retry identity setup without enrolling a workspace. Return to / for chats.",
         "test": "web/src/access-routing.test.tsx",
         "journey": "opens administration without constructing a workspace session or installation"
@@ -473,7 +473,7 @@
         "id": "ipad-history",
         "template": "HistoryControls",
         "entry": "Older chats or messages",
-        "states": "Bounded history, cursor pages, loading, page error",
+        "states": "Bounded history, cursor pages, reading anchor across rotation, loading, page error",
         "recovery": "Return to the latest page. Invalidate old cursors on policy change.",
         "test": "web/src/IosWorkspace.ui.test.tsx",
         "journey": "keeps only the selected chat page visible and lets you return to newer pages without leaving an open chat"
@@ -871,7 +871,7 @@
         "id": "drop",
         "template": "WorkspaceSheet",
         "entry": "Add files or code → Drop a file (WorkspaceDropTarget)",
-        "states": "Waiting, drop, cancel",
+        "states": "Waiting, ready to accept, drop, cancel, return to preview",
         "recovery": "Dismiss without sending. Confirm staged content in the workspace.",
         "test": "mobile/tests/ios-drop.test.mjs",
         "journey": "UIKit drop sheet uses both MDC schemes and keeps a single-item review handoff",

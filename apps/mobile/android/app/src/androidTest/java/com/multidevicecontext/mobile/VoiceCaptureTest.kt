@@ -17,6 +17,7 @@ import android.view.KeyEvent
 import android.widget.Chronometer
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -286,16 +287,33 @@ class VoiceCaptureTest {
 
     @Test fun shortcutCanKeepRecordingOrDismissTheDiscardConfirmationWithBack() {
         withShortcutAccount { binding ->
-            ActivityScenario.launch<Activity>(recordShortcutIntent()).use {
+            ActivityScenario.launch<Activity>(recordShortcutIntent()).use { scenario ->
+                fun assertRecorderBars() {
+                    await {
+                        var focused = false
+                        scenario.onActivity { focused = it.hasWindowFocus() }
+                        focused
+                    }
+                    scenario.onActivity { activity ->
+                        val mode = activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+                        val light = mode != Configuration.UI_MODE_NIGHT_YES
+                        val bars = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                        assertEquals("Status bar on recorder", light, bars.isAppearanceLightStatusBars)
+                        assertEquals("Navigation bar on recorder", light, bars.isAppearanceLightNavigationBars)
+                    }
+                }
                 val capture = awaitCurrentRecording(binding)
+                assertRecorderBars()
                 onView(withText(R.string.voice_record_note_cancel)).perform(click())
                 onView(withText(R.string.voice_record_note_keep_recording)).perform(click())
                 assertEquals(capture, awaitCurrentRecording(binding))
+                assertRecorderBars()
 
                 onView(withText(R.string.voice_record_note_cancel)).perform(click())
                 pressBackUnconditionally()
                 onView(withText(R.string.voice_record_note_stop)).check(matches(isDisplayed()))
                 assertEquals(capture, awaitCurrentRecording(binding))
+                assertRecorderBars()
                 assertEquals(0, runtime.snapshot(owner, binding).getJSONArray("pending").length())
             }
         }

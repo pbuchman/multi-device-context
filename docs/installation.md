@@ -308,6 +308,19 @@ Before a later normal B installation, the Windows run disables the test login
 item, runs the isolated NSIS uninstaller, and verifies that the executable and
 non-default uninstall-registry reference are gone.
 
+For [release acceptance](updates.md#accept-the-candidate), dispatch **Native
+installers** on `main` with `require_hosted_ui=true` and set
+`previous_preview_version` to the current public Preview version without the
+`v` prefix. Each hosted runner repeats the upgrade in a fresh profile using
+the unmodified public installer. The desktop updater code checks the fixed
+catalog, version, platform, size, SHA-256 and SHA-512 before installation.
+The runner closes the old app and installs the exact candidate in place via
+NSIS or manual DMG replacement. It checks the encrypted state, device ID and
+synthetic browser values after restart without signing in. Check
+`native-update-public-to-b.json` for a pass on both platforms and match the
+candidate hashes to the installers you will publish. This tests installation
+before feed promotion. The synthetic run covers in-app discovery and download.
+
 ### Remove the app
 
 Before uninstalling, finish or deliberately discard pending shares, sign out,

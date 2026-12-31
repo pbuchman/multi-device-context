@@ -1,5 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="?attr/colorControlHighlight">
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_enabled="true" android:state_pressed="true">
+        <shape>
+            <corners android:radius="@dimen/mdc_pressed_radius" />
+            <solid android:color="@color/mdc_tonal" />
+        </shape>
+    </item>
+    <item android:state_enabled="true" android:state_focused="true">
+        <shape>
+            <corners android:radius="@dimen/mdc_pill" />
+            <stroke android:width="@dimen/mdc_focus_stroke" android:color="@color/mdc_primary" />
+            <solid android:color="@color/mdc_surface" />
+        </shape>
+    </item>
     <item>
         <shape>
             <corners android:radius="@dimen/mdc_pill" />
@@ -7,4 +20,4 @@
             <solid android:color="@color/mdc_surface" />
         </shape>
     </item>
-</ripple>
+</selector>

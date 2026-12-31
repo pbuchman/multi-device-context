@@ -5,12 +5,11 @@
     android:viewportWidth="42"
     android:viewportHeight="42">
     <path
-        android:pathData="M21,2.5a18.5,18.5 0,1 0,0 37a18.5,18.5 0,1 0,0 -37z"
-        android:strokeColor="@color/mdc_primary"
-        android:strokeWidth="3" />
+        android:pathData="M21,1 C36,1 41,6 41,21 C41,36 36,41 21,41 C6,41 1,36 1,21 C1,6 6,1 21,1 Z"
+        android:fillColor="@color/mdc_primary_container" />
     <path
         android:pathData="M12.5,21l5.5,5.5l11.5,-11.5"
-        android:strokeColor="@color/mdc_primary"
+        android:strokeColor="@color/mdc_on_primary_container"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
         android:strokeWidth="3" />

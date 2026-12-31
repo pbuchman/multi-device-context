@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <corners android:radius="@dimen/mdc_section" />
+    <solid android:color="@color/mdc_tonal" />
+    <stroke android:width="@dimen/mdc_join" android:color="@color/mdc_link_border" />
+</shape>

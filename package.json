@@ -26,6 +26,7 @@
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "5.0.2",
+    "axe-core": "4.11.1",
     "firebase": "12.19.0",
     "firebase-tools": "15.39.0",
     "jsdom": "31.3.0",
@@ -41,7 +42,7 @@
   "pnpm": {
     "overrides": {
       "@sentry/node@10.69.0>@opentelemetry/api": "1.9.1",
-      "js-yaml@>=4.0.0 <4.3.2": "4.3.2",
+      "js-yaml@>=4.0.0 <4.3.3": "4.3.3",
       "@grpc/grpc-js@<1.13.6": "1.14.5",
       "gaxios>uuid": "11.1.1",
       "firebase-tools>@google-cloud/pubsub": "6.1.0",
@@ -60,9 +61,9 @@
       "minimatch@>=7.0.0 <11.0.10": "11.0.10",
       "fast-xml-parser@>=5.0.0 <5.12.1": "5.12.1",
       "cross-spawn@>=7.0.0 <7.1.1": "7.1.1",
-      "tar@>=7.0.0 <8.0.2": "8.0.2",
+      "tar@>=7.0.0 <8.1.9": "8.1.9",
       "websocket-driver@>=0.7.0 <0.8.3": "0.8.3",
-      "ws@>=8.0.0 <8.23.0": "8.23.0"
+      "ws@>=8.0.0 <8.23.4": "8.23.4"
     },
     "patchedDependencies": {
       "http-cache-semantics@4.3.0": "patches/http-cache-semantics@4.3.0.patch",

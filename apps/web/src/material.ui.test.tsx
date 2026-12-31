@@ -3,9 +3,51 @@ import { useState } from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { Command, DialogActions, SettingsScreen, SettingsSection, SettingSwitch, SettingValue } from "./material.js";
+import { Command, CommandGroup, DialogActions, SettingsScreen, SettingsSection, SettingSwitch, SettingValue, readTheme } from "./material.js";
 
 afterEach(cleanup);
+
+it("honors the shared appearance preference even outside the workspace", () => {
+  const read = vi.spyOn(Storage.prototype, "getItem");
+  try {
+    for (const scheme of ["light", "dark", "system"]) {
+      read.mockReturnValueOnce(scheme);
+      expect(readTheme()).toBe(scheme);
+      expect(read).toHaveBeenLastCalledWith("mdc-theme");
+    }
+    read.mockReturnValueOnce("other");
+    expect(readTheme()).toBe("system");
+    read.mockImplementationOnce(() => { throw new DOMException("Storage blocked"); });
+    expect(readTheme()).toBe("system");
+  } finally {
+    read.mockRestore();
+  }
+});
+
+it("keeps connected commands independent when an action is unavailable", async () => {
+  const user = userEvent.setup();
+  const send = vi.fn();
+  const record = vi.fn();
+  function Actions({ voice }: { voice: boolean }) {
+    return <CommandGroup label="Message actions">
+      {voice && <Command intent="mic" onClick={record}>Record</Command>}
+      <Command intent="send" onClick={send}>Send</Command>
+    </CommandGroup>;
+  }
+  const view = render(<Actions voice />);
+  const group = screen.getByRole("group", { name: "Message actions" });
+  await user.tab();
+  expect(document.activeElement).toBe(group.firstElementChild);
+  await user.tab();
+  const button = screen.getByRole("button", { name: "Send" });
+  expect(document.activeElement).toBe(button);
+  view.rerender(<Actions voice={false} />);
+  expect(group.childElementCount).toBe(1);
+  expect(document.activeElement).toBe(button);
+  await user.keyboard("{Enter}");
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(record).not.toHaveBeenCalled();
+});
 
 function Example() {
   const [preview, setPreview] = useState(true);

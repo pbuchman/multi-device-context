@@ -2,6 +2,18 @@ import { useId } from "react";
 import type { ComponentPropsWithRef, ReactNode, Ref } from "react";
 import "./theme.css";
 
+export type Theme = "system" | "light" | "dark";
+
+export function readTheme(): Theme {
+  try {
+    const stored = localStorage.getItem("mdc-theme");
+    if (stored === "dark" || stored === "light") return stored;
+  } catch {
+    // Some private browsing contexts block access to local storage.
+  }
+  return "system";
+}
+
 // Preserve native events, focus handles and stable DOM hooks.
 const commands = {
   secondary: "secondary",
@@ -92,6 +104,12 @@ export function Choice(props: Native<"select">) {
 }
 
 type Content = { children: ReactNode };
+
+// Keep each command in normal tab order. Only mounted commands share edges.
+export function CommandGroup({ label, children }: Content & { label: string }) {
+  return <div className="command-group" role="group" aria-label={label}>{children}</div>;
+}
+
 export function Gate({
   children,
   busy,

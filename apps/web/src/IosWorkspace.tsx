@@ -1,4 +1,4 @@
-import { Command, Field, SettingSwitch, Choice, Gate, DialogActions } from "./material.js";
+import { Command, Field, SettingSwitch, Choice, Gate, DialogActions, readTheme, type Theme } from "./material.js";
 import { comparePinnedContexts, ContentSchema } from "@mdc/contracts";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { AccountAvatar } from "./account-avatar.js";
@@ -31,7 +31,6 @@ type OpenDialog =
   | { kind: "file"; file: IpadImport; target: IpadTarget }
   | { kind: "paste"; text: string; target: IpadTarget }
   | { kind: "diagnostics" | "signOut" | "switchAccount"; diagnostics: IpadDiagnostics };
-type Theme = "system" | "light" | "dark";
 type DraftIntent = { key: string; text: string; code: boolean; target: IpadTarget };
 
 const titleForText = (text: string) => Array.from(text.trim().split(/\s+/).slice(0, 7).join(" ")).slice(0, 80).join("") || "New chat";
@@ -40,13 +39,6 @@ const workspaceScope = ({ account, device }: IpadSnapshot) =>
 const targetFor = (context: ContextRecord | undefined, title: string): IpadTarget => ({
   contextId: context?.id ?? crypto.randomUUID(), itemId: crypto.randomUUID(), title: context?.title ?? title, createsContext: !context,
 });
-function initialTheme(): Theme {
-  try {
-    const theme = localStorage.getItem("mdc-theme");
-    if (theme === "light" || theme === "dark") return theme;
-  } catch { /* The preference is optional. */ }
-  return "system";
-}
 function focusWasInsideEditable(target: EventTarget | null) {
   return target instanceof Element && Boolean(target.closest('input, textarea, select, [contenteditable="true"]'));
 }
@@ -214,7 +206,7 @@ function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, 
   const [dialog, setDialog] = useState<OpenDialog>();
   const [menu, setMenu] = useState<{ context: ContextRecord; point: ChatMenuAnchor; opener: HTMLElement }>();
   const [rename, setRename] = useState("");
-  const [theme, setTheme] = useState(initialTheme);
+  const [theme, setTheme] = useState(readTheme);
   const [alert, setAlert] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -250,7 +242,7 @@ function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, 
   const requestedTimelinePath = timelinePage?.contextId === contextId ? timelinePage?.path ?? latestPage : latestPage;
   const timelineBefore = requestedTimelinePath.at(-1);
   const drafts = useIpadDrafts(port, contextId, writesEnabled);
-  const scroll = useTimelineScroll(contextId ?? "", items.map(item => item.id));
+  const scroll = useTimelineScroll(contextId ?? "", items.map(item => item.id), ".transcription-text, .text-card, .code-card pre");
   const writeBlocked = !writesEnabled || stale;
   const captureActive = capture.phase !== "idle" && capture.phase !== "failed";
 
@@ -588,7 +580,7 @@ function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, 
             <WorkspaceIcon name={item.voiceNote ? "audio" : "file"} />{item.voiceNote ? "Play recording" : "Preview file"}
           </Command> : null}
           {transcript ? <div className="transcription-card">
-            <div className="transcription-label" role="status">{transcript.state === "completed" ? "Transcription" : transcript.state === "failed" ? "Transcription failed"
+            <div className={`transcription-label${transcript.state === "failed" ? " voice-error" : ""}`} role="status">{transcript.state === "completed" ? "Transcription" : transcript.state === "failed" ? "Transcription failed"
               : transcript.state === "processing" ? "Transcribing…" : "Transcription queued"}</div>
             {transcript.state === "completed" ? <div className="transcription-text">{transcript.text}</div> : null}
             {transcript.state === "failed" && transcript.retryable ? <Command intent="inline" disabled={!canEdit || !online}
@@ -641,7 +633,7 @@ function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, 
       case "deleteItem": return modal("Delete message?", confirmButtons("Delete message", true, writeBlocked), "This removes the message from your devices.");
       case "cancelRecording": return modal("Discard this recording?", confirmButtons("Discard recording", true, stale), "The recording will be removed from this iPad.");
       case "file": return modal("Send file?", <>
-        <div className="file-detail"><WorkspaceIcon name="file" /><span>{dialog.file.name}<small>{formatFileSize(dialog.file.size)}</small></span></div>
+        <div className="file-detail ipad-import"><WorkspaceIcon name="file" /><span><bdi>{dialog.file.name}</bdi><small>{formatFileSize(dialog.file.size)}</small></span></div>
         {confirmButtons("Send file", false, writeBlocked)}
       </>, dialog.target.createsContext ? "Start a new chat with this file." : `Send to “${dialog.target.title}”.`);
       case "paste": return modal("Send clipboard text?", <><pre className="clipboard-text">{dialog.text}</pre>

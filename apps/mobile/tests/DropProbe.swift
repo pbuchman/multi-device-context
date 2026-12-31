@@ -64,6 +64,10 @@ final class ProbeScene: UIResponder, UIWindowSceneDelegate {
                     precondition(scroll.contentSize.width <= scroll.bounds.width)
                     let start = title.convert(title.bounds, to: panel)
                     precondition(start.minY >= 0)
+                    precondition(!controller.tray.isAccessibilityElement && !controller.backdrop.isUserInteractionEnabled)
+                    precondition(controller.tray.isHidden == (width == 320), "\(prefix) tray=\(controller.tray.frame)")
+                    precondition(controller.backdrop.layer.cornerRadius == WorkspaceSheet.sheet)
+                    let originalSize = scroll.contentSize
                     func render(_ suffix: String) {
                         let data = UIGraphicsImageRenderer(bounds: panel.bounds).pngData { _ in
                             precondition(panel.drawHierarchy(in: panel.bounds, afterScreenUpdates: true))
@@ -71,6 +75,17 @@ final class ProbeScene: UIResponder, UIWindowSceneDelegate {
                         try! data.write(to: out.appendingPathComponent("\(prefix)\(suffix).png"))
                     }
                     render("")
+                    // Exercise the same state changes as drag updates without reading a file.
+                    UIView.performWithoutAnimation { controller.setAcceptingDrop(true) }
+                    precondition(controller.backdrop.layer.cornerRadius == WorkspaceSheet.control)
+                    precondition(controller.backdrop.backgroundColor == WorkspaceSheet.selected)
+                    precondition(title.textColor == WorkspaceSheet.onSelected && instruction.textColor == WorkspaceSheet.onSelected)
+                    render("-accepting")
+                    UIView.performWithoutAnimation { controller.setAcceptingDrop(false) }
+                    precondition(controller.backdrop.layer.cornerRadius == WorkspaceSheet.sheet)
+                    precondition(controller.backdrop.backgroundColor == WorkspaceSheet.soft)
+                    precondition(title.textColor == WorkspaceSheet.ink && instruction.textColor == WorkspaceSheet.muted)
+                    precondition(scroll.contentSize == originalSize && cancels == 0)
                     if scroll.contentSize.height > scroll.bounds.height {
                         scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentSize.height - scroll.bounds.height), animated: false)
                         panel.layoutIfNeeded()

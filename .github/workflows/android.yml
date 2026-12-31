@@ -177,6 +177,7 @@ jobs:
           sudo chmod a+rw /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
           "$ANDROID_HOME/emulator/emulator" -avd mdc_update_ci -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader > "$RUNNER_TEMP/mdc-update-emulator.log" 2>&1 &
+          echo "pid=$!" >> "$GITHUB_OUTPUT"
           timeout 180 adb wait-for-device
           timeout 180 bash -c 'until adb shell getprop sys.boot_completed | tr -d "\r" | grep -q "^1$"; do sleep 2; done'
           test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = "$ANDROID_API"
@@ -281,6 +282,27 @@ jobs:
             apps/mobile/android/app/build/outputs/androidTest-results/connected/**/*.xml
           if-no-files-found: ignore
           retention-days: 7
+      - name: Remove this job's disposable emulator
+        if: always() && steps.emulator.outcome != 'skipped'
+        env:
+          EMULATOR_PID: ${{ steps.emulator.outputs.pid }}
+          ANDROID_AVD_HOME: ${{ runner.temp }}/mdc-update-avds
+        run: |
+          set -euo pipefail
+          if [[ -n "$EMULATOR_PID" ]] && kill -0 "$EMULATOR_PID" 2>/dev/null; then
+            timeout 10 adb -s "$ANDROID_SERIAL" emu kill || true
+            if ! timeout 45 tail --pid="$EMULATOR_PID" -f /dev/null; then
+              # Only terminate this job's own still-running named emulator.
+              ps -p "$EMULATOR_PID" -o args= | grep -F -- '-avd mdc_update_ci '
+              kill -TERM "$EMULATOR_PID"
+              timeout 15 tail --pid="$EMULATOR_PID" -f /dev/null
+            fi
+          fi
+          if [[ -e "$ANDROID_AVD_HOME/mdc_update_ci.ini" ]]; then
+            avdmanager delete avd --name mdc_update_ci
+          fi
+          test ! -e "$ANDROID_AVD_HOME/mdc_update_ci.avd"
+          test ! -e "$ANDROID_AVD_HOME/mdc_update_ci.ini"
       # Configuration tests assert that fixture mode rejects release generation;
       # Gradle independently rejects fixture release tasks and private signing.
       # No production configuration, private key, or APK publication belongs here.

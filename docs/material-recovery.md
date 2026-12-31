@@ -8,6 +8,12 @@ Keep the local gate in reading order. Show the mark, one heading, explanation an
 
 Use the existing preload bridge. Render only bounded text and hide the diagnostic if unavailable. Retry disables the button and announces progress. On rejection in the same document, update the diagnostic, enable retry and restore keyboard focus if it was lost. A replacement recovery document starts fresh. Success navigates to the trusted workspace. There is no edit to cancel or queue to clear. Preserve CSP, file identity, the bridge and the native trust checks.
 
+Keep the asymmetric brand mark, emphasized heading and tonal diagnostic
+in the packaged stylesheet. Try again changes shape on press and while
+pending without moving the button. Reduced motion skips the transition.
+Check the keyboard focus ring on return, long diagnostics at 200% text and
+the local document in each system scheme without a network connection.
+
 ## Update and verify
 
 The [role source](../apps/web/src/material.css) supplies both schemes and typography. The isolated desktop update fixture builds from desktop and contracts alone. Its [offline copy](../apps/desktop/resources/recovery-theme.css) is a Vitest file snapshot. Change shared values in the source and regenerate the copy locally with the first command only for an intentional theme change. Review the diff. Ordinary checks use the remaining commands from the repository root.

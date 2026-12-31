@@ -25,7 +25,7 @@ assert.equal(updater.version, workspace.devDependencies['electron-updater'], 'In
 const noticeVersions = new Set(notices.split(/\r?\n/u).map(line => /^([^\s]+) \(/u.exec(line)?.[1]));
 for (const dependency of [
   `electron-updater@${updater.version}`, 'builder-util-runtime@9.7.0', 'fs-extra@10.1.0',
-  'js-yaml@4.3.2', 'lazy-val@1.0.5', 'lodash.escaperegexp@4.1.2',
+  'js-yaml@4.3.3', 'lazy-val@1.0.5', 'lodash.escaperegexp@4.1.2',
   'lodash.isequal@4.5.0', 'semver@7.7.4', 'tiny-typed-emitter@2.1.0',
 ]) assert(noticeVersions.has(dependency), `Missing bundled license notice for ${dependency}`);
 console.log('PASS isolated desktop package: bundled runtime, MIT and dependency notices; no server packages or source maps');
