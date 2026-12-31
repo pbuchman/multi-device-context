@@ -413,8 +413,18 @@ a:focus-visible {
 .error-banner > button {
   min-height: var(--target);
   min-width: var(--target);
-  font-weight: 600;
-  padding: 0 7px;
+  font: var(--label-emphasis);
+  padding: 0 var(--icon-gap);
+  border-radius: var(--control);
+  color: inherit;
+}
+.error-banner > button:not(.icon-button) {
+  background: var(--on-error-container);
+  color: var(--error-container);
+}
+.error-banner > button:focus-visible {
+  outline-color: var(--on-error-container);
+  outline-offset: 1px;
 }
 .error-banner > button.icon-button {
   padding: 0;
@@ -513,8 +523,7 @@ a:focus-visible {
 .file-detail > span {
   min-width: 0;
   overflow-wrap: anywhere;
-  font-size: var(--size-small);
-  font-weight: 550;
+  font: var(--label);
 }
 .file-detail small {
   display: block;
@@ -533,8 +542,9 @@ a:focus-visible {
   cursor: zoom-in;
 }
 .image-preview-trigger:focus-visible {
-  outline: 3px solid var(--green);
-  outline-offset: -3px;
+  outline: 3px solid var(--on-selected);
+  outline-offset: -5px;
+  box-shadow: 0 0 0 2px var(--selected);
 }
 .attachment-preview {
   display: block;
@@ -610,8 +620,8 @@ audio.attachment-preview {
   background: var(--accent);
   color: var(--on-accent);
   border-radius: var(--full);
-  font-size: var(--size-small);
-  box-shadow: 0 3px 18px var(--shadow);
+  font: var(--label-emphasis);
+  box-shadow: var(--floating);
 }
 .new-messages svg {
   width: 17px;
@@ -779,19 +789,33 @@ audio.attachment-preview {
 .dialog-action {
   display: flex;
   align-items: center;
-  gap: 13px;
+  gap: var(--row-gap);
   width: 100%;
   min-height: 54px;
   text-align: left;
-  padding: 8px 12px;
-  border-radius: var(--field);
-  font-size: var(--size-body);
-  line-height: 1.4;
+  padding: var(--icon-gap) var(--row-gap);
+  border-radius: var(--control);
+  background: var(--soft);
+  transition: background-color var(--motion-effects), border-radius var(--motion-spatial);
+  font: var(--body);
   text-decoration: none;
   color: inherit;
 }
+.dialog-action:has(+ .dialog-action) {
+  border-end-start-radius: var(--connected);
+  border-end-end-radius: var(--connected);
+}
+.dialog-action + .dialog-action {
+  border-start-start-radius: var(--connected);
+  border-start-end-radius: var(--connected);
+  box-shadow: inset 0 var(--join) var(--surface);
+}
 .dialog-action.danger {
   color: var(--danger);
+  background: var(--surface);
+}
+.dialog-action:enabled:active {
+  border-radius: var(--field);
 }
 .dialog-action:hover {
   background: var(--hover);
@@ -808,6 +832,9 @@ audio.attachment-preview {
   margin-top: 4px;
 }
 .dialog-action[aria-pressed="true"] {
+  font: var(--row-emphasis);
+  color: var(--on-selected);
+  border-radius: var(--control);
   background: var(--selected);
 }
 .dialog-divider {
@@ -845,9 +872,9 @@ audio.attachment-preview {
 }
 .rename-form label {
   display: block;
-  font-size: var(--size-small);
+  font: var(--label);
   color: var(--muted);
-  margin-bottom: 9px;
+  margin-bottom: var(--icon-gap);
 }
 .rename-input {
   width: 100%;
@@ -924,8 +951,8 @@ audio.attachment-preview {
   min-height: 58px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 14px;
+  gap: var(--related);
+  padding: var(--icon-gap) 14px;
   background: var(--preview-bar);
 }
 .image-overlay-toolbar span {
@@ -940,10 +967,20 @@ audio.attachment-preview {
   min-height: var(--target);
   padding: 0 13px;
   border: 1px solid var(--preview-line);
-  border-radius: var(--field);
+  border-radius: var(--bubble) var(--connected) var(--connected) var(--bubble);
   color: var(--preview-text);
   background: var(--preview-hover);
-  font-size: var(--size-small);
+  font: var(--label-emphasis);
+}
+.image-overlay-toolbar button:focus-visible {
+  outline-color: var(--preview-text);
+}
+
+.image-overlay-toolbar button:only-of-type {
+  border-radius: var(--bubble);
+}
+.image-overlay-toolbar button + button {
+  border-radius: var(--connected) var(--bubble) var(--bubble) var(--connected);
 }
 .image-overlay-toolbar button:last-child {
   width: 48px;
@@ -974,17 +1011,19 @@ audio.attachment-preview {
   position: fixed;
   z-index: 70;
   min-width: 150px;
+  max-width: calc(100vw - var(--inset));
+  overflow-wrap: anywhere;
   padding: 5px;
   border: 1px solid var(--line);
-  border-radius: var(--field);
-  background: var(--bg);
+  border-radius: var(--panel);
+  background: var(--surface);
   color: var(--ink);
-  box-shadow: 0 8px 28px var(--shadow);
+  box-shadow: var(--floating);
 }
 .image-context-menu button {
   display: block;
   width: 100%;
-  min-height: 38px;
+  min-height: var(--target);
   padding: 0 11px;
   border-radius: var(--field);
   text-align: left;
@@ -992,17 +1031,19 @@ audio.attachment-preview {
 }
 .image-context-menu button:hover,
 .image-context-menu button:focus-visible {
-  background: var(--hover);
-  outline: none;
+  background: var(--tonal);
+  color: var(--on-tonal);
 }
 .profile-row {
   display: flex;
   align-items: center;
-  gap: 11px;
-  margin: 14px 10px;
-  padding-bottom: 17px;
-  border-bottom: 1px solid var(--line);
-  font-size: var(--size-small);
+  gap: var(--icon-gap);
+  margin: var(--icon-gap) 0;
+  padding: var(--icon-gap) 10px;
+  border-radius: var(--panel) var(--panel) var(--connected) var(--connected);
+  background: var(--tonal);
+  color: var(--on-tonal);
+  font: var(--label-emphasis);
 }
 .profile-row > span:nth-child(2) {
   min-width: 0;
@@ -1015,6 +1056,7 @@ audio.attachment-preview {
   margin-top: 4px;
 }
 .avatar.large {
+  border-radius: var(--field) var(--control) var(--control) var(--control);
   width: 40px;
   height: 40px;
 }
@@ -1051,21 +1093,18 @@ audio.attachment-preview {
 .privacy-note {
   margin: 13px 10px;
   padding: var(--row-gap);
-  border-radius: var(--field);
-  background: var(--soft);
-  color: var(--muted);
-  font-size: var(--size-support);
-  line-height: 1.55;
+  border-radius: var(--connected) var(--control) var(--control) var(--connected);
+  background: var(--tonal);
+  color: var(--on-tonal);
+  font: var(--support);
 }
 .signout {
   width: calc(100% - 20px);
   min-height: var(--target);
   padding: 10px;
   margin: 12px 10px 0;
-  border: 1px solid var(--line);
-  border-radius: var(--field);
+  border: 1px solid var(--outline);
   color: var(--danger);
-  font-size: var(--size-small);
 }
 .agent-keys {
   margin: 20px 10px 0;
@@ -1073,7 +1112,7 @@ audio.attachment-preview {
   padding-top: 12px;
 }
 .agent-keys h3 {
-  font-size: var(--size-body);
+  font: var(--row-emphasis);
   margin: 5px 0;
 }
 .agent-keys p {
@@ -1117,12 +1156,11 @@ audio.attachment-preview {
   max-width: calc(100% - 32px);
   padding: 13px 16px;
   transform: translateX(-50%);
-  border-radius: var(--field);
+  border-radius: var(--panel) var(--panel) var(--connected) var(--panel);
   background: var(--accent);
   color: var(--on-accent);
-  font-size: var(--size-small);
-  line-height: 1.5;
-  box-shadow: 0 5px 30px var(--shadow);
+  font: var(--label);
+  box-shadow: var(--floating);
   text-align: center;
   pointer-events: none;
 }
@@ -1337,7 +1375,8 @@ button[aria-busy="true"] > .workspace-icon {
 }
 
 .signout-counts {
-  margin: 16px 0;
+  margin: var(--inset) 0;
+  font-variant-numeric: tabular-nums;
 }
 .signout-counts > div {
   display: flex;
@@ -1346,13 +1385,14 @@ button[aria-busy="true"] > .workspace-icon {
   padding: 8px 0;
 }
 .signout-counts dd {
-  font-weight: 600;
+  font-weight: 700;
+  color: var(--green);
   margin: 0;
 }
 
 .update-settings {
-  margin: 5px 0 10px;
-  padding: 8px 0 14px;
+  margin: 5px 0 var(--icon-gap);
+  padding: var(--icon-gap) 0 var(--row-gap);
   border-bottom: 1px solid var(--line);
 }
 .update-settings .setting-row {
@@ -1390,10 +1430,12 @@ button[aria-busy="true"] > .workspace-icon {
 }
 .update-progress {
   margin: 6px 10px;
-  padding: 10px 12px;
-  border-radius: var(--field);
-  background: var(--soft);
-  font-size: var(--size-small);
+  padding: 10px var(--row-gap);
+  border-radius: var(--connected) var(--control) var(--control) var(--connected);
+  background: var(--tonal);
+  color: var(--on-tonal);
+  font: var(--label);
+  font-variant-numeric: tabular-nums;
 }
 .update-progress small {
   display: block;
@@ -1410,12 +1452,13 @@ button[aria-busy="true"] > .workspace-icon {
   gap: var(--row-gap);
   width: min(520px, calc(100% - 32px));
   margin: 8px auto 0;
-  padding: 10px 12px 10px 16px;
+  padding: var(--icon-gap) var(--row-gap) var(--icon-gap) var(--inset);
   border: 1px solid var(--line);
-  border-radius: var(--field);
-  background: var(--surface);
-  box-shadow: 0 5px 30px var(--shadow);
-  font-size: var(--size-small);
+  border-radius: var(--bubble);
+  background: var(--tonal);
+  color: var(--on-tonal);
+  box-shadow: var(--raised);
+  font: var(--label);
 }
 .update-notice span {
   flex: 1;
@@ -1433,8 +1476,8 @@ button[aria-busy="true"] > .workspace-icon {
   color: var(--muted);
 }
 .native-update-bar {
-  height: 4px;
-  margin-top: 7px;
+  height: 6px;
+  margin-top: var(--related);
   border-radius: var(--related);
   background: var(--line);
   overflow: hidden;
@@ -1861,10 +1904,12 @@ button[aria-busy="true"] > .workspace-icon {
   display: grid;
   justify-items: start;
   gap: var(--icon-gap);
-  padding: 12px 14px;
-  transition: background-color var(--motion);
+  padding: var(--row-gap) 14px;
+  grid-template-columns: minmax(0, 1fr);
+  transition: background-color var(--motion-effects), border-radius var(--motion-emphasis);
 }
 .voice-item[data-saved-highlight] .voice-card {
+  border-radius: var(--control);
   background-color: color-mix(in srgb, var(--green) 24%, var(--soft));
 }
 @media (forced-colors: active) {
@@ -1900,9 +1945,9 @@ button[aria-busy="true"] > .workspace-icon {
   white-space: pre-wrap;
 }
 .transcription-label {
-  font-size: var(--size-small);
-  font-weight: 650;
-  margin-bottom: 6px;
+  color: var(--green);
+  font: var(--label-emphasis);
+  margin-bottom: var(--related);
 }
 .voice-card .transcription-card {
   width: 100%;
@@ -1934,7 +1979,7 @@ button[aria-busy="true"] > .workspace-icon {
   min-width: 130px;
 }
 .voice-dictionary label {
-  font-size: var(--size-small);
+  font: var(--label);
   color: var(--muted);
 }
 .voice-dictionary label small {
@@ -1963,9 +2008,16 @@ button[aria-busy="true"] > .workspace-icon {
 .voice-dictionary-entries li {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--related);
   padding: 6px 0;
   border-top: 1px solid var(--line);
+}
+.voice-dictionary-entries li:focus-within {
+  background: var(--tonal);
+  border-radius: var(--field);
+}
+.voice-dictionary-entries li > button.secondary {
+  color: var(--green);
 }
 .voice-dictionary-entries li > span {
   flex: 1;
@@ -2022,6 +2074,7 @@ button[aria-busy="true"] > .workspace-icon {
 }
 .message-sync-error {
   color: var(--danger);
+  font-weight: 600;
 }
 .message-sync .voice-action {
   color: var(--green);
@@ -2070,8 +2123,9 @@ button[aria-busy="true"] > .workspace-icon {
 .signout,
 .secondary,
 .voice-action {
-  font: var(--label);
+  font: var(--label-emphasis);
   letter-spacing: var(--tracking);
+  transition: background-color var(--motion-effects), border-radius var(--motion-spatial);
   overflow-wrap: anywhere;
   min-height: var(--target);
   padding: 8px 16px;
@@ -2156,7 +2210,7 @@ a:focus-visible {
   letter-spacing: -.025em;
 }
 .dialog-heading h2 {
-  font: var(--title);
+  font: var(--title-emphasis);
   overflow-wrap: anywhere;
 }
 .title-group small {
@@ -2215,6 +2269,12 @@ a:focus-visible {
 .dialog-heading {
   padding-block: var(--icon-gap);
 }
+:is(.primary, .secondary, .signout, .destructive, .login-button, .new-context, .voice-action):enabled:active,
+.dialog-buttons button:enabled:active,
+.image-overlay-toolbar button:enabled:active,
+.new-messages:enabled:active {
+  border-radius: var(--field);
+}
 .dialog-buttons button.secondary {
   border-color: transparent;
   color: var(--accent);
@@ -2224,6 +2284,10 @@ a:focus-visible {
 .agent-keys input {
   border-color: var(--outline);
   font: var(--body);
+}
+:is(.rename-input, .setting-row select, .agent-keys input):focus-visible {
+  outline-offset: -2px;
+  border-color: var(--accent);
 }
 .rename-input[aria-invalid="true"] {
   border-color: var(--danger);
@@ -2254,6 +2318,27 @@ a:focus-visible {
 /* Each setting owns one wrapping target. The visual thumb is decorative. */
 .setting-row {
   gap: var(--icon-gap);
+  border-radius: var(--control);
+  transition: background-color var(--motion-effects);
+}
+.setting-row > span,
+.setting-row > strong {
+  font: var(--label);
+}
+:is(.settings-section, .workspace-dialog, .update-settings) > .setting-row {
+  background: var(--soft);
+}
+.setting-row:has(+ .setting-row) {
+  border-end-start-radius: var(--connected);
+  border-end-end-radius: var(--connected);
+}
+.setting-row + .setting-row {
+  border-start-start-radius: var(--connected);
+  border-start-end-radius: var(--connected);
+  box-shadow: inset 0 var(--join) var(--surface);
+}
+:is(.settings-section, .workspace-dialog, .update-settings) > .setting-row:focus-within {
+  background: var(--tonal);
 }
 .setting-row > span {
   flex: 1 1 9rem;
@@ -2294,7 +2379,10 @@ a:focus-visible {
   height: 16px;
   background: var(--outline);
   border: 0;
-  transition: transform var(--motion);
+  transition: transform var(--motion-emphasis), border-radius var(--motion-spatial), background-color var(--motion-effects);
+}
+.setting-row input[role="switch"]:enabled:active::after {
+  border-radius: var(--connected);
 }
 .setting-row input[role="switch"]:checked::before {
   background: var(--accent);
@@ -2326,7 +2414,7 @@ a:focus-visible {
 .settings-screen h1,
 .gate-card h1,
 .access-page h1 {
-  font: var(--headline);
+  font: var(--headline-emphasis);
 }
 .settings-section {
   background: var(--surface);
@@ -2335,11 +2423,8 @@ a:focus-visible {
   margin-block: var(--section);
 }
 .settings-section h2 {
-  font: var(--title);
+  font: var(--title-emphasis);
   margin: 0 10px var(--icon-gap);
-}
-.settings-section .setting-row + .setting-row {
-  border-top: 1px solid var(--line);
 }
 .gate {
   grid-template-columns: minmax(0, 1fr);
@@ -2348,6 +2433,9 @@ a:focus-visible {
 .gate-card {
   padding: var(--section);
   min-width: 0;
+}
+.gate-brand .brand-mark {
+  border-radius: var(--control) var(--control) var(--connected) var(--control);
 }
 .gate-card button {
   max-width: 100%;
@@ -2389,9 +2477,6 @@ a:focus-visible {
 .voice-action,
 .voice-copy-menu button {
   overflow-wrap: anywhere;
-}
-.image-context-menu button {
-  min-height: var(--target);
 }
 .timeline:focus-visible {
   outline: 2px solid var(--focus);

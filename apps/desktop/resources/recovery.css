@@ -25,14 +25,14 @@ main {
 .mark {
   width: 3.5rem;
   margin: auto;
-  border-radius: var(--panel);
-  background: var(--selected);
-  color: var(--on-selected);
+  border-radius: var(--panel) var(--panel) var(--connected) var(--panel);
+  background: var(--accent);
+  color: var(--on-accent);
   font: 600 2rem/3.5rem var(--family);
 }
 h1 {
   margin: var(--inset) 0 var(--icon-gap);
-  font: var(--headline);
+  font: var(--headline-emphasis);
 }
 p {
   margin: 0;
@@ -44,8 +44,9 @@ p + p {
 #diagnostic {
   margin-top: var(--inset);
   padding: var(--inset);
-  border-radius: var(--panel);
-  background: var(--bg);
+  border-radius: var(--connected) var(--control) var(--control) var(--connected);
+  background: var(--tonal);
+  color: var(--on-tonal);
   text-align: left;
 }
 .diagnostic-code, small, #status {
@@ -64,13 +65,15 @@ button {
   border-radius: var(--full);
   background: var(--accent);
   color: var(--on-accent);
-  font: var(--label);
+  font: var(--label-emphasis);
+  transition: border-radius var(--motion-spatial), background-color var(--motion-effects);
   cursor: pointer;
 }
 button:hover:enabled {
   background: color-mix(in srgb, var(--accent), var(--on-accent) 8%);
 }
 button:active:enabled {
+  border-radius: var(--field);
   background: color-mix(in srgb, var(--accent), var(--on-accent) 12%);
 }
 button:focus-visible {
@@ -78,6 +81,7 @@ button:focus-visible {
   outline-offset: 3px;
 }
 button:disabled {
+  border-radius: var(--control);
   background: color-mix(in srgb, var(--ink) 12%, var(--surface));
   color: var(--muted);
   cursor: progress;
@@ -102,13 +106,18 @@ small {
   .mark {
     width: 2.5rem;
     font: 600 1.5rem/2.5rem var(--family);
-    border-radius: var(--field);
+    border-radius: var(--field) var(--field) var(--connected) var(--field);
   }
   h1, #diagnostic, button {
     margin-top: var(--icon-gap);
   }
   #diagnostic {
     padding: var(--icon-gap) var(--row-gap);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  button {
+    transition: none;
   }
 }
 @media (forced-colors: active) {

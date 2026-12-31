@@ -89,8 +89,15 @@ jobs:
           fi
           xcrun simctl launch "$udid" com.multidevicecontext.ipad
           sleep 5
-          xcrun simctl spawn "$udid" launchctl list | grep -E '^[0-9]+[[:space:]].*com\.multidevicecontext\.ipad'
+          mkdir "$RUNNER_TEMP/ipad-boot"
+          for scheme in light dark; do
+            xcrun simctl ui "$udid" appearance "$scheme"
+            sleep 2
+            xcrun simctl spawn "$udid" launchctl list | grep -E '^[0-9]+[[:space:]].*com\.multidevicecontext\.ipad'
+            xcrun simctl io "$udid" screenshot "$RUNNER_TEMP/ipad-boot/$scheme.png"
+          done
           bash apps/mobile/tests/ios-drop-probe.sh "$udid" "$RUNNER_TEMP/drop-probe"
+          mv "$RUNNER_TEMP/ipad-boot" "$RUNNER_TEMP/drop-probe/boot"
       - name: Save synthetic UIKit sheet frames and bounds
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -3,9 +3,26 @@ import { useState } from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { Command, CommandGroup, DialogActions, SettingsScreen, SettingsSection, SettingSwitch, SettingValue } from "./material.js";
+import { Command, CommandGroup, DialogActions, SettingsScreen, SettingsSection, SettingSwitch, SettingValue, readTheme } from "./material.js";
 
 afterEach(cleanup);
+
+it("honors the shared appearance preference even outside the workspace", () => {
+  const read = vi.spyOn(Storage.prototype, "getItem");
+  try {
+    for (const scheme of ["light", "dark", "system"]) {
+      read.mockReturnValueOnce(scheme);
+      expect(readTheme()).toBe(scheme);
+      expect(read).toHaveBeenLastCalledWith("mdc-theme");
+    }
+    read.mockReturnValueOnce("other");
+    expect(readTheme()).toBe("system");
+    read.mockImplementationOnce(() => { throw new DOMException("Storage blocked"); });
+    expect(readTheme()).toBe("system");
+  } finally {
+    read.mockRestore();
+  }
+});
 
 it("keeps connected commands independent when an action is unavailable", async () => {
   const user = userEvent.setup();

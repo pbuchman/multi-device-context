@@ -41,16 +41,17 @@
   min-width: var(--target);
   gap: 7px;
   padding: 0 10px;
-  border-radius: var(--field);
-  font-size: var(--size-small);
-  font-weight: 600;
+  border-radius: var(--full);
+  font: var(--label);
+  transition: background-color var(--motion-effects), border-radius var(--motion-spatial);
   white-space: nowrap;
 }
 
 .voice-copy-button:not(:disabled):hover,
 .voice-copy-button[aria-expanded="true"] {
-  background: var(--hover);
-  color: var(--ink);
+  background: var(--tonal);
+  color: var(--on-tonal);
+  border-radius: var(--field);
 }
 
 .voice-copy-button .voice-copy-chevron .workspace-icon {
@@ -72,10 +73,10 @@
   overscroll-behavior: contain;
   padding: 5px;
   border: 1px solid var(--line);
-  border-radius: var(--field);
+  border-radius: var(--panel);
   background: var(--surface);
   color: var(--ink);
-  box-shadow: 0 8px 24px var(--shadow);
+  box-shadow: var(--floating);
 }
 
 .voice-copy-menu button {
@@ -87,13 +88,14 @@
   padding: 8px 11px;
   border-radius: var(--field);
   text-align: left;
-  font-size: var(--size-small);
+  font: var(--label);
   overflow-wrap: anywhere;
 }
 
 .voice-copy-menu button:not([aria-disabled="true"]):hover,
 .voice-copy-menu button:focus-visible {
-  background: var(--hover);
+  background: var(--tonal);
+  color: var(--on-tonal);
 }
 .voice-copy-menu button:focus-visible {
   outline-offset: -2px;

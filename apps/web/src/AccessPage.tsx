@@ -1,6 +1,6 @@
-import { Command } from "./material.js";
+import { Command, readTheme } from "./material.js";
 import { DeviceNameEditor } from "./device-name-editor.js";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { User } from "@auth0/auth0-spa-js";
 import type { AccessDevice } from "@mdc/contracts";
 import { loadRuntimeConfig } from "./auth.js";
@@ -77,6 +77,15 @@ export function AccessPanel({ client, account, signOut }: { client: AccessClient
 
 /** Separate from App's workspace/session effect: browser administration must not enroll itself. */
 export function AccessPage() {
+  useLayoutEffect(() => {
+    const { dataset } = document.documentElement;
+    const previous = dataset.theme;
+    dataset.theme = readTheme();
+    return () => {
+      if (previous === undefined) delete dataset.theme;
+      else dataset.theme = previous;
+    };
+  }, []);
   const [identity, setIdentity] = useState<BrowserIdentity>();
   const [signedIn, setSignedIn] = useState(false);
   const [account, setAccount] = useState("Your account");
