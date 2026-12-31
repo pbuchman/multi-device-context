@@ -2,6 +2,19 @@
 
 [Published releases and assets](https://github.com/pbuchman/multi-device-context/releases)
 
+## 0.12.0 — Compact Material 3 Expressive
+
+- Find the active chat by its shape and edge marker. Related actions share a
+  control group. Message text keeps the same space and the recording timer
+  stays aligned when its digits change.
+- On iPad the conversation follows the visible line while the window changes
+  width. Drafts and selections stay in the current chat.
+- Reload the hosted page for browser and desktop changes. Update the desktop
+  app for offline recovery and the Android app for the bundled interface and
+  recording controls. Keep the existing MDC Voice Toggle companion.
+- Preview includes macOS arm64, Windows x64 and Android. The private iPad
+  build is distributed separately.
+
 ## 0.11.1 — Attachment uploads and maintenance
 
 - A confirmed attachment upload now finishes without an extra server request.
