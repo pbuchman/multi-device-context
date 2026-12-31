@@ -61,6 +61,7 @@ jobs:
           pnpm --filter @mdc/web dev --port 4173 --strictPort > /tmp/mdc-vite.log 2>&1 &
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:4173/e2e.html > /dev/null && break; sleep 1; done
           python apps/web/e2e/context_ui.py
+          python apps/web/e2e/expressive_controls.py
           python apps/web/e2e/message_feedback.py
           python apps/web/e2e/pinning.py
           python apps/web/e2e/context_colors.py
@@ -109,6 +110,16 @@ jobs:
           for browser in "${browsers[@]}"; do
             MDC_METER_BROWSER="$browser" python apps/web/e2e/voice_meter.py
           done
+      - name: Keep the iPad reading position through rotation and split view
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          VITE_MDC_MOBILE=true VITE_MDC_APP_ORIGIN='' pnpm --filter @mdc/web exec vite build --outDir "$RUNNER_TEMP/ipad-web"
+          python -m http.server 4182 --bind 127.0.0.1 --directory "$RUNNER_TEMP/ipad-web" &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl --retry 5 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:4182/ >/dev/null
+          MDC_E2E_URL=http://127.0.0.1:4182/ python apps/web/e2e/ipad_reading.py
   audit:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

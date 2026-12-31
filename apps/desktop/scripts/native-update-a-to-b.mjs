@@ -1,5 +1,6 @@
 // Destructive only inside an ephemeral native CI runner. The production B
-// artifact is immutable input; test A is built in a private copied workspace.
+// artifact is immutable input. A is either a synthetic fixture or the verified
+// public Preview, installed in separate invocations with fresh temporary roots.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -9,6 +10,7 @@ import { access, mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, writeF
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { assertPublicUpgradeJob, downloadPublicPreview } from "./native-update-public.mjs";
 import {
   TEST_FIXTURE_MARKER,
   assertArtifactTransfers,
@@ -40,12 +42,16 @@ const sourceRoot = resolve(scriptDirectory, "../../..");
 const desktopDirectory = join(sourceRoot, "apps/desktop");
 const bPath = resolve(process.env.MDC_NATIVE_UPDATE_B_ARTIFACT ?? "");
 const bVersion = process.env.MDC_NATIVE_UPDATE_B_VERSION ?? "";
-const aVersion = previousVersion(bVersion);
+const publicUpgrade = process.env.MDC_PREVIOUS_PREVIEW_VERSION !== undefined;
+if (publicUpgrade) assertPublicUpgradeJob(process.env);
+const aVersion = publicUpgrade ? process.env.MDC_PREVIOUS_PREVIEW_VERSION : previousVersion(bVersion);
 const port = Number(process.env.MDC_NATIVE_UPDATE_TEST_PORT ?? "48765");
 assert(Number.isSafeInteger(port) && port >= 1024 && port <= 65535, "Invalid fixture HTTPS port");
-const reportPath = resolve(process.env.MDC_NATIVE_UPDATE_REPORT ?? join(desktopDirectory, "release/native-update-a-to-b.json"));
+const reportPath = publicUpgrade
+  ? join(desktopDirectory, "release/native-update-public-to-b.json")
+  : resolve(process.env.MDC_NATIVE_UPDATE_REPORT ?? join(desktopDirectory, "release/native-update-a-to-b.json"));
 const privateRoot = await realpath(await mkdtemp(join(tmpdir(), "mdc-native-update-a-to-b-")));
-const macUserDataDirectory = process.platform === "darwin" ? join(privateRoot, "user-data") : undefined;
+const isolatedProfile = publicUpgrade || process.platform === "darwin" ? join(privateRoot, "user-data") : undefined;
 await mkdir(dirname(reportPath), { recursive: true });
 const report = {
   platform: process.platform,
@@ -422,8 +428,8 @@ async function launch(executable, playwright, environment, spki, diagnosticScree
     const launchApplication = () => playwright.launch({
       executablePath: executable,
       args: [
-        `--ignore-certificate-errors-spki-list=${spki}`,
-        ...(macUserDataDirectory ? [`--user-data-dir=${macUserDataDirectory}`] : []),
+        ...(spki ? [`--ignore-certificate-errors-spki-list=${spki}`] : []),
+        ...(isolatedProfile ? [`--user-data-dir=${isolatedProfile}`] : []),
       ],
       env: environment,
       timeout: 60_000,
@@ -462,15 +468,18 @@ async function quitNormally(currentApp, window, flushMarker) {
   await closed;
 }
 
-try {
-  assert(bPath && bVersion, "MDC_NATIVE_UPDATE_B_ARTIFACT and MDC_NATIVE_UPDATE_B_VERSION are required");
-  const expectedBName = `Multi-Device-Context-${bVersion}-${process.platform === "win32" ? "win-x64.exe" : "mac-arm64.dmg"}`;
-  assert.equal(basename(bPath), expectedBName, "B must be the canonical release artifact, without copying or renaming");
-  const productionSource = join(sourceRoot, "packages/contracts/src/updates.ts");
-  const sourceBefore = await hashFile(productionSource), bBefore = await hashFile(bPath);
-  assert(bBefore.size > 0 && bBefore.size <= 1_073_741_824, "B artifact violates the desktop update size bound");
-  report.bArtifact = { name: expectedBName, ...bBefore };
+async function preparePublicA() {
+  const synthetic = JSON.parse(await readFile(join(desktopDirectory, "release/native-update-a-to-b.json"), "utf8"));
+  assert.equal(synthetic.passed, true, "The synthetic upgrade must pass first");
+  assert.deepEqual(report.bArtifact, synthetic.bArtifact, "B differs from the installer tested by the synthetic upgrade");
+  const prior = await downloadPublicPreview(aVersion, process.platform, join(privateRoot, "preview"));
+  report.aArtifact = prior.artifact;
+  report.commits = { a: prior.commit, b: process.env.GITHUB_SHA };
+  checkpoint("Verified the public Preview installer against the live catalog size, SHA-256 and SHA-512");
+  return { aArtifact: prior.path, origin: process.env.MDC_APP_ORIGIN, environment: process.env };
+}
 
+async function prepareSyntheticA(bBefore) {
   const origin = `https://localhost:${port}`, repository = `${origin}/repository`;
   const catalog = buildTestCatalog({ version: bVersion, repository, platform: process.platform, updateArtifact: bBefore });
   const certificatePath = join(privateRoot, "localhost.crt"), keyPath = join(privateRoot, "localhost.key");
@@ -505,15 +514,30 @@ try {
   const aArtifact = join(fixture.appDirectory, "release", `Multi-Device-Context-${aVersion}-${process.platform === "win32" ? "win-x64.exe" : "mac-arm64.dmg"}`);
   assert((await hashFile(aArtifact)).size > 0, "Test A package was not produced");
   checkpoint("Test A was built only in a private copied workspace and packaging was forced to --publish never");
+  return { aArtifact, origin, environment: { ...process.env, NODE_EXTRA_CA_CERTS: certificatePath } };
+}
+
+try {
+  assert(bPath && bVersion, "MDC_NATIVE_UPDATE_B_ARTIFACT and MDC_NATIVE_UPDATE_B_VERSION are required");
+  const expectedBName = `Multi-Device-Context-${bVersion}-${process.platform === "win32" ? "win-x64.exe" : "mac-arm64.dmg"}`;
+  assert.equal(basename(bPath), expectedBName, "B must be the canonical release artifact, without copying or renaming");
+  const productionSource = join(sourceRoot, "packages/contracts/src/updates.ts");
+  const sourceBefore = await hashFile(productionSource), bBefore = await hashFile(bPath);
+  assert(bBefore.size > 0 && bBefore.size <= 1_073_741_824, "B artifact violates the desktop update size bound");
+  report.bArtifact = { name: expectedBName, ...bBefore };
+
+  const { aArtifact, origin, environment } = publicUpgrade
+    ? await preparePublicA()
+    : await prepareSyntheticA(bBefore);
 
   const executable = await installA(aArtifact); installedExecutable = executable;
   assert.equal(installedManifest(executable).version, aVersion);
-  assert.equal(installedManifest(executable).mdcNativeUpdateTestOnly, TEST_FIXTURE_MARKER);
+  assert.equal(installedManifest(executable).mdcNativeUpdateTestOnly, publicUpgrade ? undefined : TEST_FIXTURE_MARKER);
   report.installation = { nonDefault: process.platform === "win32", executable };
   checkpoint(process.platform === "win32" ? "Installed test A at a non-default per-user location" : "Mounted test-A DMG and copied the app into an isolated Applications directory");
 
-  if (macUserDataDirectory) {
-    await mkdir(macUserDataDirectory, { recursive: true });
+  if (isolatedProfile) await mkdir(isolatedProfile, { recursive: true });
+  if (process.platform === "darwin") {
     await requireMacAccessibilityAutomation();
     const appName = installedManifest(executable).productName;
     macKeychain = await createMacTestKeychain(executable, appName);
@@ -527,8 +551,7 @@ try {
   }
 
   const { _electron: playwright } = await import("playwright");
-  const environment = { ...process.env, NODE_EXTRA_CA_CERTS: certificatePath };
-  ({ launched: app } = await launch(executable, playwright, environment, server.spki));
+  ({ launched: app } = await launch(executable, playwright, environment, server?.spki));
   let window = app.windows()[0];
   await waitForBridge(window, origin);
   const markers = [
@@ -548,7 +571,7 @@ try {
   assert.equal(runtimeA.version, aVersion);
   if (macKeychain) assert.equal(runtimeA.name, macKeychain.appName, "Electron's runtime app name differs from the private Safe Storage item");
   assert.equal(resolve(runtimeA.executable), resolve(executable));
-  if (macUserDataDirectory) assert.equal(await realpath(runtimeA.userData), await realpath(macUserDataDirectory));
+  if (isolatedProfile) assert.equal(await realpath(runtimeA.userData), await realpath(isolatedProfile));
   await app.evaluate(async ({ safeStorage }, { path, sentinel }) => {
     const fs = process.getBuiltinModule("fs").promises;
     await fs.writeFile(path, safeStorage.encryptString(sentinel));
@@ -564,55 +587,83 @@ try {
     localStorage.setItem("mdc-test-outbox", values[1]);
     localStorage.setItem("mdc-test-settings", values[2]);
   }, markers);
-  const available = await window.evaluate(() => window.contextDesktop.checkForUpdates());
-  assert.equal(available.status, "available"); assert.equal(available.availableVersion, bVersion);
-  const ready = await window.evaluate(() => window.contextDesktop.startUpdate());
-  assert.equal(ready.status, "ready");
-  await quitNormally(app, window, "ordinary-quit-acknowledged"); app = undefined;
+  let publicDeviceId;
+  if (publicUpgrade) {
+    publicDeviceId = await window.evaluate(async () => (await window.contextDesktop.getDevice()).id);
+    assert(publicDeviceId, "Public installation has no device ID");
+    await closeTestApplication(app);
+  } else {
+    const available = await window.evaluate(() => window.contextDesktop.checkForUpdates());
+    assert.equal(available.status, "available"); assert.equal(available.availableVersion, bVersion);
+    const ready = await window.evaluate(() => window.contextDesktop.startUpdate());
+    assert.equal(ready.status, "ready");
+    await quitNormally(app, window, "ordinary-quit-acknowledged");
+  }
+  app = undefined;
   assert.equal(installedManifest(executable).version, aVersion, "Ordinary Quit installed the cached update");
-  assert(await containsMarkers(runtimeA.userData, markers), "Draft/outbox/settings fixture data did not flush before ordinary Quit");
+  if (!publicUpgrade) assert(await containsMarkers(runtimeA.userData, markers), "Draft/outbox/settings fixture data did not flush before ordinary Quit");
   const nativeStateBefore = await hashFile(runtimeA.nativeStatePath);
   const nativeSentinelBefore = await hashFile(runtimeA.sentinelPath);
-  checkpoint("Downloaded and verified B, then ordinary acknowledged Quit left A installed and flushed synthetic browser data");
-
-  ({ launched: app, window } = await launch(executable, playwright, environment, server.spki));
-  await waitForBridge(window, origin);
-  assert.equal((await window.evaluate(() => window.contextDesktop.checkForUpdates())).status, "available");
-  assert.equal((await window.evaluate(() => window.contextDesktop.startUpdate())).status, "ready");
-  if (process.platform === "win32") {
-    await window.evaluate(marker => {
-      window.__nativeUpdateStop = window.contextDesktop.onCommand(request => {
-        if (request.command !== "quit") return;
-        localStorage.setItem("mdc-test-lifecycle-flush", marker);
-        void window.contextDesktop.completeCommand(request.id, true);
-      });
-      void window.contextDesktop.installUpdate();
-    }, "explicit-update-acknowledged");
-    await app.waitForEvent("close", { timeout: 180_000 }); app = undefined;
-    await waitForVersion(executable, bVersion);
-    await killAutoStartedWindowsB();
-    checkpoint("Explicit Update and restart used the renderer save acknowledgement and NSIS replaced A in place with B");
-  } else {
-    const opened = await window.evaluate(() => window.contextDesktop.installUpdate());
-    assert.equal(opened, undefined);
-    assert.equal((await window.evaluate(() => window.contextDesktop.getUpdateState())).status, "ready");
-    await quitNormally(app, window, "manual-mac-quit-acknowledged"); app = undefined;
-    report.macReplacement = await replaceMacWithB(executable);
+  if (publicUpgrade) {
+    checkpoint("Closed the public Preview with encrypted native state and synthetic browser data in a fresh profile");
+    if (process.platform === "win32") {
+      await run(bPath, ["/S", `/D=${dirname(executable)}`], { deadlineMs: 180_000 });
+    } else {
+      report.macReplacement = await replaceMacWithB(executable);
+    }
     assert.equal(installedManifest(executable).version, bVersion);
-    checkpoint("Opened the verified exact B DMG, then explicitly quit, mounted and hash-verified the manual B replacement at the same path");
+    checkpoint("Replaced the public Preview in place with the exact B installer without changing the public feed");
+  } else {
+    checkpoint("Downloaded and verified B, then ordinary acknowledged Quit left A installed and flushed synthetic browser data");
+
+    ({ launched: app, window } = await launch(executable, playwright, environment, server.spki));
+    await waitForBridge(window, origin);
+    assert.equal((await window.evaluate(() => window.contextDesktop.checkForUpdates())).status, "available");
+    assert.equal((await window.evaluate(() => window.contextDesktop.startUpdate())).status, "ready");
+    if (process.platform === "win32") {
+      await window.evaluate(marker => {
+        window.__nativeUpdateStop = window.contextDesktop.onCommand(request => {
+          if (request.command !== "quit") return;
+          localStorage.setItem("mdc-test-lifecycle-flush", marker);
+          void window.contextDesktop.completeCommand(request.id, true);
+        });
+        void window.contextDesktop.installUpdate();
+      }, "explicit-update-acknowledged");
+      await app.waitForEvent("close", { timeout: 180_000 }); app = undefined;
+      await waitForVersion(executable, bVersion);
+      await killAutoStartedWindowsB();
+      checkpoint("Explicit Update and restart used the renderer save acknowledgement and NSIS replaced A in place with B");
+    } else {
+      const opened = await window.evaluate(() => window.contextDesktop.installUpdate());
+      assert.equal(opened, undefined);
+      assert.equal((await window.evaluate(() => window.contextDesktop.getUpdateState())).status, "ready");
+      await quitNormally(app, window, "manual-mac-quit-acknowledged"); app = undefined;
+      report.macReplacement = await replaceMacWithB(executable);
+      assert.equal(installedManifest(executable).version, bVersion);
+      checkpoint("Opened the verified exact B DMG, then explicitly quit, mounted and hash-verified the manual B replacement at the same path");
+    }
   }
 
   ({ launched: app } = await launch(
     executable,
     playwright,
     environment,
-    server.spki,
-    join(dirname(reportPath), "native-update-launch.png"),
+    server?.spki,
+    publicUpgrade ? undefined : join(dirname(reportPath), "native-update-launch.png"),
     macKeychain,
   ));
   if (macKeychain) checkpoint("Simulated the user's one-time Allow consent for exact B's Safe Storage item in the private test Keychain");
   const bWindow = app.windows()[0];
   await bWindow.waitForLoadState("domcontentloaded");
+  if (publicUpgrade) {
+    await waitForBridge(bWindow, origin);
+    assert(await bWindow.evaluate(async id => (await window.contextDesktop.getDevice()).id === id, publicDeviceId),
+      "The public installation's device ID changed");
+    assert.deepEqual(await bWindow.evaluate(() => ["draft", "outbox", "settings"].map(
+      key => localStorage.getItem(`mdc-test-${key}`),
+    )), markers, "The hosted renderer could not read the previous profile's synthetic data");
+    checkpoint("B read the same native device ID and all three synthetic localStorage values through the hosted UI");
+  }
   const runtimeBIdentity = await app.evaluate(({ app: electronApp }) => ({
     name: electronApp.getName(),
     version: electronApp.getVersion(),
@@ -624,7 +675,7 @@ try {
     { version: runtimeBIdentity.version, executable: resolve(runtimeBIdentity.executable), userData: runtimeBIdentity.userData },
     { version: bVersion, executable: resolve(executable), userData: runtimeA.userData },
   );
-  if (macUserDataDirectory) assert.equal(await realpath(runtimeBIdentity.userData), await realpath(macUserDataDirectory));
+  if (isolatedProfile) assert.equal(await realpath(runtimeBIdentity.userData), await realpath(isolatedProfile));
   const sentinel = await app.evaluate(async ({ safeStorage }, path) => {
     const fs = process.getBuiltinModule("fs").promises;
     return safeStorage.decryptString(await fs.readFile(path));
@@ -640,10 +691,14 @@ try {
   }
   assert.deepEqual(await hashFile(runtimeA.nativeStatePath), nativeStateBefore, "Encrypted native startup state changed during A→B");
   assert.deepEqual(await hashFile(runtimeA.sentinelPath), nativeSentinelBefore, "Safe Storage ciphertext changed during Keychain consent");
-  assert(await containsMarkers(runtimeBIdentity.userData, markers), "Synthetic draft/outbox/settings sentinels did not survive A→B");
+  // Only the synthetic exercise changes renderer origins. The public upgrade
+  // can read localStorage directly instead of searching Chromium's raw files.
+  if (!publicUpgrade) assert(await containsMarkers(runtimeBIdentity.userData, markers), "Synthetic draft/outbox/settings sentinels did not survive A→B");
   checkpoint("Restarted exact B at the same path; safeStorage, user-data path, draft, outbox and settings sentinels survived");
   if (process.platform === "win32") await app.evaluate(({ app: electronApp }) => electronApp.setLoginItemSettings({ openAtLogin: false, args: ["--background"] }));
-  await app.close(); app = undefined;
+  if (publicUpgrade) await closeTestApplication(app);
+  else await app.close();
+  app = undefined;
 
   if (process.platform === "win32") {
     await uninstallWindowsFixture(true);
@@ -653,12 +708,16 @@ try {
   const bAfter = await hashFile(bPath), sourceAfter = await hashFile(productionSource);
   assert.deepEqual(bAfter, bBefore, "Release B artifact changed during A→B acceptance");
   assert.deepEqual(sourceAfter, sourceBefore, "Production update constants changed during A→B acceptance");
-  report.fixtureRequests = server.requests;
-  report.artifactTransfers = server.artifactTransfers();
-  report.artifactTransferSummary = assertArtifactTransfers(report.artifactTransfers, bBefore.size, process.platform);
-  checkpoint(process.platform === "darwin"
-    ? "Release B and production source remained byte-for-byte unchanged; each macOS header probe was followed by a complete exact-B stream"
-    : "Release B and production source remained byte-for-byte unchanged; local HTTPS completed only exact-B artifact streams");
+  if (publicUpgrade) {
+    checkpoint("Release B and production source remained byte-for-byte unchanged");
+  } else {
+    report.fixtureRequests = server.requests;
+    report.artifactTransfers = server.artifactTransfers();
+    report.artifactTransferSummary = assertArtifactTransfers(report.artifactTransfers, bBefore.size, process.platform);
+    checkpoint(process.platform === "darwin"
+      ? "Release B and production source remained byte-for-byte unchanged; each macOS header probe was followed by a complete exact-B stream"
+      : "Release B and production source remained byte-for-byte unchanged; local HTTPS completed only exact-B artifact streams");
+  }
   report.passed = true;
 } catch (error) {
   report.passed = false;

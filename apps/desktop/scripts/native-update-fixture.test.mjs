@@ -27,6 +27,7 @@ import {
   redactSecret,
 } from "./native-update-mac-keychain.mjs";
 import { assertProductionUpdateBoundary } from "./production-update-boundary.mjs";
+import { assertPublicUpgradeJob, downloadPublicPreview } from "./native-update-public.mjs";
 
 const sourceRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -55,6 +56,65 @@ test("derives a strictly older numeric A version", () => {
   assert.equal(previousVersion("1.2.0"), "1.1.999999");
   assert.equal(previousVersion("1.0.0"), "0.999999.999999");
   assert.throws(() => previousVersion("0.0.0"));
+});
+
+test("restricts public installer upgrades to an explicit hosted release check on main", () => {
+  const env = {
+    GITHUB_REPOSITORY: "pbuchman/multi-device-context",
+    GITHUB_EVENT_NAME: "workflow_dispatch",
+    GITHUB_REF: "refs/heads/main",
+    RUNNER_ENVIRONMENT: "github-hosted",
+    MDC_REQUIRE_HOSTED_UI: "true",
+    MDC_PREVIOUS_PREVIEW_VERSION: "0.9.4",
+    MDC_NATIVE_UPDATE_B_VERSION: "0.10.0",
+  };
+  assertPublicUpgradeJob(env);
+  for (const [key, value] of [
+    ["GITHUB_REPOSITORY", "fork/repo"], ["GITHUB_EVENT_NAME", "pull_request"],
+    ["GITHUB_REF", "refs/heads/feature"], ["RUNNER_ENVIRONMENT", "self-hosted"],
+    ["MDC_REQUIRE_HOSTED_UI", "false"], ["MDC_PREVIOUS_PREVIEW_VERSION", "0.10.0"],
+    ["MDC_PREVIOUS_PREVIEW_VERSION", "0.11.0"], ["MDC_PREVIOUS_PREVIEW_VERSION", "v0.9.4"],
+  ]) assert.throws(() => assertPublicUpgradeJob({ ...env, [key]: value }));
+});
+
+test("downloads only the expected public Preview with bounded, verified bytes on each platform", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "mdc-preview-download-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const bytes = Buffer.from("synthetic Preview installer");
+  const updateArtifact = {
+    size: bytes.length,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    sha512: createHash("sha512").update(bytes).digest("base64"),
+  };
+  for (const platform of ["darwin", "win32"]) {
+    const version = "0.9.4";
+    const catalog = buildTestCatalog({
+      version, repository: "https://github.com/pbuchman/multi-device-context", platform, updateArtifact,
+    });
+    const selected = catalog.artifacts.find(value => value.platform === platform);
+    const download = (body, expected = version) => downloadPublicPreview(expected, platform, directory, async (url, options) => {
+      assert.equal(options.credentials, "omit");
+      if (url === "https://pbuchman.github.io/multi-device-context/updates/preview.json") {
+        assert.equal(options.redirect, "error");
+        return Response.json(catalog);
+      }
+      assert.equal(url, selected.url);
+      assert.equal(options.redirect, "manual");
+      return new Response(body);
+    });
+    await assert.rejects(download(bytes, "0.9.3"), /requested predecessor/u);
+    await assert.rejects(download(Buffer.concat([bytes, bytes])), /size/u);
+    await assert.rejects(download(bytes.subarray(1)), /size/u);
+    for (const key of ["sha256", "sha512"]) {
+      selected[key] = (updateArtifact[key][0] === "a" ? "b" : "a") + updateArtifact[key].slice(1);
+      await assert.rejects(download(bytes), /checksum/u);
+      selected[key] = updateArtifact[key];
+    }
+    const result = await download(bytes);
+    assert.deepEqual(result.artifact, selected);
+    assert.equal(result.commit, catalog.commit);
+    assert.deepEqual(await readFile(result.path), bytes);
+  }
 });
 
 test("builds an exact local catalog around the immutable selected B bytes", () => {

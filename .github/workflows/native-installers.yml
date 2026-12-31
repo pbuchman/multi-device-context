@@ -22,6 +22,10 @@ on:
         description: Require the deployed UI and native bridge (mandatory before release)
         type: boolean
         default: true
+      previous_preview_version:
+        description: For releases on main, also upgrade the current public Preview (numeric version, without v)
+        type: string
+        required: false
 permissions:
   contents: read
 jobs:
@@ -109,6 +113,13 @@ jobs:
           CI: "true"
           MDC_NATIVE_UPDATE_A_TO_B: "1"
         run: pnpm --filter @mdc/desktop test:update-native
+      - name: Upgrade the previous public Preview to the exact candidate
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.previous_preview_version != ''
+        env:
+          CI: "true"
+          MDC_NATIVE_UPDATE_A_TO_B: "1"
+          MDC_PREVIOUS_PREVIEW_VERSION: ${{ inputs.previous_preview_version }}
+        run: pnpm --filter @mdc/desktop test:update-native
       - name: Install Windows artifact
         if: runner.os == 'Windows'
         shell: pwsh
@@ -159,6 +170,7 @@ jobs:
           retention-days: 7
           path: |
             apps/desktop/release/native-update-a-to-b.json
+            apps/desktop/release/native-update-public-to-b.json
             apps/desktop/release/native-update-launch.png
             apps/desktop/release/native-update-launch-sample.txt
             apps/desktop/release/native-smoke.json
@@ -180,3 +192,4 @@ jobs:
             apps/desktop/release/native-system-trust.json
             apps/desktop/release/native-smoke.png
             apps/desktop/release/native-update-a-to-b.json
+            apps/desktop/release/native-update-public-to-b.json
