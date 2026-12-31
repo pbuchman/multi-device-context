@@ -580,7 +580,7 @@ function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, 
             <WorkspaceIcon name={item.voiceNote ? "audio" : "file"} />{item.voiceNote ? "Play recording" : "Preview file"}
           </Command> : null}
           {transcript ? <div className="transcription-card">
-            <div className="transcription-label" role="status">{transcript.state === "completed" ? "Transcription" : transcript.state === "failed" ? "Transcription failed"
+            <div className={`transcription-label${transcript.state === "failed" ? " voice-error" : ""}`} role="status">{transcript.state === "completed" ? "Transcription" : transcript.state === "failed" ? "Transcription failed"
               : transcript.state === "processing" ? "Transcribing…" : "Transcription queued"}</div>
             {transcript.state === "completed" ? <div className="transcription-text">{transcript.text}</div> : null}
             {transcript.state === "failed" && transcript.retryable ? <Command intent="inline" disabled={!canEdit || !online}

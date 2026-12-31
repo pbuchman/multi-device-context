@@ -76,8 +76,8 @@
   appearance: none;
   flex: 1;
   width: 100%;
-  min-width: 0;
-  height: 48px;
+  min-width: var(--target);
+  height: var(--target);
   margin: 0;
   background: transparent;
   cursor: pointer;

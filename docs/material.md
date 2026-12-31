@@ -51,6 +51,22 @@ Fall back to the message offset when the browser cannot locate a character.
 Following new messages still takes priority at the bottom. Never persist
 transcript contents to restore a reading position.
 
+## Controls and status
+
+Use the existing component for the job. Keep the order of actions, especially
+Cancel before a destructive confirmation. A press can change corner radii
+without moving the target. Avoid starting an animation just to show a dialog.
+Use the effects timing for color, spatial timing for shape and emphasis timing
+for switching state. Reduced motion keeps the final shape.
+
+| Surface | Presentation | Recovery check |
+| --- | --- | --- |
+| Menus and dialogs | Connect neighboring options vertically. Separate destructive actions. Keep a visible focus ring over media. | Escape restores the opener. Cancellation keeps the destination and draft. |
+| Voice | Keep the elapsed time aligned with Stop. Use the playback state to shape the Play button and a labeled slider with a 48 px minimum. Let long time codes wrap. | Failed transcription keeps the error color and wording. Retry the original item. Avoid repeated announcements on every level change. |
+| Access and settings | Use the saved light, dark or system choice across entry points. Highlight the target device. Group related setting rows with short inner corners. | The label and switch remain one target. Keep the passkey and confirmation steps independent of the theme. |
+| Update | Place progress and any retry beside the installed version. Keep the update notice scrollable at large type. | Check that Stop is available while an update is offered and the keyboard is open. |
+| Local surfaces | Follow the platform guides. Electron recovery can render without the hosted UI. The Android recorder uses Views and the iPad import sheet uses UIKit. | Retain OS-owned permission, preview, notification, sharing and installer behavior. |
+
 ## Runnable settings example
 
 Run `pnpm vitest run apps/web/src/material.ui.test.tsx` for the [complete example and keyboard test](../apps/web/src/material.ui.test.tsx). For a single isolated view put **one** file `apps/web/examples/View.tsx` in the repository, outside production. Use a default export named View, no props, no additional wrapper or providers. Preserve supplied English capitalization. Store each temporary boolean with useState in View, pass the setter directly, and let unmount reset it. Never add a route, service, dependency or production inventory entry for an exercise. The shared import supplies styles. Use this exact structure.
@@ -131,13 +147,12 @@ Use the [density comparison](../apps/web/e2e/expressive.py) with the same
 Chrome, axe-core script, fixed fixture clock, language, viewport and root
 text scale on both revisions. Serve each revision on a separate loopback
 port. The following example uses 4195 and 4196. Store the outputs outside
-the checkout. Use a local copy of axe-core 4.11.1 for both runs.
+the checkout. Use the locked axe-core dependency for both runs.
 
 ```sh
 out="$(mktemp -d)"
-axe="$out/node_modules/axe-core/axe.min.js"
-npm install --prefix "$out" --ignore-scripts --no-audit --no-fund axe-core@4.11.1
-python3 apps/web/e2e/expressive.py --url http://127.0.0.1:4195 --axe "$axe" --out "$out/before"
+axe="$PWD/node_modules/axe-core/axe.min.js"
+python3 apps/web/e2e/expressive.py --url http://127.0.0.1:4195 --axe "$axe" --out "$out/before" --baseline
 python3 apps/web/e2e/expressive.py --url http://127.0.0.1:4196 --axe "$axe" --out "$out/after" --before "$out/before"
 ```
 
@@ -149,6 +164,28 @@ The count of painted characters is a geometry estimate. Read the matching
 screenshots to check meaning, clipping and layout. The [iPad rotation test](../apps/web/e2e/ipad_reading.py)
 uses the synthetic bridge, a mobile web build and WebKit. It covers portrait,
 landscape, split view and keyboard changes separately from the UIKit probe.
+
+## 0.12.0 comparison
+
+The reference was Preview 0.11.1 (`178f2e4`). The [Quality job](../.github/workflows/quality.yml)
+uses the [same test](../scripts/ci/expressive-comparison.sh) on both sides
+of a PR. Download `expressive-comparison` and open `after/index.html`.
+The 48 pairs include 320 × 640 touch and 1440 × 920 desktop at normal and
+doubled text size in light and dark. They cover different states from
+the initial 0.11.0 exercise below.
+
+| Compact fixture | Reference | Expressive |
+| --- | --- | --- |
+| Complete chats at 100%, desktop / phone | 5 / 5 | 5 / 5 |
+| Complete chats at 200%, desktop / phone | 5 / 4 | 5 / 4 |
+| Complete messages at the bottom at 100%, desktop / phone | 2 / 1 | 2 / 1 |
+| Complete messages at the bottom at 200%, desktop / phone | 1 / 1 | 1 / 1 |
+
+These are measurements from Chrome on macOS with the seeded fixture.
+Compare each platform with its own baseline. Check the [iPad import](../apps/web/e2e/ipad_import.py)
+and [voice](../apps/web/e2e/ipad_voice.py) probes on the mobile build as well.
+The [owner inventory](material-inventory.json) maps controls and OS boundaries
+to tests. A passing unit test alone cannot establish visual or device coverage.
 
 ## 0.11.0 migration evidence
 

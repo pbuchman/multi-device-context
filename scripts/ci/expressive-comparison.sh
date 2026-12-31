@@ -28,5 +28,5 @@ measure() (
     --axe "$root/node_modules/axe-core/axe.min.js" "$@"
 )
 
-measure "$out/base" 4195 before
+measure "$out/base" 4195 before --baseline
 measure "$root" 4196 after --before "$out/before"

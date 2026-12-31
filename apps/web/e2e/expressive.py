@@ -1,7 +1,7 @@
 """Measure compact UI at identical scroll anchors in synthetic Vite fixtures.
 
 Run twice against separate dev servers, using the same Chrome and axe-core:
-  python3 apps/web/e2e/expressive.py --url http://127.0.0.1:4195 --axe /path/to/axe.min.js --out /tmp/before
+  python3 apps/web/e2e/expressive.py --url http://127.0.0.1:4195 --axe /path/to/axe.min.js --out /tmp/before --baseline
   python3 apps/web/e2e/expressive.py --url http://127.0.0.1:4196 --axe /path/to/axe.min.js --out /tmp/after --before /tmp/before
 """
 import argparse
@@ -95,9 +95,59 @@ MEASURE = r"""state => {
       }));
     }
   }
+  // Measure the command, not the icon or the group. IDs survive wrappers,
+  // reordering and changes to the space distributed between group members.
+  const targets = {};
+  const touch = matchMedia('(pointer: coarse)').matches;
+  function command(id, selector, root=document, minimum=48) {
+    const matches = root.querySelectorAll(selector);
+    if (matches.length !== 1) throw Error('Expected exactly one ' + id);
+    const {width,height} = rect(matches[0]);
+    targets[id] = {width,height,minimum};
+  }
+  if (state.includes('conversation')) {
+    command('chat.refresh', '.titlebar button[aria-label="Refresh"]');
+    command('chat.options', '.titlebar button[aria-label="Chat options"]');
+    command('composer.add', '.composer-tools button[aria-label="Add files or code"]');
+    command('composer.send', '.composer-tools button[aria-label="Send"]');
+    if (touch) {
+      command('chat.drawer', '.titlebar button[aria-label="Open chats menu"]');
+      command('composer.paste', '.composer-tools button.paste-send');
+      if (new URLSearchParams(location.search).has('availableUpdate')) {
+        command('voice.stop', 'button[aria-label="Stop and save recording"]');
+        command('voice.cancel', '.voice-recorder-status button[aria-haspopup="dialog"]');
+        command('update.download', '.update-notice button');
+      } else command('voice.record', 'button[aria-label="Record voice note"]');
+    }
+    for (const card of all('article[data-item-id]')) {
+      for (const action of ['Copy','Delete','Options']) {
+        const label = action === 'Options' ? '[aria-haspopup="dialog"]' : '[aria-label^="'+action+' "]';
+        command(card.dataset.itemId + '.' + action, '.item-actions button'+label, card);
+      }
+    }
+  }
+  if (state.includes('chats')) {
+    if (touch) command('drawer.close', '.sidebar button[aria-label="Close chats menu"]');
+    command('drawer.settings', '.sidebar button.account');
+    command('drawer.new', '.sidebar button.new-context');
+    for (const row of all('.context-row')) {
+      const title = row.querySelector('.context-select').getAttribute('aria-label');
+      const {id} = window.mdcPinTest.records().find(chat => chat.title === title);
+      command(id+'.select', 'button.context-select', row, touch ? 48 : 32);
+      command(id+'.options', 'button[aria-label^="Options for "]', row, touch ? 48 : 32);
+    }
+  }
+  if (state.includes('rename') || state.includes('settings'))
+    command('dialog.close', '.workspace-dialog button[aria-label="Close dialog"]');
+  if (state.includes('rename')) {
+    command('rename.cancel', '.dialog-buttons button.secondary');
+    command('rename.save', '.dialog-buttons button[type="submit"]');
+  }
+  if (state.includes('settings')) command('settings.theme', '.workspace-dialog .setting-row select');
+  if (state.includes('access')) command('access.refresh', '.access-section-heading button');
   const timeline = document.querySelector('.timeline');
   return {
-    metrics, timeline: timeline && {height: timeline.clientHeight, top:timeline.scrollTop,
+    metrics, targets, touch, timeline: timeline && {height: timeline.clientHeight, top:timeline.scrollTop,
       bottom:timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop},
     overflow: all('html,.workspace-dialog,.dialog-buttons,.composer,.composer-tools,.titlebar,.access-page')
       .filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className || el.tagName),
@@ -112,8 +162,22 @@ AXE = """async () => {
 }"""
 
 
+def target_issues(data):
+    return [f"{name} {axis} {target[axis]} below {target['minimum']}px"
+            for name, target in data["targets"].items() for axis in ("width", "height")
+            if target[axis] < target["minimum"]]
+
+
 def losses(before, after):
     issues = []
+    if before["targets"].keys() != after["targets"].keys():
+        issues.append("Command IDs changed")
+    # Compare usable target area only up to the required size. A 64px Send
+    # button can become 48px when another command joins the group.
+    for name, old in before["targets"].items():
+        new = after["targets"].get(name)
+        if new and any(new[axis] < min(old[axis], old["minimum"]) for axis in ("width", "height")):
+            issues.append(f"{name} target shrank below minimum")
     for group, rows in before["metrics"].items():
         current = after["metrics"][group]
         if [r["id"] for r in rows] != [r["id"] for r in current]:
@@ -152,12 +216,18 @@ def controls(page, groups, initial):
     }""")
     shortened = losses(initial, page.evaluate(MEASURE, groups))
     page.locator("#test-cover").evaluate("el => el.remove()")
+    style = page.add_style_tag(content='.composer-tools button[aria-label="Send"] {transform:scale(.5)!important}')
+    smaller = page.evaluate(MEASURE, groups)
+    style.evaluate("el => el.remove()")
+    shrink = losses(initial, smaller)
+    assert any("composer.send target shrank" in issue for issue in shrink), shrink
+    assert any("composer.send" in issue for issue in target_issues(smaller))
     unchanged = page.evaluate(MEASURE, groups)
     detected = losses(initial, covered)
     assert any("text[0] visible characters" in issue for issue in detected), detected
     assert any("titles[0] visible characters" in issue for issue in shortened), shortened
     assert initial == unchanged and not losses(initial, unchanged)
-    return {"unchanged": True, "occluded": detected, "obscuredTitle": shortened}
+    return {"unchanged": True, "occluded": detected, "obscuredTitle": shortened, "shrink": shrink}
 
 
 def run_case(browser, args, results, width, height, scheme, zoom):
@@ -209,11 +279,11 @@ def run_case(browser, args, results, width, height, scheme, zoom):
               await frame(); await frame();
             }""", anchor)
             data = page.evaluate(MEASURE, groups)
+            assert data["touch"] == phone
             if "conversation" in groups:
                 assert abs(data["timeline"][anchor]) <= 1, data
             if "chats" in groups:
                 assert len(data["metrics"]["rows"]) == 5
-                assert all(row["height"] >= (48 if phone else 32) for row in data["metrics"]["rows"])
             if key == "1440x920-100-light-start":
                 results["controls"] = controls(page, groups, data)
             data["axe"] = page.evaluate(AXE)
@@ -353,7 +423,9 @@ def main():
     parser.add_argument("--url", required=True, help="Local Vite origin")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--axe", type=Path, required=True)
-    parser.add_argument("--before", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--before", type=Path)
+    mode.add_argument("--baseline", action="store_true", help="Record reference defects without failing the comparison setup")
     args = parser.parse_args()
     if args.before and args.before.resolve() == args.out.resolve():
         parser.error("Choose a separate output directory to preserve the reference")
@@ -378,10 +450,19 @@ def main():
     failures = {}
     for key, data in results["states"].items():
         issues = [name for name in ("axe", "overflow", "animations") if data[name]]
+        issues.extend(target_issues(data))
+        if any(row["height"] < (48 if data["touch"] else 32) for row in data["metrics"].get("rows", [])):
+            issues.append("short chat row")
         if issues:
             failures[key] = issues
     if args.before:
         compare(args, results, failures)
+    if args.baseline:
+        # Only completed captures reach this point. Setup, interactions,
+        # measurement errors and failing negative controls are still fatal.
+        (args.out / "reference-issues.json").write_text(json.dumps(failures, indent=2))
+        print("REFERENCE", len(results["states"]), "states with", len(failures), "affected states")
+        return
     if failures:
         raise SystemExit(json.dumps(failures, indent=2))
     print("PASS", len(results["states"]), "states")

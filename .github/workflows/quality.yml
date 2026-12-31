@@ -87,6 +87,7 @@ jobs:
           path: |
             ${{ runner.temp }}/expressive/after/index.html
             ${{ runner.temp }}/expressive/after/comparison.json
+            ${{ runner.temp }}/expressive/before/reference-issues.json
             ${{ runner.temp }}/expressive/*/metrics.json
           if-no-files-found: ignore
           retention-days: 7
@@ -136,6 +137,7 @@ jobs:
           curl --retry 5 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:4182/ >/dev/null
           MDC_E2E_URL=http://127.0.0.1:4182/ python apps/web/e2e/ipad_reading.py
           MDC_E2E_URL=http://127.0.0.1:4182/ python apps/web/e2e/ipad_import.py
+          MDC_E2E_URL=http://127.0.0.1:4182/ MDC_METER_BROWSER=webkit python apps/web/e2e/ipad_voice.py
   audit:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

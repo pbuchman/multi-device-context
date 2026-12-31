@@ -210,6 +210,18 @@ def check_saved_shortcut(browser):
             expect(dialog.get_by_role("button", name="Delete message…")).to_be_visible()
             if screenshots and preference:
                 page.screenshot(path=Path(screenshots) / "saved-shortcut-more.png")
+            page.keyboard.press("Escape")
+            expect(dialog).to_have_count(0)
+            # Keep the actual player layout. Use a long clock label to exercise
+            # the wrap boundary independently of the short fixture recording.
+            page.set_viewport_size({"width": 320, "height": 640})
+            rail = row.locator(".voice-player-rail")
+            rail.locator(".voice-player-time").evaluate("el => el.textContent = '1:22:23 / 2:00:00'")
+            for zoom in (150, 195, 200):
+                page.evaluate("z => document.documentElement.style.fontSize = z + '%'", zoom)
+                bounds = rail.get_by_role("slider").bounding_box()
+                assert bounds["width"] >= 48 and bounds["height"] >= 48, (zoom, bounds)
+                assert rail.evaluate("el => el.scrollWidth <= el.clientWidth")
             assert not errors, errors
 
 
@@ -367,6 +379,15 @@ with sync_playwright() as playwright:
     expect(textbox).to_be_focused()
     assert page.evaluate("([chat, source]) => window.mdcVoiceTest.finish(chat, source, false)", key) == note_id
     expect(note.get_by_text("Transcription failed", exact=True)).to_be_visible()
+    failed_label = note.get_by_text("Transcription failed", exact=True)
+    assert failed_label.evaluate("""el => {
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--danger)';
+        el.append(probe);
+        const matches = getComputedStyle(el).color === getComputedStyle(probe).color;
+        probe.remove();
+        return matches;
+    }""")
     note.get_by_role("button", name="Retry transcription").press("Enter")
     expect(note).to_be_focused()
     expect(note.get_by_text("Retry requested.", exact=True)).to_be_visible()

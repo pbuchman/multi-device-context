@@ -22,7 +22,7 @@ deployment. A **context** is the chat that travels between them.
 2. Follow [local development](development.md) for a focused test, then
    [contributing](../CONTRIBUTING.md) and [agent instructions](../AGENTS.md)
    for the complete branch checks.
-3. For a screen, start with [Material 3](material.md). Follow the platform
+3. For a screen, start with [Material 3 Expressive](material.md). Follow the platform
    guide for [Android Views](material-android.md), [UIKit](material-uikit.md)
    or [desktop recovery](material-recovery.md). For packaging see the
    [mobile project](../apps/mobile/README.md).

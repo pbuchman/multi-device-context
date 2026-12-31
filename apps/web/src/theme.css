@@ -1945,9 +1945,11 @@ button[aria-busy="true"] > .workspace-icon {
   white-space: pre-wrap;
 }
 .transcription-label {
-  color: var(--green);
   font: var(--label-emphasis);
   margin-bottom: var(--related);
+}
+.transcription-label:not(.voice-error) {
+  color: var(--green);
 }
 .voice-card .transcription-card {
   width: 100%;
@@ -2210,8 +2212,13 @@ a:focus-visible {
   letter-spacing: -.025em;
 }
 .dialog-heading h2 {
-  font: var(--title-emphasis);
+  font: var(--title);
   overflow-wrap: anywhere;
+}
+@media (min-width: 360px) {
+  .dialog-heading h2 {
+    font: var(--title-emphasis);
+  }
 }
 .title-group small {
   margin-top: 0;
@@ -2446,9 +2453,6 @@ a:focus-visible {
 .voice-dictionary-entries li,
 .voice-player-rail {
   flex-wrap: wrap;
-}
-.voice-player-rail input {
-  min-width: 48px;
 }
 .agent-keys button,
 .device-name-editor .setting-row > button,

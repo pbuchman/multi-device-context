@@ -1,6 +1,8 @@
 # A handoff across devices
 
-These screenshots show the running interface with fictional accounts, chats and files.
+These screenshots show the compact [Material 3 Expressive interface](../material.md)
+with fictional accounts, chats and files. The leading mark identifies the selected
+chat. The two buttons in the header remain separate keyboard actions.
 Chrome rendered the desktop and touch layouts. The phone and iPad examples use simulated
 platform services. They do not verify device installation, real sync, recording or transcription.
 
