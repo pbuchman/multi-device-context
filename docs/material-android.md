@@ -19,11 +19,12 @@ graphics out of the accessibility tree.
 | --- | --- |
 | Heading and explanation | MdcHeading and MdcBody |
 | Recording time and input level | MdcReadout around MdcDuration and the existing meter, in that order |
-| Recorder action, including Stop and save | MdcAction.Filled.Capture |
-| Start, stop and save, sole recovery action | MdcAction.Filled |
+| Start, Stop and save, sole recovery action | MdcAction.Filled with showStopState for an active recording |
 | Secondary navigation or early exit from the countdown | MdcAction.Outlined |
-| Cancel, open settings, pin shortcut | MdcAction |
-| Immediate independent preference | One labeled SwitchCompat with MdcPreference. Read back the runtime value after a failure and guard programmatic changes |
+| Cancel recording or keep recording in the confirmation | MdcAction.Tonal |
+| Notification warning and its settings action | MdcBody.Warning followed by MdcAction.Warning |
+| Hands-free shortcut and pin action | SwitchCompat with MdcPreference.Pinned followed by MdcAction.Pin |
+| Independent hardware preference | One labeled SwitchCompat with MdcPreference. Read back the runtime value after a failure and guard programmatic changes |
 | Discard audio | Include voice_record_cancel. Bind VoiceRecordingDiscard to the active item. Edit consequences in voice_record_strings.xml in values and values-pl |
 
 Styles and dimensions live in [voice_material.xml](../apps/mobile/android/app/src/main/res/values/voice_material.xml).
@@ -43,10 +44,22 @@ with larger top corners and smaller corners towards the action. Keep the 8dp gap
 and 8dp vertical padding inside the readout. Together these use the same space as the
 two former 12dp gaps. Stop the clock and hide the meter during saving.
 
+Both activities use [showStopState](../apps/mobile/android/app/src/main/java/com/multidevicecontext/mobile/VoiceWindow.kt).
+Only an active recording gets the red square and error container. Keep the existing
+localized button label as its accessible name. Clear the active state on return to
+Start or recovery. Disabled colors take precedence over active colors.
+
+Use the tonal pair for related settings. The pinned switch and its action have
+24dp outside corners, 4dp inside corners and a 2dp gap. Keep the DUDU switch
+separate because its grant and availability are independent. Pair each warning
+with its own settings action on the amber background. Show and hide both together.
+
 Pressing the enabled primary action changes its pill corners to 12dp immediately.
 Releasing restores the resting shape. Keyboard focus adds an inset stroke. These
 states use a drawable selector without animation, translation or changes to hit bounds.
-When system animation is off, the meter uses opacity alone to represent level.
+When system animation is off, the meter uses opacity alone to represent level
+and saved progress steps with the seconds label. The three-second deadline,
+pause on focus loss and immediate open action are unchanged.
 
 ## State and recovery
 
@@ -83,10 +96,15 @@ With only the dedicated test emulator attached, run
 cd apps/mobile/android
 ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.multidevicecontext.mobile.RecordingWindowInstrumentedTest
 ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.multidevicecontext.mobile.VoiceCaptureTest
+./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.multidevicecontext.mobile.VoiceBackgroundSyncTest
 ```
 
 VoiceMaterialTest checks style ownership, rejected inline padding, readout contents,
 press and keyboard states and theme parity. RecordingWindowInstrumentedTest checks
-installed activity themes, touch bounds, pressed shape and readout visibility across recreation.
+installed activity themes, touch bounds, pressed shape, removal of Stop on access loss
+and readout visibility across recreation. Run VoiceBackgroundSyncTest separately on API 37.
+It restores offline work after closing the launcher. A correct first receipt requires one
+upload. A mismatched receipt keeps the audio available for a byte-identical retry.
+Both paths require one accepted item with the original chat, item and duration.
 Verify both themes, large text, narrow landscape, keyboard and TalkBack separately. Capture only
 synthetic records. A successful emulator run does not verify physical microphones or hardware shortcuts.

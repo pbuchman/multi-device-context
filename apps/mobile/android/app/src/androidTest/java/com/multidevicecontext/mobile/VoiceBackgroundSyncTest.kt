@@ -42,6 +42,14 @@ class VoiceBackgroundSyncTest {
     @get:Rule val microphone = GrantPermissionRule.grant(Manifest.permission.RECORD_AUDIO)
 
     @Test fun queuedAudioSyncsThroughNativeDeviceSessionAfterLauncherCloses() {
+        syncAfterLauncherCloses(malformedFirstReceipt = true)
+    }
+
+    @Test fun firstValidReceiptCompletesTheOfflineUploadWithoutReplayingIt() {
+        syncAfterLauncherCloses(malformedFirstReceipt = false)
+    }
+
+    private fun syncAfterLauncherCloses(malformedFirstReceipt: Boolean) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val runtime = VoiceRuntime.get(context)
         val owner = VoiceOwner("synthetic_upload_owner", UUID.randomUUID().toString())
@@ -71,7 +79,8 @@ class VoiceBackgroundSyncTest {
                             .put("idToken", idToken).put("refreshToken", "synthetic-refresh-token").put("expiresIn", "3600")
                         request.path?.startsWith("/api/contexts/$chatId/voice-notes/") == true -> {
                             val itemId = request.path!!.substringBefore('?').substringAfterLast('/')
-                            val acknowledgedId = if (putAttempts.incrementAndGet() == 1) UUID.randomUUID().toString() else itemId
+                            val attempt = putAttempts.incrementAndGet()
+                            val acknowledgedId = if (malformedFirstReceipt && attempt == 1) UUID.randomUUID().toString() else itemId
                             return MockResponse().setResponseCode(201).setHeader("Content-Type", "application/json")
                                 .setBody(JSONObject().put("contextId", chatId).put("itemId", acknowledgedId).toString())
                         }
@@ -132,6 +141,8 @@ class VoiceBackgroundSyncTest {
                 assertTrue(durationMs > 0)
                 assertEquals(durationMs, persistedNote.durationMs)
                 val pending = runtime.snapshot(owner, binding).getJSONArray("pending").getJSONObject(0)
+                assertEquals(itemId, pending.getString("itemId"))
+                assertEquals(chatId, pending.getString("contextId"))
                 assertEquals(durationMs, pending.getInt("durationMs"))
                 runtime.verifySession(verifiedSession)
                 val restored = workManager.getWorkInfosForUniqueWork(workName).get(5, TimeUnit.SECONDS)
@@ -141,24 +152,27 @@ class VoiceBackgroundSyncTest {
                 assertNotEquals(originalJob.id, job.id)
                 val driver = requireNotNull(WorkManagerTestInitHelper.getTestDriver(context))
                 driver.setAllConstraintsMet(job.id)
-                await {
-                    workManager.getWorkInfoById(job.id).get(5, TimeUnit.SECONDS)?.let {
-                        it.state == WorkInfo.State.ENQUEUED && it.runAttemptCount == 1
-                    } == true
-                }
-                assertEquals(1, runtime.snapshot(owner, binding).getJSONArray("pending").length())
-                assertEquals(0, runtime.snapshot(owner, binding).getJSONArray("accepted").length())
-                assertArrayEquals(localHeader, runtime.read(owner, binding, chatId, itemId, 0, 32))
-                runtime.verifySession(verifiedSession)
-                val backedOff = workManager.getWorkInfosForUniqueWork(workName).get(5, TimeUnit.SECONDS)
-                    .single { it.state == WorkInfo.State.ENQUEUED }
-                assertEquals(job.id, backedOff.id)
-                assertEquals(1, backedOff.runAttemptCount)
-                runtime.retry(owner, binding, chatId, itemId)
-                val retry = workManager.getWorkInfosForUniqueWork(workName).get(5, TimeUnit.SECONDS)
-                    .single { it.state == WorkInfo.State.ENQUEUED }
-                driver.setAllConstraintsMet(retry.id)
-                await { workManager.getWorkInfoById(retry.id).get(5, TimeUnit.SECONDS)?.state == WorkInfo.State.SUCCEEDED }
+                val finalJob = if (malformedFirstReceipt) {
+                    await {
+                        workManager.getWorkInfoById(job.id).get(5, TimeUnit.SECONDS)?.let {
+                            it.state == WorkInfo.State.ENQUEUED && it.runAttemptCount == 1
+                        } == true
+                    }
+                    assertEquals(1, runtime.snapshot(owner, binding).getJSONArray("pending").length())
+                    assertEquals(0, runtime.snapshot(owner, binding).getJSONArray("accepted").length())
+                    assertArrayEquals(localHeader, runtime.read(owner, binding, chatId, itemId, 0, 32))
+                    runtime.verifySession(verifiedSession)
+                    val backedOff = workManager.getWorkInfosForUniqueWork(workName).get(5, TimeUnit.SECONDS)
+                        .single { it.state == WorkInfo.State.ENQUEUED }
+                    assertEquals(job.id, backedOff.id)
+                    assertEquals(1, backedOff.runAttemptCount)
+                    runtime.retry(owner, binding, chatId, itemId)
+                    val retry = workManager.getWorkInfosForUniqueWork(workName).get(5, TimeUnit.SECONDS)
+                        .single { it.state == WorkInfo.State.ENQUEUED }
+                    driver.setAllConstraintsMet(retry.id)
+                    retry
+                } else job
+                await { workManager.getWorkInfoById(finalJob.id).get(5, TimeUnit.SECONDS)?.state == WorkInfo.State.SUCCEEDED }
 
                 val exchange = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
                 assertEquals("/api/session", exchange.path)
@@ -175,15 +189,22 @@ class VoiceBackgroundSyncTest {
                 assertEquals("/api/contexts/$chatId/voice-notes/$itemId?new=1&durationMs=$durationMs", put.path)
                 assertEquals(VOICE_CONTENT_TYPE, put.getHeader("Content-Type"))
                 assertEquals("Bearer $idToken", put.getHeader("Authorization"))
-                val repeatedPut = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
-                assertEquals(put.path, repeatedPut.path)
-                assertEquals("PUT", repeatedPut.method)
                 val original = put.body.readByteArray()
                 assertArrayEquals(localHeader, original.copyOfRange(0, 32))
-                assertArrayEquals(original, repeatedPut.body.readByteArray())
-                assertEquals(4, server.requestCount)
+                if (malformedFirstReceipt) {
+                    val repeatedPut = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+                    assertEquals(put.path, repeatedPut.path)
+                    assertEquals("PUT", repeatedPut.method)
+                    assertArrayEquals(original, repeatedPut.body.readByteArray())
+                }
+                runtime.verifySession(verifiedSession)
+                val remaining = workManager.getWorkInfosForUniqueWork(workName).get(5, TimeUnit.SECONDS)
+                assertTrue(remaining.all { it.state.isFinished })
+                assertEquals(if (malformedFirstReceipt) 2 else 1, putAttempts.get())
+                assertEquals(if (malformedFirstReceipt) 4 else 3, server.requestCount)
                 val state = runtime.snapshot(owner, binding)
                 assertEquals(0, state.getJSONArray("pending").length())
+                assertEquals(1, state.getJSONArray("accepted").length())
                 val accepted = state.getJSONArray("accepted").getJSONObject(0)
                 assertEquals(itemId, accepted.getString("itemId"))
                 assertEquals(chatId, accepted.getString("contextId"))
@@ -191,6 +212,8 @@ class VoiceBackgroundSyncTest {
                 assertThrows(VoiceUnavailable::class.java) { runtime.read(owner, binding, chatId, itemId, 0, 32) }
             } finally {
                 runtime.signOut(setOf(itemId))
+                // The next case installs a different local server and worker factory.
+                WorkManager.getInstance(context).cancelAllWork().result.get(5, TimeUnit.SECONDS)
             }
         }
     }

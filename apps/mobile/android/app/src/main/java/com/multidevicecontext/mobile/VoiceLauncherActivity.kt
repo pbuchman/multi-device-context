@@ -235,6 +235,7 @@ open class VoiceLauncherActivity : AppCompatActivity() {
         record.isEnabled = !starting && !saving && (recording || runtime.canRecord())
         record.setText(if (recording) R.string.voice_stop else R.string.voice_record)
         val activeMeter = snapshot.optString("itemId").takeIf { recording && !starting && !saving && it.isNotEmpty() }
+        record.showStopState(activeMeter != null)
         discard.update(activeMeter.takeUnless { pinnedAction })
         if (activeMeter != meterItemId) meter.update(0f)
         meterItemId = activeMeter

@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.view.View
 import android.view.Window
 import android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+import android.widget.Button
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -60,8 +61,10 @@ class RecordingWindowInstrumentedTest {
         withAccount { _, _ ->
             ActivityScenario.launch(VoiceLauncherActivity::class.java).use { scenario ->
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-                scenario.onActivity { assertTargets(it, R.id.launcher_record, R.id.launcher_hands_free,
-                    R.id.launcher_pin, R.id.launcher_open) }
+                scenario.onActivity {
+                    assertTargets(it, R.id.launcher_record, R.id.launcher_hands_free, R.id.launcher_pin, R.id.launcher_open)
+                    assertStopState(it.findViewById(R.id.launcher_record), false)
+                }
             }
             ActivityScenario.launch(VoiceRecordActivity::class.java).use { scenario ->
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync()
@@ -113,12 +116,16 @@ class RecordingWindowInstrumentedTest {
                     assertTrue(timer.isShown)
                     assertEquals(it.getColor(R.color.mdc_on_primary_container), timer.currentTextColor)
                     assertTrue(it.findViewById<View>(R.id.record_meter).isShown)
+                    assertStopState(it.findViewById(R.id.record_action), true)
                 }
                 assertEquals(itemId, runtime.recordingScreenState().itemId)
 
                 assertTrue(runtime.cancelFromLauncher(itemId))
                 assertWindow(scenario, false)
-                scenario.onActivity { assertFalse(it.findViewById<View>(R.id.record_readout).isShown) }
+                scenario.onActivity {
+                    assertFalse(it.findViewById<View>(R.id.record_readout).isShown)
+                    assertStopState(it.findViewById(R.id.record_action), false)
+                }
                 assertFalse(runtime.isRecording())
             }
         }
@@ -130,11 +137,26 @@ class RecordingWindowInstrumentedTest {
                 assertWindow(scenario, false)
                 start(scenario, binding)
                 assertWindow(scenario, true)
+                scenario.onActivity { assertStopState(it.findViewById(R.id.launcher_record), true) }
 
                 revoke()
                 assertWindow(scenario, false)
+                scenario.onActivity {
+                    val action = it.findViewById<Button>(R.id.launcher_record)
+                    assertFalse(action.isEnabled)
+                    assertStopState(action, false)
+                }
                 assertFalse(runtime.isRecording())
             }
+        }
+    }
+
+    private fun assertStopState(button: Button, active: Boolean) {
+        assertEquals(active, button.isActivated)
+        assertEquals(active, button.compoundDrawablesRelative.first() != null)
+        if (button.isEnabled) {
+            val label = if (active) R.color.mdc_on_error_container else R.color.mdc_on_primary
+            assertEquals(button.context.getColor(label), button.currentTextColor)
         }
     }
 

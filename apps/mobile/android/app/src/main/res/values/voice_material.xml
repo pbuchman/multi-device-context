@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <dimen name="mdc_xs">4dp</dimen>
+    <dimen name="mdc_join">2dp</dimen>
     <dimen name="mdc_icon_gap">8dp</dimen>
     <dimen name="mdc_row_gap">12dp</dimen>
     <dimen name="mdc_panel">16dp</dimen>
@@ -24,6 +25,12 @@
         <item name="android:textColor">@color/mdc_on_surface_variant</item>
         <item name="android:textSize">16sp</item>
         <item name="android:lineSpacingExtra">2sp</item>
+    </style>
+    <style name="MdcBody.Warning">
+        <item name="android:background">@drawable/mdc_warning_top</item>
+        <item name="android:textColor">@color/mdc_on_warning</item>
+        <item name="android:paddingHorizontal">@dimen/mdc_row_gap</item>
+        <item name="android:paddingTop">@dimen/mdc_icon_gap</item>
     </style>
     <style name="MdcReadout">
         <item name="android:background">@drawable/voice_readout</item>
@@ -59,11 +66,20 @@
     <style name="MdcAction.Filled">
         <item name="android:minHeight">56dp</item>
         <item name="android:minWidth">@dimen/mdc_action_width</item>
-        <item name="android:background">@drawable/voice_record_action</item>
+        <item name="android:drawablePadding">@dimen/mdc_icon_gap</item>
+        <item name="android:background">@drawable/voice_capture_action</item>
         <item name="android:textColor">@color/mdc_filled_label</item>
     </style>
-    <style name="MdcAction.Filled.Capture">
-        <item name="android:background">@drawable/voice_capture_action</item>
+    <style name="MdcAction.Tonal">
+        <item name="android:background">@drawable/mdc_tonal_action</item>
+        <item name="android:textColor">@color/mdc_on_tonal</item>
+    </style>
+    <style name="MdcAction.Pin">
+        <item name="android:background">@drawable/mdc_preference_bottom</item>
+    </style>
+    <style name="MdcAction.Warning">
+        <item name="android:background">@drawable/mdc_warning_bottom</item>
+        <item name="android:textColor">@color/mdc_on_warning</item>
     </style>
     <style name="MdcAction.Outlined">
         <item name="android:minWidth">@dimen/mdc_action_width</item>
@@ -73,6 +89,8 @@
         <item name="android:minHeight">@dimen/mdc_target</item>
         <item name="android:minWidth">@dimen/mdc_target</item>
         <item name="android:paddingVertical">@dimen/mdc_row_gap</item>
+        <item name="android:paddingHorizontal">@dimen/mdc_row_gap</item>
+        <item name="android:background">@drawable/mdc_preference</item>
         <item name="android:textAppearance">@style/MdcBody</item>
         <item name="android:textColor">@color/mdc_on_surface</item>
         <item name="switchPadding">@dimen/mdc_row_gap</item>
@@ -83,5 +101,8 @@
         <item name="track">@drawable/mdc_switch_track</item>
         <item name="switchMinWidth">52dp</item>
         <item name="splitTrack">false</item>
+    </style>
+    <style name="MdcPreference.Pinned">
+        <item name="android:background">@drawable/mdc_preference_top</item>
     </style>
 </resources>

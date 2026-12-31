@@ -18,11 +18,19 @@ class VoiceMaterialTest {
         nodes.forEach { node ->
             val id = node.getAttribute("android:id")
             val allowed = when (node.tagName) {
-                "Button" -> if (id == "@+id/record_action") setOf("MdcAction.Filled.Capture")
-                    else setOf("MdcAction", "MdcAction.Filled", "MdcAction.Outlined")
-                "TextView" -> setOf("MdcHeading", "MdcBody")
+                "Button" -> when (id) {
+                    "@+id/record_action", "@+id/launcher_record" -> setOf("MdcAction.Filled")
+                    "@+id/record_cancel" -> setOf("MdcAction.Tonal")
+                    "@+id/launcher_pin" -> setOf("MdcAction.Pin")
+                    "@+id/launcher_notifications", "@+id/record_notification_settings" -> setOf("MdcAction.Warning")
+                    "@+id/launcher_open", "@+id/saved_note_open" -> setOf("MdcAction.Outlined")
+                    else -> setOf("MdcAction")
+                }
+                "TextView" -> if (id.endsWith("_notification_warning")) setOf("MdcBody.Warning")
+                    else setOf("MdcHeading", "MdcBody")
                 "Chronometer" -> setOf("MdcDuration")
-                "androidx.appcompat.widget.SwitchCompat" -> setOf("MdcPreference")
+                "androidx.appcompat.widget.SwitchCompat" -> if (id == "@+id/launcher_hands_free")
+                    setOf("MdcPreference.Pinned") else setOf("MdcPreference")
                 "LinearLayout" -> if (id == "@+id/record_readout") setOf("MdcReadout") else return@forEach
                 "ScrollView", "FrameLayout", "View", "ProgressBar", "ImageView", "include" -> return@forEach
                 else -> error("Unregistered voice control ${node.tagName}")
@@ -52,6 +60,12 @@ class VoiceMaterialTest {
         }
         panel.removeAttribute("style")
         assertThrows(IllegalArgumentException::class.java) { checkLayout(listOf(panel)) }
+        val pin = controls.first { it.getAttribute("android:id") == "@+id/launcher_pin" }
+        pin.setAttribute("style", "@style/MdcAction.Filled")
+        assertThrows(IllegalArgumentException::class.java) { checkLayout(listOf(pin)) }
+        val warning = controls.first { it.getAttribute("android:id") == "@+id/record_notification_warning" }
+        warning.setAttribute("style", "@style/MdcBody")
+        assertThrows(IllegalArgumentException::class.java) { checkLayout(listOf(warning)) }
     }
 
     @Test fun captureFeedbackChangesShapeOnlyForEnabledPresses() {
@@ -64,10 +78,29 @@ class VoiceMaterialTest {
             require(radius(items.last()) == "@dimen/mdc_pill")
             require(items.any { it.getAttribute("android:state_focused") == "true" && it.getElementsByTagName("stroke").length == 1 })
         }
-        val items = elements(resources.resolve("drawable/voice_capture_action.xml"), "item")
-        checkSelector(items)
-        items.first().removeAttribute("android:state_enabled")
-        assertThrows(IllegalArgumentException::class.java) { checkSelector(items) }
+        for (name in listOf("voice_capture_action", "voice_saved_button")) {
+            val items = elements(resources.resolve("drawable/$name.xml"), "item")
+            checkSelector(items)
+            items.first().removeAttribute("android:state_enabled")
+            assertThrows(IllegalArgumentException::class.java) { checkSelector(items) }
+        }
+    }
+
+    @Test fun disabledOverridesActiveStopBeforeFallingBackToStart() {
+        fun checkRoles(items: List<Element>, stop: String, start: String) {
+            require(items.first().getAttribute("android:state_enabled") == "false")
+            require(items[1].getAttribute("android:state_activated") == "true")
+            require(items[1].getAttribute("android:color") == "@color/$stop")
+            require(items.last().getAttribute("android:color") == "@color/$start")
+        }
+        for (prefix in listOf("", "on_")) {
+            val file = if (prefix.isEmpty()) "mdc_filled" else "mdc_filled_label"
+            val items = elements(resources.resolve("color/$file.xml"), "item")
+            val stop = "mdc_${prefix}error_container"
+            val start = "mdc_${prefix}primary"
+            checkRoles(items, stop, start)
+            assertThrows(IllegalArgumentException::class.java) { checkRoles(items.reversed(), stop, start) }
+        }
     }
 
     @Test fun lightAndDarkContainAllSemanticRoles() {
@@ -75,7 +108,8 @@ class VoiceMaterialTest {
             .map { it.getAttribute("name") }.toSet() - "mdc_brand"
         val day = roles("values")
         assertTrue(day.containsAll(setOf("mdc_primary", "mdc_on_primary", "mdc_outline", "mdc_error", "mdc_background",
-            "mdc_primary_container", "mdc_on_primary_container")))
+            "mdc_primary_container", "mdc_on_primary_container", "mdc_error_container", "mdc_on_error_container",
+            "mdc_tonal", "mdc_on_tonal", "mdc_warning", "mdc_on_warning")))
         assertEquals(day, roles("values-night"))
     }
 }

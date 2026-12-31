@@ -24,7 +24,7 @@
         <item name="android:textColorPrimary">@color/mdc_on_surface</item>
         <item name="android:textColorSecondary">@color/mdc_on_surface_variant</item>
         <item name="colorAccent">@color/mdc_primary</item>
-        <item name="buttonBarPositiveButtonStyle">@style/MdcAction</item>
+        <item name="buttonBarPositiveButtonStyle">@style/MdcAction.Tonal</item>
         <item name="buttonBarNegativeButtonStyle">@style/MdcAction</item>
     </style>
 

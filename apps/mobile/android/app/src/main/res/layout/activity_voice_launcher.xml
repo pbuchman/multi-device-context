@@ -10,7 +10,8 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="vertical"
-        android:padding="@dimen/mdc_section">
+        android:paddingVertical="@dimen/mdc_section"
+        android:paddingHorizontal="@dimen/mdc_panel">
 
         <TextView
             style="@style/MdcHeading"
@@ -53,7 +54,7 @@
         <include layout="@layout/voice_record_cancel" />
 
         <androidx.appcompat.widget.SwitchCompat
-            style="@style/MdcPreference"
+            style="@style/MdcPreference.Pinned"
             android:id="@+id/launcher_hands_free"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -61,8 +62,9 @@
             android:text="@string/voice_hands_free" />
 
         <Button
-            style="@style/MdcAction"
+            style="@style/MdcAction.Pin"
             android:id="@+id/launcher_pin"
+            android:layout_marginTop="@dimen/mdc_join"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="@string/voice_pin_shortcut" />
@@ -70,22 +72,23 @@
         <androidx.appcompat.widget.SwitchCompat
             style="@style/MdcPreference"
             android:id="@+id/launcher_dudu_hands_free"
+            android:layout_marginTop="@dimen/mdc_xs"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:text="@string/voice_dudu_hands_free"
             android:visibility="gone" />
 
         <TextView
-            style="@style/MdcBody"
+            style="@style/MdcBody.Warning"
             android:id="@+id/launcher_notification_warning"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/mdc_panel"
+            android:layout_marginTop="@dimen/mdc_icon_gap"
             android:accessibilityLiveRegion="polite"
             android:text="@string/voice_notification_hidden_warning" />
 
         <Button
-            style="@style/MdcAction"
+            style="@style/MdcAction.Warning"
             android:id="@+id/launcher_notifications"
             android:layout_width="match_parent"
             android:layout_height="wrap_content" />

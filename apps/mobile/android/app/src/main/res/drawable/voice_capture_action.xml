@@ -3,14 +3,14 @@
     <item android:state_enabled="true" android:state_pressed="true">
         <shape>
             <corners android:radius="@dimen/mdc_pressed_radius" />
-            <solid android:color="@color/mdc_primary" />
+            <solid android:color="@color/mdc_filled" />
         </shape>
     </item>
     <item android:state_enabled="true" android:state_focused="true">
         <shape>
             <corners android:radius="@dimen/mdc_pill" />
-            <solid android:color="@color/mdc_primary" />
-            <stroke android:width="@dimen/mdc_focus_stroke" android:color="@color/mdc_on_primary" />
+            <solid android:color="@color/mdc_filled" />
+            <stroke android:width="@dimen/mdc_focus_stroke" android:color="@color/mdc_filled_label" />
         </shape>
     </item>
     <item>
