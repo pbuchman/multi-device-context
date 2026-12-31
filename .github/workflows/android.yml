@@ -283,15 +283,24 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Remove this job's disposable emulator
-        if: always() && steps.emulator.outputs.pid != ''
+        if: always() && steps.emulator.outcome != 'skipped'
         env:
           EMULATOR_PID: ${{ steps.emulator.outputs.pid }}
           ANDROID_AVD_HOME: ${{ runner.temp }}/mdc-update-avds
         run: |
           set -euo pipefail
-          timeout 10 adb -s "$ANDROID_SERIAL" emu kill || true
-          timeout 45 tail --pid="$EMULATOR_PID" -f /dev/null
-          avdmanager delete avd --name mdc_update_ci
+          if [[ -n "$EMULATOR_PID" ]] && kill -0 "$EMULATOR_PID" 2>/dev/null; then
+            timeout 10 adb -s "$ANDROID_SERIAL" emu kill || true
+            if ! timeout 45 tail --pid="$EMULATOR_PID" -f /dev/null; then
+              # Only terminate this job's own still-running named emulator.
+              ps -p "$EMULATOR_PID" -o args= | grep -F -- '-avd mdc_update_ci '
+              kill -TERM "$EMULATOR_PID"
+              timeout 15 tail --pid="$EMULATOR_PID" -f /dev/null
+            fi
+          fi
+          if [[ -e "$ANDROID_AVD_HOME/mdc_update_ci.ini" ]]; then
+            avdmanager delete avd --name mdc_update_ci
+          fi
           test ! -e "$ANDROID_AVD_HOME/mdc_update_ci.avd"
           test ! -e "$ANDROID_AVD_HOME/mdc_update_ci.ini"
       # Configuration tests assert that fixture mode rejects release generation;

@@ -15,6 +15,11 @@ Use named exports from [material.tsx](../apps/web/src/material.tsx) and [the cha
 | Edit one record | Native form, labeled Field or Multiline, validation near the field, DialogActions with ordinary Cancel then Command intent submit. See [DeviceNameEditor](../apps/web/src/device-name-editor.tsx). Keep the existing rename form and field IDs for chat titles. |
 | Find and inspect | ChatSidebar with search, list and account, ChatTopbar with identity and sync, scrollable timeline of ChatMessage, ChatComposer. Preserve the single sidebar and selection through the 839px drawer breakpoint. Narrow screens dismiss the drawer first. Devices use AccessPanel with AccessPage and AgentKeys. Technical details use the existing iPad diagnostics list. |
 
+For a chat-only warning, edit the `delete-context` branch in App. Leave the
+shared message-deletion suffix unchanged. Compare `deleteChat` in IosWorkspace.
+Update both when the scope or consequence applies to both clients. A change to
+one platform's handoff should describe only that platform.
+
 Real URLs remain anchors. Use Command with no intent for a secondary command. Only submit submits a form. For a non-form primary action use confirm. Reserve destroy for the destructive confirmation. Icon commands require a stable accessible name. Storage, pending flags, errors and retries belong to the controller. Keep native controls for file selection and playback behind their existing owners.
 
 ## Compact conversations

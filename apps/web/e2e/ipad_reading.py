@@ -50,8 +50,9 @@ def settle(page):
     page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done))))")
 
 
-def check_reading(browser, read_only, scheme):
-    page = browser.new_page(viewport=dict(width=810, height=1080), has_touch=True, color_scheme=scheme)
+def check_reading(browser, read_only, scheme, narrow_start):
+    start = dict(width=400, height=810) if narrow_start else dict(width=810, height=1080)
+    page = browser.new_page(viewport=start, has_touch=True, color_scheme=scheme)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.add_init_script(BRIDGE + READING + f"window.readOnly = {str(read_only).lower()};")
@@ -68,19 +69,25 @@ def check_reading(browser, read_only, scheme):
     else:
         draft.fill("Bring the train tickets.")
         draft.evaluate("el => el.setSelectionRange(6, 6)")
-        page.evaluate("keyboard(320)")
+        page.evaluate("keyboard(300)" if narrow_start else "keyboard(320)")
     settle(page)
     timeline.evaluate("el => el.scrollTop += marker() - 36")
     settle(page)
     initial = page.evaluate("marker()")
     assert abs(initial - 36) <= 1
     width = text.bounding_box()["width"]
-    for w, h in ((1080, 810), (600, 810), (810, 1080)):
+    original_top = timeline.evaluate("el => el.scrollTop")
+    sizes = ((810, 1080), (400, 810)) if narrow_start else ((1080, 810), (600, 810), (810, 1080))
+    for w, h in sizes:
         page.set_viewport_size(dict(width=w, height=h))
         if not read_only:
             page.evaluate("keyboard(300)" if h == 810 else "keyboard(320)")
         settle(page)
-        if w != 810:
+        if narrow_start and w == 810:
+            # The previous position cannot exist at the new width. WebKit clamps
+            # it to the bottom before delivering resize notifications.
+            assert original_top > timeline.evaluate("el => el.scrollHeight - el.clientHeight")
+        elif not narrow_start and w != 810:
             assert text.bounding_box()["width"] < width
         assert page.evaluate("document.body.scrollWidth <= innerWidth")
         assert page.locator("main button:visible").evaluate_all(
@@ -99,13 +106,36 @@ def check_reading(browser, read_only, scheme):
     latest = page.get_by_role("button", name="New messages")
     expect(latest).to_be_visible()
     assert abs(page.evaluate("marker()") - initial) <= 24
-    latest.click()
+    if narrow_start:
+        # A real scroll to the bottom after reflow must still enable following.
+        timeline.focus()
+        page.keyboard.press("End")
+    else:
+        latest.click()
     expect(latest).to_have_count(0)
+    # End scrolls smoothly and clears the badge before reaching the last pixel.
+    page.wait_for_function("""() => {
+        const el = document.querySelector('.timeline');
+        return Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 1;
+    }""")
     page.set_viewport_size(dict(width=1080, height=810))
     page.evaluate("keyboard(0)")
     settle(page)
     assert timeline.evaluate("el => Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 1")
     expect(page.get_by_text("Map ready.")).to_be_in_viewport()
+    if not read_only and not narrow_start:
+        # The first side-by-side width leaves 334 px for the four commands.
+        page.set_viewport_size(dict(width=840, height=810))
+        page.evaluate("document.documentElement.style.fontSize = '150%'")
+        settle(page)
+        tools = page.locator(".composer-tools")
+        assert page.locator(".sidebar").bounding_box()["width"] == 440
+        assert tools.bounding_box()["width"] >= 334
+        commands = ["Add files or code", "Paste and send", "Record voice note", "Send"]
+        boxes = [tools.get_by_role("button", name=name, exact=True).bounding_box() for name in commands]
+        assert all(box["width"] >= 48 and box["height"] >= 48 for box in boxes), boxes
+        assert max(box["y"] for box in boxes) - min(box["y"] for box in boxes) <= 1, boxes
+        assert tools.evaluate("el => el.scrollWidth <= el.clientWidth")
     assert page.evaluate("window.writes") == []
     assert not errors, errors
     page.close()
@@ -116,5 +146,6 @@ if __name__ == "__main__":
         browser = pw.webkit.launch()
         for theme in ("light", "dark"):
             for readonly in (False, True):
-                check_reading(browser, readonly, theme)
+                for narrow in (True, False):
+                    check_reading(browser, readonly, theme, narrow)
         browser.close()

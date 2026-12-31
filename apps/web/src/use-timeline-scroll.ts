@@ -44,7 +44,8 @@ export function useTimelineScroll(contextId: Id, itemIds: readonly Id[], reading
   const capture = useCallback((id: Id) => {
     const element = viewport.current, state = positions.current.get(id);
     if (!element || !state || active.current !== id || (state.ids.size > 0 && !element.querySelector("[data-item-id]"))) return;
-    state.top = element.scrollTop;
+    // Exclude iOS elastic overscroll from the saved geometry used below.
+    state.top = readingText ? Math.min(element.scrollTop, element.scrollHeight - element.clientHeight) : element.scrollTop;
     const top = element.getBoundingClientRect().top;
     const anchor = [...element.querySelectorAll<HTMLElement>("[data-item-id]")].find(node => node.getBoundingClientRect().bottom > top);
     if (anchor) {
@@ -98,8 +99,12 @@ export function useTimelineScroll(contextId: Id, itemIds: readonly Id[], reading
       if (applying.current) return;
       const state = positions.current.get(active.current);
       if (!state || (state.ids.size > 0 && !element.querySelector("[data-item-id]"))) return;
-      if (readingText && state.top === element.scrollTop) return;
-      state.follow = element.scrollHeight - element.clientHeight - element.scrollTop <= BOTTOM_THRESHOLD;
+      const bottom = element.scrollHeight - element.clientHeight;
+      // WebKit can clamp to an intermediate layout before ResizeObserver
+      // restores the line or follows the end. The sidebar can then move the
+      // bottom again. Only defer when the old position no longer fits.
+      if (readingText && (state.top === element.scrollTop || (observer && state.top > bottom + 1))) return;
+      state.follow = bottom - element.scrollTop <= BOTTOM_THRESHOLD;
       if (state.follow) { state.unread = false; setNewMessages(false); }
       capture(active.current);
     };

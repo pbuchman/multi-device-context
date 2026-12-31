@@ -1692,8 +1692,16 @@ button[aria-busy="true"] > .workspace-icon {
   background: var(--hover);
 }
 .composer-tools .command-group {
-  margin-inline-start: auto;
+  /* Let Send take spare space only after the row has fitted its controls.
+     The iPad's sidebar can leave a narrow composer in a wide viewport. */
+  flex: 1 0 0;
+  min-width: min-content;
+  justify-content: flex-end;
   gap: var(--related);
+}
+.composer-tools .send {
+  flex: 1 1 var(--target);
+  max-width: calc(var(--target) + var(--inset));
 }
 .command-group .voice-mic {
   background: var(--selected);
@@ -1712,11 +1720,6 @@ button[aria-busy="true"] > .workspace-icon {
 .composer-tools > .icon-button:enabled:active {
   border-radius: var(--field);
   transition-duration: 90ms;
-}
-@media (min-width: 400px) {
-  .composer-tools .send {
-    width: calc(var(--target) + var(--inset));
-  }
 }
 @media (forced-colors: active) {
   .command-group > button {
