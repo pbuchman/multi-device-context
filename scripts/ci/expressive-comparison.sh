@@ -19,11 +19,11 @@ measure() (
   trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true' EXIT
   local url="http://127.0.0.1:$port"
   for _ in {1..30}; do
-    kill -0 "$pid"
+    kill -0 "$pid" || { cat "$out/$name.log"; exit 1; }
     if curl -sf "$url/e2e.html" >/dev/null; then break; fi
     sleep 1
   done
-  kill -0 "$pid"
+  kill -0 "$pid" || { cat "$out/$name.log"; exit 1; }
   python "$root/apps/web/e2e/expressive.py" --url "$url" --out "$out/$name" \
     --axe "$root/node_modules/axe-core/axe.min.js" "$@"
 )
