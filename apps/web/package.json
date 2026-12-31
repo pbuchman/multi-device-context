@@ -14,7 +14,7 @@
     "@capacitor/core": "9.2.0",
     "@mdc/contracts": "workspace:*",
     "@simplewebauthn/browser": "14.2.0",
-    "firebase": "12.19.0",
+    "firebase": "13.5.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
