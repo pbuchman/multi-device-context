@@ -1,11 +1,36 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { Id } from "@mdc/contracts";
 
-type Position = { top: number; follow: boolean; anchor?: { id: string; offset: number }; ids: Set<string>; unread: boolean };
+type Anchor = { id: string; offset: number; character?: { index: number; offset: number } };
+type Position = { top: number; follow: boolean; anchor?: Anchor; ids: Set<string>; unread: boolean };
 const BOTTOM_THRESHOLD = 80;
 
+// Measure a single rendered character without moving the editor selection or
+// retaining a DOM node (and its message contents) across chat changes.
+function characterTop(node: ChildNode | null, index: number) {
+  if (!(node instanceof Text) || index >= node.length) return;
+  const range = document.createRange();
+  range.setStart(node, index);
+  range.setEnd(node, index + 1);
+  return range.getClientRects()[0]?.top;
+}
+
+function captureCharacter(anchor: Anchor, block: HTMLElement | null, top: number) {
+  if (!block) return;
+  const rect = block.getBoundingClientRect();
+  if (rect.top >= top || rect.bottom <= top) return;
+  // Sample the first visible line. Older WebKit provides only the Range API.
+  const x = rect.left + rect.width / 2, y = Math.min(top + 12, rect.bottom - 1);
+  const caret = document.caretPositionFromPoint?.(x, y);
+  const range = caret ? null : document.caretRangeFromPoint?.(x, y);
+  const index = caret?.offset ?? range?.startOffset;
+  if (index === undefined || (caret?.offsetNode ?? range?.startContainer) !== block.firstChild) return;
+  const line = characterTop(block.firstChild, index);
+  if (line !== undefined) anchor.character = { index, offset: line - top };
+}
+
 /** UI-only scroll memory. It never selects a context or writes a message. */
-export function useTimelineScroll(contextId: Id, itemIds: readonly Id[]) {
+export function useTimelineScroll(contextId: Id, itemIds: readonly Id[], readingText?: string) {
   const viewport = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const positions = useRef(new Map<Id, Position>());
@@ -22,8 +47,11 @@ export function useTimelineScroll(contextId: Id, itemIds: readonly Id[]) {
     state.top = element.scrollTop;
     const top = element.getBoundingClientRect().top;
     const anchor = [...element.querySelectorAll<HTMLElement>("[data-item-id]")].find(node => node.getBoundingClientRect().bottom > top);
-    if (anchor) state.anchor = { id: anchor.dataset.itemId!, offset: anchor.getBoundingClientRect().top - top };
-  }, []);
+    if (anchor) {
+      state.anchor = { id: anchor.dataset.itemId!, offset: anchor.getBoundingClientRect().top - top };
+      if (readingText && !state.follow) captureCharacter(state.anchor, anchor.querySelector(readingText), top);
+    }
+  }, [readingText]);
   const apply = useCallback(() => {
     const element = viewport.current, state = positions.current.get(active.current);
     if (!element || !state || (state.ids.size > 0 && !element.querySelector("[data-item-id]"))) return;
@@ -31,13 +59,23 @@ export function useTimelineScroll(contextId: Id, itemIds: readonly Id[]) {
     if (state.follow) element.scrollTop = Math.max(0, element.scrollHeight - element.clientHeight);
     else {
       const anchor = state.anchor && [...element.querySelectorAll<HTMLElement>("[data-item-id]")].find(node => node.dataset.itemId === state.anchor!.id);
+      const character = state.anchor?.character;
+      const line = anchor && character && readingText
+        ? characterTop(anchor.querySelector(readingText)?.firstChild ?? null, character.index) : undefined;
+      if (line !== undefined && character) {
+        element.scrollTop += line - element.getBoundingClientRect().top - character.offset;
+        // Keep the original character when multiple resize frames rewrap it.
+        state.top = element.scrollTop;
+        applying.current = false;
+        return;
+      }
       element.scrollTop = anchor
         ? element.scrollTop + anchor.getBoundingClientRect().top - element.getBoundingClientRect().top - state.anchor!.offset
         : state.top;
     }
     capture(active.current);
     applying.current = false;
-  }, [capture]);
+  }, [capture, readingText]);
   useLayoutEffect(() => {
     let state = positions.current.get(contextId);
     if (!state) {
@@ -60,6 +98,7 @@ export function useTimelineScroll(contextId: Id, itemIds: readonly Id[]) {
       if (applying.current) return;
       const state = positions.current.get(active.current);
       if (!state || (state.ids.size > 0 && !element.querySelector("[data-item-id]"))) return;
+      if (readingText && state.top === element.scrollTop) return;
       state.follow = element.scrollHeight - element.clientHeight - element.scrollTop <= BOTTOM_THRESHOLD;
       if (state.follow) { state.unread = false; setNewMessages(false); }
       capture(active.current);
@@ -78,7 +117,7 @@ export function useTimelineScroll(contextId: Id, itemIds: readonly Id[]) {
       observer?.disconnect();
       if (resizeFrame !== undefined) window.cancelAnimationFrame(resizeFrame);
     };
-  }, [hasItems, apply, capture]);
+  }, [hasItems, apply, capture, readingText]);
   const scrollToBottom = useCallback((target: Id = active.current) => {
     if (active.current !== target) return;
     const state = positions.current.get(target);

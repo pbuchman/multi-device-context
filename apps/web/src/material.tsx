@@ -92,6 +92,12 @@ export function Choice(props: Native<"select">) {
 }
 
 type Content = { children: ReactNode };
+
+// Keep each command in normal tab order. Only mounted commands share edges.
+export function CommandGroup({ label, children }: Content & { label: string }) {
+  return <div className="command-group" role="group" aria-label={label}>{children}</div>;
+}
+
 export function Gate({
   children,
   busy,

@@ -47,6 +47,7 @@ open class VoiceRecordActivity : AppCompatActivity() {
     private lateinit var title: TextView
     private lateinit var indicator: View
     private lateinit var status: TextView
+    private lateinit var readout: View
     private lateinit var duration: Chronometer
     private lateinit var meterFrame: FrameLayout
     private lateinit var meter: VoiceInputMeter
@@ -98,6 +99,7 @@ open class VoiceRecordActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, cancelSavedChat)
         indicator = findViewById(R.id.record_indicator)
         status = findViewById(R.id.record_status)
+        readout = findViewById(R.id.record_readout)
         duration = findViewById(R.id.record_duration)
         meterFrame = findViewById(R.id.record_meter)
         meter = VoiceInputMeter(this).apply { id = R.id.voice_input_level }
@@ -266,7 +268,7 @@ open class VoiceRecordActivity : AppCompatActivity() {
         notificationSettings.isVisible = notificationsHidden
         notificationSettings.setText(visibility.buttonText)
 
-        duration.isVisible = startedAt != null
+        readout.isVisible = startedAt != null
         if (startedAt != null && duration.base != startedAt) duration.base = startedAt
         if (resumed && recording) duration.start() else duration.stop()
 

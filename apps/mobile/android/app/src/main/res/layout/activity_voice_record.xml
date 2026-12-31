@@ -27,8 +27,8 @@
 
                 <View
                     android:id="@+id/record_indicator"
-                    android:layout_width="10dp"
-                    android:layout_height="10dp"
+                    android:layout_width="@dimen/mdc_row_gap"
+                    android:layout_height="@dimen/mdc_row_gap"
                     android:layout_marginEnd="@dimen/mdc_icon_gap"
                     android:background="@drawable/voice_record_indicator"
                     android:importantForAccessibility="no"
@@ -53,24 +53,32 @@
                 android:accessibilityLiveRegion="polite"
                 android:gravity="center" />
 
-            <Chronometer
-                style="@style/MdcDuration"
-                android:id="@+id/record_duration"
+            <LinearLayout
+                style="@style/MdcReadout"
+                android:id="@+id/record_readout"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/mdc_row_gap"
-                android:visibility="gone" />
+                android:layout_marginTop="@dimen/mdc_icon_gap"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:visibility="gone">
 
-            <FrameLayout
-                android:id="@+id/record_meter"
-                android:layout_width="144dp"
-                android:layout_height="36dp"
-                android:layout_marginTop="@dimen/mdc_row_gap"
-                android:importantForAccessibility="noHideDescendants"
-                android:visibility="gone" />
+                <Chronometer
+                    style="@style/MdcDuration"
+                    android:id="@+id/record_duration"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content" />
+
+                <FrameLayout
+                    android:id="@+id/record_meter"
+                    android:layout_width="144dp"
+                    android:layout_height="36dp"
+                    android:importantForAccessibility="noHideDescendants"
+                    android:visibility="gone" />
+            </LinearLayout>
 
             <Button
-                style="@style/MdcAction.Filled"
+                style="@style/MdcAction.Filled.Capture"
                 android:id="@+id/record_action"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"

@@ -250,7 +250,7 @@ function Workspace({ port, controls, enableWrites, snapshot, refreshing, stale, 
   const requestedTimelinePath = timelinePage?.contextId === contextId ? timelinePage?.path ?? latestPage : latestPage;
   const timelineBefore = requestedTimelinePath.at(-1);
   const drafts = useIpadDrafts(port, contextId, writesEnabled);
-  const scroll = useTimelineScroll(contextId ?? "", items.map(item => item.id));
+  const scroll = useTimelineScroll(contextId ?? "", items.map(item => item.id), ".transcription-text, .text-card, .code-card pre");
   const writeBlocked = !writesEnabled || stale;
   const captureActive = capture.phase !== "idle" && capture.phase !== "failed";
 

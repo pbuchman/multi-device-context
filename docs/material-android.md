@@ -1,4 +1,4 @@
-# Native voice screens
+# Material 3 Expressive in native voice screens
 
 Keep the existing AppCompat Views renderer. The Capacitor workspace uses the web components.
 Android owns permission sheets, shortcut pinning, installation, notification layout and system settings.
@@ -17,7 +17,9 @@ graphics out of the accessibility tree.
 
 | Need | Use |
 | --- | --- |
-| Heading, explanation, duration | MdcHeading, MdcBody, MdcDuration |
+| Heading and explanation | MdcHeading and MdcBody |
+| Recording time and input level | MdcReadout around MdcDuration and the existing meter, in that order |
+| Recorder action, including Stop and save | MdcAction.Filled.Capture |
 | Start, stop and save, sole recovery action | MdcAction.Filled |
 | Secondary navigation or early exit from the countdown | MdcAction.Outlined |
 | Cancel, open settings, pin shortcut | MdcAction |
@@ -32,6 +34,19 @@ The background, surface, primary, outline and error roles have paired day/night 
 backdrop. Change roles there and state selectors in res/color and res/drawable. A new component needs
 a shared style, a working layout example, a mapping here and a VoiceMaterialTest rule with a failing
 example before feature use.
+
+## Recording emphasis
+
+The title announces Recording. Its dot is decorative. Show the green readout only when
+the runtime supplies a start time. Use bold monospace digits on the primary container,
+with larger top corners and smaller corners towards the action. Keep the 8dp gap above
+and 8dp vertical padding inside the readout. Together these use the same space as the
+two former 12dp gaps. Stop the clock and hide the meter during saving.
+
+Pressing the enabled primary action changes its pill corners to 12dp immediately.
+Releasing restores the resting shape. Keyboard focus adds an inset stroke. These
+states use a drawable selector without animation, translation or changes to hit bounds.
+When system animation is off, the meter uses opacity alone to represent level.
 
 ## State and recovery
 
@@ -70,7 +85,8 @@ cd apps/mobile/android
 ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.multidevicecontext.mobile.VoiceCaptureTest
 ```
 
-VoiceMaterialTest checks style ownership, rejected inline padding and theme parity.
-RecordingWindowInstrumentedTest checks installed activity themes, actual touch bounds and recreation.
+VoiceMaterialTest checks style ownership, rejected inline padding, readout contents,
+press and keyboard states and theme parity. RecordingWindowInstrumentedTest checks
+installed activity themes, touch bounds, pressed shape and readout visibility across recreation.
 Verify both themes, large text, narrow landscape, keyboard and TalkBack separately. Capture only
 synthetic records. A successful emulator run does not verify physical microphones or hardware shortcuts.

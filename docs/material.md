@@ -1,4 +1,4 @@
-# Building a Multi Device Context view
+# Building a Material 3 Expressive view in Multi Device Context
 
 Find the object and entry in the [inventory](material-inventory.json). Each entry names its source and test relative to `apps/`, template, trigger, states, recovery and journey. Follow the actual route in [App](../apps/web/src/App.tsx) or [iPad workspace](../apps/web/src/IosWorkspace.tsx). Keep one account, device and chat ID across navigation. Titles are mutable display text. A new task needs an entry, return path, persistence policy and test. For edits retain the existing parent and order. Append after the last peer in that section unless the brief specifies a position. Remove a row only after checking saved settings, shortcuts, deep links, focus and pending work.
 
@@ -16,6 +16,35 @@ Use named exports from [material.tsx](../apps/web/src/material.tsx) and [the cha
 | Find and inspect | ChatSidebar with search, list and account, ChatTopbar with identity and sync, scrollable timeline of ChatMessage, ChatComposer. Preserve the single sidebar and selection through the 839px drawer breakpoint. Narrow screens dismiss the drawer first. Devices use AccessPanel with AccessPage and AgentKeys. Technical details use the existing iPad diagnostics list. |
 
 Real URLs remain anchors. Use Command with no intent for a secondary command. Only submit submits a form. For a non-form primary action use confirm. Reserve destroy for the destructive confirmation. Icon commands require a stable accessible name. Storage, pending flags, errors and retries belong to the controller. Keep native controls for file selection and playback behind their existing owners.
+
+## Compact conversations
+
+Keep the heading and sync status in one bar. The selected row has a leading
+mark, a rounded trailing edge and heavier type. Its device tint still describes
+the source. Do not reuse the tint to indicate permission or connectivity.
+An offline connection uses a diamond, a label and the warning pair.
+
+Use **CommandGroup** for adjacent icon commands with one purpose. It labels a
+group, leaves Tab order unchanged and connects only the buttons that are
+present. Omit an unavailable action from the children. Keep a temporarily
+disabled action mounted. Do not add a click handler or tab stop to the group.
+In [ChatTopbar](../apps/web/src/workspace-view.tsx) the group is Refresh then
+Chat options. In ChatComposer it is Record or Stop, if available, then Send.
+Keep Add files and Paste outside that group. Use **DialogActions** for explicit
+confirmation after an edit or a destructive choice.
+
+```tsx
+<CommandGroup label="Message actions">
+  {canRecord && <Command intent="mic" aria-label="Record voice note" onClick={record}><WorkspaceIcon name="mic" /></Command>}
+  <Command intent="send" disabled={!draft} aria-label="Send" onClick={send}><WorkspaceIcon name="send" /></Command>
+</CommandGroup>
+```
+
+In the [iPad workspace](../apps/web/src/IosWorkspace.tsx) keep a visible
+character and its vertical position while reflowing a long transcript.
+Fall back to the message offset when the browser cannot locate a character.
+Following new messages still takes priority at the bottom. Never persist
+transcript contents to restore a reading position.
 
 ## Runnable settings example
 
@@ -55,6 +84,18 @@ Use headline for entry, title for dialog and conversation, row for compact title
 
 Keep loaded data during refresh. Distinguish loading, no matches and denial. Do not retry a non-idempotent request on uncertain receipt. Reconcile ID and revision first. Disable duplicate submits while pending, retain drafts on failure, announce successful writes once. Cancel, Escape and platform Back close the top layer without writing. Restore opener focus and scroll, or focus a remaining neighbor or empty state after deletion. Keep failed sync visible with the valid retry. Follow per-client recovery in the inventory.
 
+The Expressive roles preserve line heights. Use title-emphasis for the active
+conversation and row-emphasis at the narrow breakpoint. Use label-emphasis
+for selected controls and tabular digits for elapsed time. The tonal and
+on-tonal pair groups the chat tools. Selected and on-selected distinguish
+recording readiness. Stop has a red square on the error container.
+Use connected corners inside a group and the bubble radius outside.
+An isolated command has two rounded ends. A press changes the corners
+without changing the hit area. Use motion-effects for paint, motion-spatial
+for shape and motion-emphasis for a change of mode. Do not wait for motion
+to finish before restoring focus or saving. Supply a static equivalent for
+reduced motion and test forced colors.
+
 ## Verify from the repository root
 
 Use Node 24.23.0 and pnpm 10.29.3. Commands below target synthetic data on loopback. Install Python Playwright 1.58.0 and its Chromium in a test environment.
@@ -69,6 +110,8 @@ pnpm build:web
 pnpm --filter @mdc/web dev --port 4173 --strictPort
 # in another terminal
 python3 apps/web/e2e/context_ui.py
+python3 apps/web/e2e/expressive_controls.py
+python3 apps/web/e2e/pinning.py
 python3 apps/web/e2e/device_names.py
 python3 apps/web/e2e/showcase.py
 ```
@@ -76,6 +119,31 @@ python3 apps/web/e2e/showcase.py
 Open /e2e.html?pins on that server. Select Website handoff, type a draft, use Shift+F10 on Meeting notes, rename and cancel, then save. Verify focus, draft and selection. Repeat with failed pin, retry, refresh and Escape on deletion. Check narrow, desktop, 200% text and both themes. /e2e.html?showcase uses fictional files, ?voice&android simulates recording and ?deviceNames&access simulates device management. The production Vite build starts at index.html and excludes these fixtures. Review intended screenshot changes outside CI.
 
 See [Android](material-android.md), [UIKit](material-uikit.md), [Electron recovery](material-recovery.md), [deployment](operations/deployment.md) and [distribution](updates.md). Preserve OS menus, dialogs, sharing, keyboard, permissions and provider screens. A browser fixture cannot certify installed behavior.
+
+## Compare a change with its baseline
+
+Use the [density comparison](../apps/web/e2e/expressive.py) with the same
+Chrome, axe-core script, fixed fixture clock, language, viewport and root
+text scale on both revisions. Serve each revision on a separate loopback
+port. The following example uses 4195 and 4196. Store the outputs outside
+the checkout. Use a local copy of axe-core 4.11.1 for both runs.
+
+```sh
+out="$(mktemp -d)"
+axe="$out/node_modules/axe-core/axe.min.js"
+npm install --prefix "$out" --ignore-scripts --no-audit --no-fund axe-core@4.11.1
+python3 apps/web/e2e/expressive.py --url http://127.0.0.1:4195 --axe "$axe" --out "$out/before"
+python3 apps/web/e2e/expressive.py --url http://127.0.0.1:4196 --axe "$axe" --out "$out/after" --before "$out/before"
+```
+
+Open the generated comparison in `after/index.html`. Compare each case with
+its own baseline, including the first and last scroll positions. Reject fewer
+complete messages or chat rows, a shorter readable fragment, smaller type or
+targets, unreachable actions, lost drafts and serious or critical axe results.
+The count of painted characters is a geometry estimate. Read the matching
+screenshots to check meaning, clipping and layout. The [iPad rotation test](../apps/web/e2e/ipad_reading.py)
+uses the synthetic bridge, a mobile web build and WebKit. It covers portrait,
+landscape, split view and keyboard changes separately from the UIKit probe.
 
 ## 0.11.0 migration evidence
 

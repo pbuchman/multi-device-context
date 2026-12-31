@@ -16,15 +16,17 @@ class VoiceMaterialTest {
 
     private fun checkLayout(nodes: List<Element>) {
         nodes.forEach { node ->
+            val id = node.getAttribute("android:id")
             val allowed = when (node.tagName) {
-                "Button" -> setOf("MdcAction", "MdcAction.Filled", "MdcAction.Outlined")
+                "Button" -> if (id == "@+id/record_action") setOf("MdcAction.Filled.Capture")
+                    else setOf("MdcAction", "MdcAction.Filled", "MdcAction.Outlined")
                 "TextView" -> setOf("MdcHeading", "MdcBody")
                 "Chronometer" -> setOf("MdcDuration")
                 "androidx.appcompat.widget.SwitchCompat" -> setOf("MdcPreference")
-                "ScrollView", "LinearLayout", "FrameLayout", "View", "ProgressBar", "ImageView", "include" -> return@forEach
+                "LinearLayout" -> if (id == "@+id/record_readout") setOf("MdcReadout") else return@forEach
+                "ScrollView", "FrameLayout", "View", "ProgressBar", "ImageView", "include" -> return@forEach
                 else -> error("Unregistered voice control ${node.tagName}")
             }
-            val id = node.getAttribute("android:id")
             val style = node.getAttribute("style")
             require(style.startsWith("@style/") && style.removePrefix("@style/") in allowed) { "$id uses $style" }
             for (i in 0 until node.attributes.length) {
@@ -42,16 +44,38 @@ class VoiceMaterialTest {
         val controls = layouts.filter { it.name != "activity_main.xml" }.flatMap { elements(it) }.toList()
         checkLayout(controls)
         val primary = controls.first { it.getAttribute("android:id") == "@+id/record_action" }
-        assertEquals("@style/MdcAction.Filled", primary.getAttribute("style"))
         primary.setAttribute("android:padding", "1dp")
         assertThrows(IllegalArgumentException::class.java) { checkLayout(listOf(primary)) }
+        val panel = controls.first { it.getAttribute("android:id") == "@+id/record_readout" }
+        for (child in listOf("record_duration", "record_meter")) {
+            assertSame(panel, controls.first { it.getAttribute("android:id") == "@+id/$child" }.parentNode)
+        }
+        panel.removeAttribute("style")
+        assertThrows(IllegalArgumentException::class.java) { checkLayout(listOf(panel)) }
+    }
+
+    @Test fun captureFeedbackChangesShapeOnlyForEnabledPresses() {
+        fun checkSelector(items: List<Element>) {
+            val press = items.first()
+            require(press.getAttribute("android:state_pressed") == "true")
+            require(press.getAttribute("android:state_enabled") == "true")
+            fun radius(item: Element) = (item.getElementsByTagName("corners").item(0) as Element).getAttribute("android:radius")
+            require(radius(press) == "@dimen/mdc_pressed_radius")
+            require(radius(items.last()) == "@dimen/mdc_pill")
+            require(items.any { it.getAttribute("android:state_focused") == "true" && it.getElementsByTagName("stroke").length == 1 })
+        }
+        val items = elements(resources.resolve("drawable/voice_capture_action.xml"), "item")
+        checkSelector(items)
+        items.first().removeAttribute("android:state_enabled")
+        assertThrows(IllegalArgumentException::class.java) { checkSelector(items) }
     }
 
     @Test fun lightAndDarkContainAllSemanticRoles() {
         fun roles(variant: String) = elements(resources.resolve("$variant/voice_record_colors.xml"), "color")
             .map { it.getAttribute("name") }.toSet() - "mdc_brand"
         val day = roles("values")
-        assertTrue(day.containsAll(setOf("mdc_primary", "mdc_on_primary", "mdc_outline", "mdc_error", "mdc_background")))
+        assertTrue(day.containsAll(setOf("mdc_primary", "mdc_on_primary", "mdc_outline", "mdc_error", "mdc_background",
+            "mdc_primary_container", "mdc_on_primary_container")))
         assertEquals(day, roles("values-night"))
     }
 }

@@ -3,7 +3,9 @@ package com.multidevicecontext.mobile
 import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.graphics.drawable.GradientDrawable
 import android.os.SystemClock
+import android.view.View
 import android.view.Window
 import android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
 import androidx.lifecycle.Lifecycle
@@ -49,7 +51,7 @@ class RecordingWindowInstrumentedTest {
         fun assertTargets(activity: Activity, vararg ids: Int) {
             val minimum = 48 * activity.resources.displayMetrics.density
             ids.forEach { id ->
-                val view = activity.findViewById<android.view.View>(id)
+                val view = activity.findViewById<View>(id)
                 assertTrue(view.resources.getResourceEntryName(id),
                     view.isShown && view.width >= minimum - 0.5 && view.height >= minimum - 0.5)
             }
@@ -63,7 +65,16 @@ class RecordingWindowInstrumentedTest {
             }
             ActivityScenario.launch(VoiceRecordActivity::class.java).use { scenario ->
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-                scenario.onActivity { assertTargets(it, R.id.record_action) }
+                scenario.onActivity {
+                    assertTargets(it, R.id.record_action)
+                    val action = it.findViewById<View>(R.id.record_action)
+                    fun radius() = (action.background.current as GradientDrawable).cornerRadius
+                    val resting = radius()
+                    action.isPressed = true
+                    assertTrue(radius() < resting)
+                    action.isPressed = false
+                    assertEquals(resting, radius(), 0f)
+                }
             }
         }
     }
@@ -91,15 +102,23 @@ class RecordingWindowInstrumentedTest {
         withAccount { binding, _ ->
             ActivityScenario.launch(VoiceRecordActivity::class.java).use { scenario ->
                 assertWindow(scenario, false)
+                scenario.onActivity { assertFalse(it.findViewById<View>(R.id.record_readout).isShown) }
                 val itemId = start(scenario, binding)
                 assertWindow(scenario, true)
                 pauseAndResume(scenario, itemId)
                 scenario.recreate()
                 assertWindow(scenario, true)
+                scenario.onActivity {
+                    val timer = it.findViewById<android.widget.Chronometer>(R.id.record_duration)
+                    assertTrue(timer.isShown)
+                    assertEquals(it.getColor(R.color.mdc_on_primary_container), timer.currentTextColor)
+                    assertTrue(it.findViewById<View>(R.id.record_meter).isShown)
+                }
                 assertEquals(itemId, runtime.recordingScreenState().itemId)
 
                 assertTrue(runtime.cancelFromLauncher(itemId))
                 assertWindow(scenario, false)
+                scenario.onActivity { assertFalse(it.findViewById<View>(R.id.record_readout).isShown) }
                 assertFalse(runtime.isRecording())
             }
         }

@@ -42,13 +42,34 @@
 .ipad-history-controls {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 8px;
+  gap: var(--related);
   padding: 2px 12px;
   flex: none;
 }
 
-.ipad-history-controls > button {
+.ipad-workspace :is(.ipad-history-controls, .ipad-read-only) > button {
+  min-width: var(--target);
   min-height: var(--target);
+  border: none;
+  background: var(--tonal);
+  color: var(--on-tonal);
+  font: var(--label-emphasis);
+  border-radius: var(--full);
+}
+
+.ipad-history-controls > button:not(:last-child) {
+  border-start-end-radius: var(--connected);
+  border-end-end-radius: var(--connected);
+}
+
+.ipad-history-controls > button:not(:first-child) {
+  border-start-start-radius: var(--connected);
+  border-end-start-radius: var(--connected);
+}
+
+.ipad-workspace .ipad-history-controls > button:first-child:not(:only-child) {
+  background: var(--selected);
+  color: var(--on-selected);
 }
 
 .main-panel > .ipad-history-controls {
@@ -65,9 +86,9 @@
   min-height: 58px;
   padding: 4px 16px;
   border-top: 1px solid var(--line);
-  background: var(--side);
-  font-size: var(--size-small);
-  color: var(--muted);
+  background: var(--surface);
+  font: var(--label);
+  color: var(--ink);
 }
 
 .ipad-workspace .voice-recorder-status {
@@ -98,6 +119,11 @@
   line-height: 1.5;
 }
 
+.ipad-workspace .transcription-label {
+  color: var(--green);
+  font: var(--label-emphasis);
+}
+
 .ipad-media-button {
   display: flex;
   align-items: center;
@@ -107,19 +133,28 @@
   padding: 8px 12px;
   margin: 0 var(--ipad-card-inset) var(--ipad-card-inset);
   gap: var(--icon-gap);
-  background: var(--surface);
-  color: var(--ink);
+  background: var(--selected);
+  color: var(--on-selected);
+  border-radius: var(--control);
+  font: var(--label-emphasis);
+}
+
+.ipad-workspace :is(.ipad-history-controls, .ipad-read-only) > button:enabled:hover,
+.ipad-workspace .ipad-media-button:enabled:hover {
+  box-shadow: inset 0 0 0 100vmax color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.ipad-workspace :is(.ipad-history-controls, .ipad-read-only) > button:enabled:active,
+.ipad-workspace .ipad-media-button:enabled:active {
   border-radius: var(--field);
-  font-size: var(--size-small);
-  font-weight: 600;
+  box-shadow: inset 0 0 0 100vmax color-mix(in srgb, currentColor 12%, transparent);
 }
 
-.ipad-media-button:hover {
-  background: var(--hover);
-}
-
-.ipad-media-button > svg {
-  color: var(--green);
+@media (prefers-reduced-motion: no-preference) {
+  .ipad-workspace :is(.ipad-history-controls, .ipad-read-only) > button,
+  .ipad-workspace .ipad-media-button {
+    transition: border-radius var(--motion-spatial), box-shadow var(--motion-effects);
+  }
 }
 
 .ipad-diagnostics {

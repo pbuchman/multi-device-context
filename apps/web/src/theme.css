@@ -221,14 +221,15 @@ a:focus-visible {
 .context-row {
   display: flex;
   align-items: center;
-  border-radius: var(--field);
+  border-radius: var(--connected);
+  transition: background-color var(--motion-effects), border-radius var(--motion-spatial);
   min-height: var(--target);
   margin: 1px 0;
 }
 .context-row.selected {
   background: var(--selected);
 }
-.context-row:hover {
+.context-row:not(.selected):hover {
   background: var(--hover);
 }
 .context-select {
@@ -357,7 +358,7 @@ a:focus-visible {
 .title-group {
   min-width: 0;
   flex: 1;
-  padding: 0 9px;
+  padding: 0 var(--related) 0 var(--icon-gap);
 }
 .title-group h1 {
   margin: 0;
@@ -372,7 +373,7 @@ a:focus-visible {
 .title-group small {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--related);
   margin-top: 4px;
   font-size: var(--size-support);
   color: var(--muted);
@@ -388,7 +389,9 @@ a:focus-visible {
   flex: none;
 }
 .status-dot.offline {
-  background: var(--muted);
+  border-radius: 0;
+  transform: rotate(45deg);
+  background: var(--warning-ink);
 }
 .error-banner {
   display: flex;
@@ -443,7 +446,7 @@ a:focus-visible {
   text-align: center;
   color: var(--muted);
   font-size: var(--size-support);
-  margin: 2px 0 23px;
+  margin: var(--join) 0 var(--row-gap);
 }
 .item-card {
   width: 90%;
@@ -462,7 +465,7 @@ a:focus-visible {
 }
 .text-card {
   display: block;
-  padding: 14px 17px;
+  padding: var(--row-gap) var(--inset);
   font-size: var(--size-body);
   line-height: 1.5;
   letter-spacing: -0.11px;
@@ -475,10 +478,10 @@ a:focus-visible {
   text-underline-offset: 3px;
 }
 .code-label {
-  font-size: var(--size-support);
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--line);
-  color: var(--muted);
+  font: var(--support);
+  padding: var(--icon-gap) var(--inset);
+  background: var(--tonal);
+  color: var(--on-tonal);
 }
 .code-card pre {
   white-space: pre-wrap;
@@ -492,16 +495,19 @@ a:focus-visible {
   width: 100%;
 }
 .file-detail {
-  padding: 15px;
+  padding: var(--row-gap);
   display: flex;
-  gap: var(--row-gap);
+  gap: var(--icon-gap);
   align-items: center;
-  min-height: 82px;
+  min-height: 72px;
 }
 .file-detail > svg {
-  width: 27px;
-  height: 34px;
-  color: var(--green);
+  width: 36px;
+  height: 36px;
+  padding: 6px;
+  border-radius: var(--field) var(--field) var(--connected) var(--field);
+  background: var(--surface);
+  color: var(--accent);
   flex: none;
 }
 .file-detail > span {
@@ -625,7 +631,7 @@ audio.attachment-preview {
   border: 1px solid var(--line);
   background: var(--surface);
   border-radius: var(--panel);
-  padding: 13px 12px 8px;
+  padding: var(--row-gap) var(--row-gap) var(--icon-gap);
 }
 .composer:focus-within {
   border-color: var(--muted);
@@ -659,9 +665,14 @@ audio.attachment-preview {
   gap: 0;
   margin-top: 4px;
 }
-.composer-tools .icon-button {
-  border-radius: 50%;
-  color: var(--muted);
+.composer-tools > .icon-button {
+  border-radius: var(--full);
+  background: var(--tonal);
+  color: var(--on-tonal);
+  transition: border-radius var(--motion-spatial), background-color var(--motion-effects);
+}
+.composer-tools > .icon-button:hover {
+  background: var(--hover);
 }
 .paste-send {
   display: flex;
@@ -683,8 +694,7 @@ audio.attachment-preview {
   background: var(--hover);
 }
 .send {
-  margin-left: auto;
-  width: 48px;
+  width: var(--target);
   height: 48px;
   min-width: var(--target);
   min-height: var(--target);
@@ -696,9 +706,9 @@ audio.attachment-preview {
   color: var(--on-accent);
 }
 .send svg {
-  width: 21px;
-  height: 21px;
-  stroke-width: 1.8;
+  width: 24px;
+  height: 24px;
+  stroke-width: 2.4;
 }
 .composer-note {
   font-size: var(--size-support);
@@ -1214,7 +1224,7 @@ button[aria-busy="true"] > .workspace-icon {
     padding: 0 6px;
   }
   .title-group {
-    padding: 0 3px;
+    padding: 0 1px 0 3px;
   }
   .title-group h1 {
     font-size: var(--size-body);
@@ -1654,14 +1664,71 @@ button[aria-busy="true"] > .workspace-icon {
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.composer-tools .voice-mic {
-  margin-left: auto;
+/* Connected commands keep their own hit areas, keyboard order and focus rings. */
+.command-group {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--join);
 }
-.composer-tools .voice-mic + .send {
-  margin-left: 8px;
+.command-group > button {
+  border-radius: var(--connected);
+  transition: background-color var(--motion-effects), color var(--motion-effects),
+    border-radius var(--motion-spatial);
 }
-.composer-tools .voice-mic-recording {
+.command-group > button:first-child {
+  border-start-start-radius: var(--bubble);
+  border-end-start-radius: var(--bubble);
+}
+.command-group > button:last-child {
+  border-start-end-radius: var(--bubble);
+  border-end-end-radius: var(--bubble);
+}
+.titlebar .command-group > button {
+  background: var(--tonal);
+  color: var(--on-tonal);
+}
+.titlebar .command-group > button:enabled:hover {
+  background: var(--hover);
+}
+.composer-tools .command-group {
+  margin-inline-start: auto;
+  gap: var(--related);
+}
+.command-group .voice-mic {
+  background: var(--selected);
+  color: var(--on-selected);
+}
+.command-group .voice-mic-recording {
+  border-radius: var(--control);
+  background: var(--error-container);
   color: var(--danger);
+  transition: background-color var(--motion-effects), border-radius var(--motion-emphasis);
+}
+.command-group .voice-mic-recording:focus-visible {
+  outline-color: var(--danger);
+}
+.command-group > button:enabled:active,
+.composer-tools > .icon-button:enabled:active {
+  border-radius: var(--field);
+  transition-duration: 90ms;
+}
+@media (min-width: 400px) {
+  .composer-tools .send {
+    width: calc(var(--target) + var(--inset));
+  }
+}
+@media (forced-colors: active) {
+  .command-group > button {
+    border: 1px solid ButtonText;
+  }
+  .context-row.selected {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .command-group .voice-mic-recording {
+    border: 3px double ButtonText;
+  }
 }
 .voice-mic-recording .workspace-icon {
   fill: currentColor;
@@ -1690,6 +1757,7 @@ button[aria-busy="true"] > .workspace-icon {
 }
 .voice-recorder-status time {
   margin-left: auto;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 .voice-recorder-error button,
@@ -2045,13 +2113,25 @@ a:focus-visible {
   font: var(--support);
   letter-spacing: var(--tracking);
 }
-.context-row,
 .icon-button,
 .dialog-buttons button {
   border-radius: var(--full);
 }
+.context-row:first-child {
+  border-start-start-radius: var(--control);
+  border-start-end-radius: var(--control);
+}
+.context-row:last-child {
+  border-end-start-radius: var(--control);
+  border-end-end-radius: var(--control);
+}
 .context-row.selected {
   color: var(--on-selected);
+  border-radius: var(--field) var(--panel) var(--panel) var(--field);
+  box-shadow: inset var(--related) 0 var(--accent);
+}
+.context-row.selected:not([data-origin-color]) {
+  background: var(--selected);
 }
 .context-row.selected[data-origin-color] {
   color: var(--ink);
@@ -2061,13 +2141,17 @@ a:focus-visible {
   border-radius: inherit;
 }
 .context-row.selected .context-select {
-  font-weight: 650;
+  font: var(--label-emphasis);
+  padding-inline-end: var(--related);
 }
 .titlebar {
   background: var(--surface);
   border: 0;
 }
-.title-group h1,
+.title-group h1 {
+  font: var(--title-emphasis);
+  letter-spacing: -.025em;
+}
 .dialog-heading h2 {
   font: var(--title);
   overflow-wrap: anywhere;
@@ -2075,10 +2159,22 @@ a:focus-visible {
 .title-group small {
   margin-top: 0;
 }
+.title-group .status-dot {
+  width: 6px;
+  height: 6px;
+}
+.title-group small:has(.offline) {
+  color: var(--warning-ink);
+  background: var(--warning);
+  border-radius: var(--connected);
+  width: fit-content;
+  max-width: 100%;
+  padding-inline: var(--icon-gap);
+}
 .text-card,
 .file-card,
 .code-card {
-  border-radius: var(--panel) var(--panel) var(--related) var(--panel);
+  border-radius: var(--bubble) var(--bubble) var(--connected) var(--bubble);
   background: var(--soft);
 }
 .text-card {
@@ -2086,9 +2182,6 @@ a:focus-visible {
 }
 .code-card pre {
   font: var(--code);
-}
-.file-detail > svg {
-  color: var(--accent);
 }
 .composer {
   box-shadow: var(--raised);
@@ -2137,7 +2230,7 @@ a:focus-visible {
     border-radius: var(--sheet) var(--sheet) 0 0;
   }
   .title-group h1 {
-    font: var(--row);
+    font: var(--row-emphasis);
   }
 }
 .account-details .voice-sr-only {

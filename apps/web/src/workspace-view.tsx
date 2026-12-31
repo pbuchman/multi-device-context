@@ -1,4 +1,4 @@
-import { Command, Field, Multiline } from "./material.js";
+import { Command, CommandGroup, Field, Multiline } from "./material.js";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ClipboardEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { ContextOrigin } from "@mdc/contracts";
@@ -108,8 +108,10 @@ export function ChatTopbar({ title, status, offline, drawerOpen, menuRef, onMenu
 }) {
   return <header className="titlebar"><Command ref={menuRef} intent="openDrawer" aria-label="Open chats menu" aria-expanded={drawerOpen} disabled={blocked} onClick={onMenu}><WorkspaceIcon name="menu" /></Command>
     <div className="title-group"><h1 tabIndex={-1} title={displayTitle(title)}>{displayTitle(title)}</h1><small aria-live="polite" aria-atomic="true"><span className={`status-dot ${offline ? "offline" : ""}`} />{status}</small></div>
-    <Command intent="refresh" aria-label="Refresh" title="Refresh chats and messages" aria-description="Refresh chats, messages, and deletions" disabled={refreshing || blocked} aria-busy={refreshing} onClick={onRefresh}><WorkspaceIcon name="refresh" /></Command>
-    <Command intent="icon" aria-label="Chat options" disabled={blocked} onClick={onOptions}><WorkspaceIcon name="more" /></Command>
+    <CommandGroup label="Chat actions">
+      <Command intent="refresh" aria-label="Refresh" title="Refresh chats and messages" aria-description="Refresh chats, messages, and deletions" disabled={refreshing || blocked} aria-busy={refreshing} onClick={onRefresh}><WorkspaceIcon name="refresh" /></Command>
+      <Command intent="icon" aria-label="Chat options" disabled={blocked} onClick={onOptions}><WorkspaceIcon name="more" /></Command>
+    </CommandGroup>
   </header>;
 }
 
@@ -279,9 +281,11 @@ export function ChatComposer({ text, code, android, nativeClipboard, blocked, se
     </div> : null}
     <div className="composer-tools"><Command intent="icon" aria-label="Add files or code" aria-haspopup="dialog" disabled={blocked} onClick={onAdd}><WorkspaceIcon name="plus" /></Command>
       {nativeClipboard ? <Command intent="paste" disabled={blocked} onClick={onFastPaste}><WorkspaceIcon name="paste" />Paste and send</Command> : null}
-      {voice ? <Command intent={recording ? "recording" : "mic"} aria-label={voiceLabel} title={recording ? voiceLabel : "Record voice note (up to 2 hours)"}
-        aria-describedby={recording ? undefined : "voice-recording-description"} disabled={blocked || voice.disabled} onClick={voice.toggle}><WorkspaceIcon name={recording ? "stop" : "mic"} /></Command> : null}
-      <Command intent="send" aria-label="Send" title="Send message" disabled={blocked || sending || !text.length} onClick={onSend}><WorkspaceIcon name="send" /></Command>
+      <CommandGroup label="Message actions">
+        {voice ? <Command intent={recording ? "recording" : "mic"} aria-label={voiceLabel} title={recording ? voiceLabel : "Record voice note (up to 2 hours)"}
+          aria-describedby={recording ? undefined : "voice-recording-description"} disabled={blocked || voice.disabled} onClick={voice.toggle}><WorkspaceIcon name={recording ? "stop" : "mic"} /></Command> : null}
+        <Command intent="send" aria-label="Send" title="Send message" disabled={blocked || sending || !text.length} onClick={onSend}><WorkspaceIcon name="send" /></Command>
+      </CommandGroup>
     </div>
     {voice ? <span id="voice-recording-description" className="voice-sr-only">Voice notes can record up to two hours. After syncing, audio is sent for transcription with your account’s dictionary hints.</span> : null}
   </div><div className="composer-note">{android ? "Chat with yourself · Your devices" : code || enterMode === "modified" ? "Enter for a new line · Ctrl/⌘+Enter to send" : "Enter to send · Shift+Enter for a new line"}</div></div>;
