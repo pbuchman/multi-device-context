@@ -113,7 +113,7 @@ MEASURE = r"""state => {
     if (touch) {
       command('chat.drawer', '.titlebar button[aria-label="Open chats menu"]');
       command('composer.paste', '.composer-tools button.paste-send');
-      if (new URLSearchParams(location.search).has('availableUpdate')) {
+      if (document.querySelector('.voice-recorder-status[data-phase="recording"]')) {
         command('voice.stop', 'button[aria-label="Stop and save recording"]');
         command('voice.cancel', '.voice-recorder-status button[aria-haspopup="dialog"]');
         command('update.download', '.update-notice button');
